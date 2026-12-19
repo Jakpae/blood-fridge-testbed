@@ -7,30 +7,113 @@
 
 ## 목표
 
-1. **실물 구현**: 소형 냉장고 + ESP32 + 전력 계측 모듈로 테스트베드 구축, 열모델 계수 실측 보정
+1. **실물 구현**: 소형 냉장고, ESP32, 전력 계측 모듈로 테스트베드를 만들고 열모델 계수를 실측으로 보정한다
 2. **실시간 파이프라인**: 센서 노드 → 게이트웨이 → 실시간 탐지 → 대시보드
-3. **네트워크 연구**: 이종 채널 분리, OT 프로토콜 공격·방어, 보안 전송 오버헤드, 통신 품질과 탐지 성능의 관계 등
+3. **네트워크 연구**: 이종 채널 분리, OT 프로토콜 공격·방어, 보안 전송 오버헤드, 통신 품질과 탐지 성능의 관계
+
+## 시스템 구성
+
+```
+ [실험용 냉장고]
+   │  AC 전원 ── CT ──┐                         ┌──────────────── 게이트웨이 (docker compose) ────────────────┐
+   │                  ▼                         │                                                              │
+   │          전력 노드 pwr (ESP32)  ──계측 채널──▶ Mosquitto ──▶ 수집기(검증) ──▶ InfluxDB ──▶ 대시보드        │
+   │          W, V, I, PF, Wh, Ta    (신뢰)     │   1883/8883  │                                  ▲            │
+   │                                            │   ACL        └──▶ 탐지 엔진 ──▶ det/est, det/alarm ──┘ 알림   │
+   └── 내부 ─ 환경 노드 env (ESP32) ──제어망────▶              (1분 집계 → 열모델 → CUSUM)                   │
+              T(표시 온도, 공격 대상), Te        │   chrony (격리망 시간 서버)                                 │
+                                                └──────────────────────────────────────────────────────────────┘
+ 하드웨어가 없을 때는 emulator/가 pwr, env 노드를 대신한다 (simulation 물리 모델 + 공격 주입).
+```
+
+- 모든 메시지는 노드별 HMAC-SHA256으로 서명한다.
+- 수신 측은 서명, 재전송(`boot`·`seq`), 신선도를 검사한다.
+- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.1)에 있다.
+
+## 진행 현황
+
+> 마지막 갱신: 2026-12-20. 큰 작업이 merge될 때마다 이 표를 갱신한다.
+
+| 단계 | 이슈 | 작업 | 담당 | 상태 |
+|---|---|---|---|---|
+| M0 | #1 | 인터페이스 규약 v1 → v1.1 (`ts` 기준 명확화) | Claude + 사람 | ✅ 완료 |
+| M1 | #2 | 하드웨어 설계 문서 (BOM, 핀맵, 배선도, 안전 수칙) | Gemini | ✅ 완료 (#16) |
+| M1 | #5 | 게이트웨이 (Mosquitto, 수집기, InfluxDB, chrony) | GPT | ✅ 완료 (#13) |
+| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18) |
+| M1 | #3 | 가상 노드 에뮬레이터 | Claude | 🔄 리뷰 중 (#14) |
+| M1 | #4 | ESP32 펌웨어 | GPT | ⏳ 대기 |
+| M1 | #9 | 연구 문서 (선행연구, 실험 설계, 위협 모델) | Gemini | ⏳ 대기 |
+| M2 | #6 | 실시간 탐지 엔진 | Claude | 🔄 리뷰 중 (#17) |
+| M2 | #19 | 게이트웨이 후속 (gt 저장소 분리, DB 쓰기 실패 처리) | GPT | ⏳ 대기 |
+| M2 | #7 | 대시보드와 알림 | Gemini | ⏳ #13, #17 이후 |
+| M3 | #8 | 네트워크 실험 도구 | GPT | ⏳ #14, #17 이후 |
+
+### 지금까지 확인한 결과
+
+- **에뮬레이터 → 게이트웨이 검증**: 에뮬레이터 메시지 54,000건이 게이트웨이 검증을 모두 통과했다. 같은 메시지를 다시 보내면 `replay`로 차단된다.
+- **실시간 탐지 = 원본 시뮬레이션**: 공격 5종의 첫 경보 시각이 원본 배치 탐지와 같았다. 원신호는 "그 시점까지의 데이터만 넣은 배치"와 소수점까지 같았다.
+- **복원 오차**:
+
+  | 공격 | 보고 온도 오차 | 복원 온도 오차 |
+  |---|---|---|
+  | offset | 1.50 °C | 0.07 °C |
+  | defrost_replay | 16.87 °C | 1.04 °C |
+  | compoff_replay | 8.22 °C | 0.73 °C |
+
+- **종단 간 동작**: 에뮬레이터 → Mosquitto → 탐지기를 각각 따로 실행해서 연결했고, 공격을 넣으면 경보가 발생했다. 1분 처리 시간은 약 45 ms다.
+- **게이트웨이 (Docker)**: 서비스 4개 기동, TLS, ACL, 냉장고 2대 수집, chrony 응답을 모두 확인했다 (#13).
+
+## 빠른 시작 (하드웨어 없이)
+
+Windows PowerShell 기준이고, 저장소 루트에서 실행한다. 에뮬레이터와 탐지 엔진은 #14와 #17이 merge된 뒤에 `main`에서 쓸 수 있다.
+
+```powershell
+py -3.12 -m venv .venv; .venv\Scripts\Activate.ps1
+pip install -r detection/requirements.txt      # emulator와 같은 의존성
+
+# 1) 노드 키 생성과 탐지 모델 학습 (약 20초)
+python -m emulator keygen --with-det --out .env
+python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
+
+# 2) 브로커: gateway/를 쓰거나 (gateway/README.md), 로컬 Mosquitto를 띄운다
+# 3) 탐지기 (창 1)
+python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file .env --clock message
+# 4) 가상 냉장고: 300분째부터 표시 온도를 1.5 °C 낮게 조작 (창 2)
+python -m emulator --keys-file .env --speed 0 --duration-min 400 --attack offset --at 300
+```
+
+창 1에 `경보 start: ... 원인=T`가 찍히면 성공이다. 자세한 옵션은 각 폴더의 README를 본다.
 
 ## 폴더 구조
 
-| 폴더 | 내용 |
-|---|---|
-| `simulation/` | 아이디어톤 시뮬레이션 코드 원본 (기준선, 가급적 수정하지 않음) |
-| `emulator/` | 가상 노드: 하드웨어 없이 규약대로 데이터 발행 |
-| `detection/` | 실시간 탐지 로직 (simulation에서 포팅) |
-| `firmware/` | ESP32 펌웨어 (전력 노드, 온도 노드) |
-| `gateway/` | MQTT 브로커 설정, 수집·탐지 서버 |
-| `network/` | 공격·방어·성능 측정 실험 |
-| `dashboard/` | 대시보드와 알림 |
-| `hardware/` | 부품 리스트(BOM), 배선도 |
-| `data/` | 실측 데이터 (원본 대용량 데이터는 git에 올리지 않음) |
-| `docs/` | 인터페이스 규약(`interfaces.md`), 에이전트 배정, 연구 문서(`research/`) |
+| 폴더 | 내용 | 문서 |
+|---|---|---|
+| `simulation/` | 아이디어톤 시뮬레이션 코드 원본 (기준선, 수정하지 않음) | [README](simulation/README.md) |
+| `emulator/` | 가상 노드: 하드웨어 없이 규약대로 데이터를 발행한다 | #14 |
+| `detection/` | 실시간 탐지 엔진 (simulation에서 포팅) | #17 |
+| `gateway/` | MQTT 브로커, 수집기, InfluxDB, NTP (`docker compose`) | [README](gateway/README.md) |
+| `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드) | #4 |
+| `network/` | 공격·방어·성능 측정 실험 | #8 |
+| `dashboard/` | 대시보드와 알림 | #7 |
+| `hardware/` | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 | [README](hardware/README.md) |
+| `data/` | 실측 데이터 (원본은 git에 올리지 않음) | |
+| `docs/` | 인터페이스 규약, 에이전트 배정, 연구 문서(`research/`) | [interfaces.md](docs/interfaces.md) |
+
+## 하드웨어 준비 (사람이 할 일)
+
+- 부품과 예산은 [`hardware/BOM.md`](hardware/BOM.md)에 있다. 최소 구성은 약 44만 원, 권장 구성은 약 72만~90만 원이다.
+- **냉장고 선택 기준**
+  - **컴프레서식이어야 한다.** 펠티어식은 쓸 수 없다. 와인셀러는 펠티어식이 많으니 반드시 확인한다.
+  - **정속형(비인버터)이 좋다.** 인버터식은 탐지 모델을 확장해야 한다.
+  - **제상 히터가 있으면** 공격 7종을 모두 재현할 수 있다. 직냉식은 5종과 결측만 가능하다.
+- AC 220V 배선 전에 [`hardware/safety.md`](hardware/safety.md)의 체크리스트를 확인한다.
 
 ## 협업 방식 (AI 에이전트)
 
-- 공통 규칙: [`AGENTS.md`](AGENTS.md)
+- 공통 규칙: [`AGENTS.md`](AGENTS.md). 이슈 하나에 브랜치 하나, PR 하나로 작업하고, 담당 폴더만 수정한다.
 - 인터페이스 규약 (모든 구성요소의 기준): [`docs/interfaces.md`](docs/interfaces.md)
-- 에이전트별 작업 배정: [`docs/agent-assignments.md`](docs/agent-assignments.md)
+- 에이전트별 배정: [`docs/agent-assignments.md`](docs/agent-assignments.md)
+- CI와 브랜치 보호: [`.github/CI.md`](.github/CI.md)
 
 ## 안전 원칙
 
