@@ -67,6 +67,8 @@ class MqttPublisher:
         auth = read_env_file(auth_file) if auth_file else {}
         self.clients = {}
         self._pending = []
+        self._status = {}       # 노드별 마지막 status (재접속 때 다시 알린다)
+        self.reconnects = 0
         for f in fridges:
             for n in f.nodes:
                 nid = f.nodes[n].nid
@@ -81,9 +83,16 @@ class MqttPublisher:
                 c.will_set(f.status_topic(n), f.status_payload(False, 0), qos=1, retain=True)
                 ev, result = threading.Event(), {}
 
-                def on_connect(client, userdata, flags, reason, props, ev=ev, result=result):
+                def on_connect(client, userdata, flags, reason, props, ev=ev, result=result, nid=nid):
+                    first = not ev.is_set()
                     result["reason"] = reason
                     ev.set()
+                    if not first and not reason.is_failure:
+                        # 끊긴 동안 브로커가 LWT(offline)를 retain했으므로 마지막 상태를 다시 알린다.
+                        self.reconnects += 1
+                        last = self._status.get(nid)
+                        if last is not None:
+                            client.publish(last.topic, last.payload, qos=last.qos, retain=True)
 
                 c.on_connect = on_connect
                 c.connect(host, port, keepalive)
@@ -96,6 +105,8 @@ class MqttPublisher:
                 self.clients[nid] = c
 
     def publish(self, msg):
+        if msg.topic.endswith("/status"):
+            self._status[_nid_of(msg.topic)] = msg
         info = self.clients[_nid_of(msg.topic)].publish(msg.topic, msg.payload, qos=msg.qos, retain=msg.retain)
         self._pending.append(info)
         if len(self._pending) > 2000:

@@ -127,20 +127,37 @@ class VirtualFridge:
 
 
 class Clock:
-    """시뮬레이션 시각 → 벽시계 대기. speed=0이면 기다리지 않는다."""
+    """시뮬레이션 시각 → 벽시계 대기. speed=0이면 기다리지 않는다.
 
-    def __init__(self, t0_ms: int, speed: float, sleep=time.sleep, now=time.monotonic):
+    wall=True(실시간 재생)면 실행 시작 시각이 아니라 실제 UTC 시각에 맞춘다. 표본의 ts(구간 시작)가
+    벽시계와 같아야 게이트웨이의 stale/future 검사를 통과하기 때문이다. 이미 late_s초 넘게 지난 표본은
+    늦게 보내지 않고 건너뛴다 (wait_until이 False). 실물 센서도 늦게 켜지면 그 구간은 비어 있다.
+    """
+
+    def __init__(self, t0_ms: int, speed: float, sleep=time.sleep, now=time.monotonic,
+                 wall: bool = False, epoch=time.time, late_s: float = 5.0):
         self.t0_ms, self.speed = t0_ms, speed
         self._sleep, self._now = sleep, now
         self._wall0 = now()
+        self.wall, self._epoch, self.late_s = wall, epoch, late_s
+        self.skipped = 0
 
-    def wait_until(self, sim_ms: int):
+    def wait_until(self, sim_ms: int) -> bool:
+        if self.wall:
+            dt = sim_ms / 1000.0 - self._epoch()
+            if dt < -self.late_s:
+                self.skipped += 1
+                return False
+            if dt > 0:
+                self._sleep(dt)
+            return True
         if self.speed <= 0:
-            return
+            return True
         target = self._wall0 + (sim_ms - self.t0_ms) / 1000.0 / self.speed
         dt = target - self._now()
         if dt > 0:
             self._sleep(dt)
+        return True
 
 
 def run(fridges: list[VirtualFridge], publisher, t0_ms: int, speed: float, log=sys.stderr,
@@ -155,7 +172,8 @@ def run(fridges: list[VirtualFridge], publisher, t0_ms: int, speed: float, log=s
     try:
         for k in range(n_ticks):
             ts_ms = t0_ms + k * TELE_PERIOD_S * 1000
-            clock.wait_until(ts_ms)
+            if not clock.wait_until(ts_ms):
+                continue
             for f in fridges:
                 for msg in f.tick(k, ts_ms):
                     publisher.publish(msg)
