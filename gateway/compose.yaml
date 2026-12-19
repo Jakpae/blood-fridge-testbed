@@ -1,0 +1,63 @@
+services:
+  broker:
+    build:
+      context: .
+      dockerfile: broker/Dockerfile
+    environment:
+      SITE: ${SITE:-lab01}
+      FRIDGE: ${FRIDGE:-fr01}
+      BIND_IP: ${BIND_IP:-127.0.0.1}
+      MQTT_PWR: ${MQTT_PWR:?}
+      MQTT_ENV: ${MQTT_ENV:?}
+      MQTT_DET: ${MQTT_DET:?}
+      MQTT_GT: ${MQTT_GT:?}
+      MQTT_COLLECTOR: ${MQTT_COLLECTOR:?}
+      MQTT_EVAL: ${MQTT_EVAL:?}
+    ports:
+      - "${BIND_IP:-127.0.0.1}:1883:1883"
+      - "${BIND_IP:-127.0.0.1}:8883:8883"
+    volumes:
+      - ./certs/generated:/certs/generated
+  influx:
+    image: influxdb:2.7.11
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: gateway
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:?}
+      DOCKER_INFLUXDB_INIT_ORG: bft
+      DOCKER_INFLUXDB_INIT_BUCKET: tele
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:?}
+    volumes:
+      - influx-data:/var/lib/influxdb2
+    ports:
+      - "127.0.0.1:8086:8086"
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  collector:
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    env_file: .env
+    environment:
+      MQTT_HOST: broker
+      INFLUX_URL: http://influx:8086
+    depends_on:
+      broker:
+        condition: service_started
+      influx:
+        condition: service_healthy
+    volumes:
+      - collector-state:/app/state
+    restart: on-failure
+  chrony:
+    build: ./chrony
+    environment:
+      NTP_NET: ${NTP_NET:-10.42.0.0/24}
+    ports:
+      - "${BIND_IP:-127.0.0.1}:123:123/udp"
+volumes:
+  collector-state:
+  influx-data:

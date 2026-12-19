@@ -1,0 +1,81 @@
+# 격리망 테스트베드 게이트웨이
+
+실제 혈액 보관 장비에는 연결하지 않는다. 아래 명령은 모두 gateway/에서 실행한다.
+Python 3.12 이상과 Linux 컨테이너를 실행할 수 있는 Docker Compose v2가 필요하다.
+
+## 시작
+
+```sh
+python -m pip install -r requirements.txt
+python tools/init_env.py
+docker compose config --quiet
+docker compose up --build -d
+docker compose logs -f collector
+```
+
+초기 설정은 한 번만 생성한다. .env.example에서 빈 값을 각각 독립된 32바이트
+난수의 hex로 채우며 기존 .env를 덮어쓰지 않는다. 기본 대상은 lab01/fr01이다.
+SITE나 FRIDGE를 바꾸면 .env의 BFT_KEY 이름도 같은 대문자 접두사로 바꾼다.
+한 스택은 냉장고 한 대를 담당한다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
+InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함께 보존한다.
+
+기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
+격리망 IPv4 주소로 지정하고 NTP_NET과 방화벽 허용 범위를 확인한다.
+외부 노드의 MQTT 연결은 8883/TLS와 certs/generated/ca.crt를 사용한다.
+1883은 격리망 평문 실험과 내부 수집용이다. 브로커가 처음 시작될 때 실험용 CA와
+서버 인증서를 만든다. IP를 변경하면 브로커를 중지하고 새 BIND_IP를 환경에 넣어
+`sh certs/make_certs.sh`를 실행한 뒤 다시 기동한다. 개인키는 공유하지 않는다.
+
+chrony는 UDP 123에서 호스트 시계를 로컬 기준(stratum 10)으로 제공한다.
+-x 옵션으로 호스트 시계를 수정하지 않는다. 호스트 시각을 먼저 확인한 다음
+격리망 클라이언트에서 `chronyd -Q -t 10 'server 10.42.0.1 iburst'`로 확인한다.
+예시 주소는 실제 게이트웨이 주소로 교체한다. 호스트 NTP 서비스와 포트가 겹치지 않아야 한다.
+
+## 계정과 수집
+
+Mosquitto Dynamic Security의 기본 정책은 거부다. 실제 토픽 앞에는
+`bft/v1/{site}/{fridge}/`가 붙는다. 구독은 아래 개별 토픽을 정확히 지정한다.
+
+| 계정 | 발행 | 구독 |
+| --- | --- | --- |
+| pwr, env, gt | 각자 tele, status | 없음 |
+| det | det/est, det/alarm, det/status | pwr 및 env의 tele, status |
+| collector | 없음 | pwr, env, gt의 tele 및 det/est, det/alarm |
+| eval | 없음 | gt/tele, det/est, det/alarm |
+
+collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 det 계정만 준다.
+서명 없는 status는 수집하지 않는다. CLOCK=wall은 과거 30초와 미래 5초를 허용한다.
+가속 실험에서는 .env에 CLOCK=message를 설정해 시각 검사만 생략한다.
+
+InfluxDB 2는 센서별로 다른 측정 필드를 고정 테이블 마이그레이션 없이 저장하고
+시간 구간을 Flux로 조회할 수 있어 선택했다. 127.0.0.1:8086의 조직 bft, 버킷 tele에서
+measurement는 tele, est, alarm이며 태그는 id다. 시각은 ts(ms), 필드는 boot, seq와
+v_ 접두사가 붙은 값이다. null은 생략하고 scores 객체는 JSON 문자열로 저장한다.
+같은 measurement, id, 밀리초의 값은 InfluxDB에서 한 점으로 합쳐진다.
+
+모든 판정은 collector-state 볼륨의 SQLite verdict에 남긴다. ok만 InfluxDB로 전송하고
+성공한 노드의 마지막 (boot, seq)를 counters에 기록한다. 두 DB는 독립적이다.
+DB 장애 시 수집기는 실패 후 재시작하며 재전달 시점에 신선도 검사를 다시 수행한다.
+
+```sh
+docker compose exec collector python -c "import sqlite3; print(sqlite3.connect('state/gateway.db').execute('select code,count(*) from verdict group by code').fetchall())"
+docker compose restart collector
+docker compose down
+```
+
+## 검증
+
+```sh
+python -m pytest -q tests/test_integrity.py
+docker compose up -d
+docker compose ps
+python -m tools.publish
+LIVE=1 python -m pytest -q
+```
+
+PowerShell에서는 `$env:LIVE='1'` 설정 후 `python -m pytest -q`를 실행한다.
+브로커와 DB 및 수집기가 준비된 후 실행한다. BIND_IP를 변경한 경우 호스트의
+MQTT_HOST도 같은 값으로 설정한다. 발행기는 10초 간격으로 env 표본 3건을 보낸다.
+통합 테스트는 양쪽 포트에서 det의 구독·발행 권한을 확인하고 새 env 표본을
+발행해 같은 밀리초의 온도를 DB에서 조회한다. 테스트용 boot는 state/test_boot에
+보존된다. 동일 ID의 에뮬레이터와 카운터가 충돌하지 않도록 별도 실험 환경에서 실행한다.
