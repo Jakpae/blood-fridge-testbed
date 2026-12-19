@@ -128,13 +128,14 @@ jobs:
       - name: docker compose config
         run: |
           shopt -s nullglob
-          files=(gateway/compose.yaml gateway/compose.yml gateway/docker-compose.yml gateway/docker-compose.yaml)
+          # 글롭이어야 nullglob이 없는 파일을 지운다 (고정 이름은 그대로 남음)
+          files=(gateway/compose.y*ml gateway/docker-compose.y*ml)
           [ ${#files[@]} -gt 0 ] || { echo "::notice::compose 파일 없음"; exit 0; }
           # .env.example의 빈 값을 임시 값으로 채워서 필수 변수 검사를 통과시킨다 (실제 비밀정보 아님)
           if [ -f gateway/.env.example ] && [ ! -f gateway/.env ]; then
             sed 's/=$/=ci-dummy/' gateway/.env.example > gateway/.env
           fi
-          for f in "${files[@]}"; do docker compose -f "$f" config -q && echo "$f OK"; done
+          for f in "${files[@]}"; do docker compose -f "$f" config -q; echo "$f OK"; done
 
   # ---------------------------------------------------------------- 비밀정보 검사
   secrets:
