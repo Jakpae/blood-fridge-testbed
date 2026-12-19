@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ._simlib import ATTACKS, DAY, FRIDGES
 from .envelope import node_id
 from .keys import KeyStore, keygen_lines
-from .runner import NODES, VirtualFridge, run
+from .runner import NODES, Clock, VirtualFridge, run
 from .scenario import AttackSpec, build_scenario
 from .state import DEFAULT_STATE_DIR, BootCounter
 
@@ -17,10 +17,11 @@ def fridge_names(n: int) -> list[str]:
     return [f"fr{i + 1:02d}" for i in range(n)]
 
 
-def parse_start(s: str | None) -> datetime:
+def parse_start(s: str | None, now: datetime | None = None, lead_s: float = 5.0) -> datetime:
+    """--start가 없으면 lead_s초 이상 남은 다음 정각 분 (실시간 재생에서 ts가 벽시계와 맞도록)."""
     if s is None:
-        now = datetime.now().astimezone()
-        return now.replace(second=0, microsecond=0)
+        now = (now or datetime.now().astimezone()) + timedelta(seconds=lead_s)
+        return now.replace(second=0, microsecond=0) + timedelta(minutes=1)
     dt = datetime.fromisoformat(s)
     if dt.tzinfo is None:
         dt = dt.astimezone()  # 로컬 시간대로 해석
@@ -109,7 +110,13 @@ def run_main(argv):
         pub = MqttPublisher(fridges, a.broker, port, tls=a.tls, cafile=a.cafile, auth_file=a.auth_file)
         print(f"[emulator] {a.broker}:{port} 접속, 냉장고 {len(fridges)}대, 배율 {a.speed}", file=sys.stderr)
     try:
-        n = run(fridges, pub, t0_ms, a.speed)
+        live = a.start is None and a.speed == 1
+        clock = Clock(t0_ms, a.speed, wall=live)
+        if live:
+            print(f"[emulator] 실시간 재생: {start.isoformat(timespec='seconds')}부터 벽시계에 맞춰 보낸다", file=sys.stderr)
+        n = run(fridges, pub, t0_ms, a.speed, clock=clock)
+        if clock.skipped:
+            print(f"[emulator] 이미 지난 표본 {clock.skipped}틱은 건너뛰었다", file=sys.stderr)
     except KeyboardInterrupt:
         print("[emulator] 중단", file=sys.stderr)
         return
