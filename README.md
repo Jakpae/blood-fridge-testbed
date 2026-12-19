@@ -16,13 +16,21 @@
 | 폴더 | 내용 |
 |---|---|
 | `simulation/` | 아이디어톤 시뮬레이션 코드 원본 (기준선, 가급적 수정하지 않음) |
+| `emulator/` | 가상 노드: 하드웨어 없이 규약대로 데이터 발행 |
 | `detection/` | 실시간 탐지 로직 (simulation에서 포팅) |
 | `firmware/` | ESP32 펌웨어 (전력 노드, 온도 노드) |
 | `gateway/` | MQTT 브로커 설정, 수집·탐지 서버 |
 | `network/` | 공격·방어·성능 측정 실험 |
+| `dashboard/` | 대시보드와 알림 |
 | `hardware/` | 부품 리스트(BOM), 배선도 |
 | `data/` | 실측 데이터 (원본 대용량 데이터는 git에 올리지 않음) |
-| `docs/` | 연구 노트, 논문·발표 자료 |
+| `docs/` | 인터페이스 규약(`interfaces.md`), 에이전트 배정, 연구 문서(`research/`) |
+
+## 협업 방식 (AI 에이전트)
+
+- 공통 규칙: [`AGENTS.md`](AGENTS.md)
+- 인터페이스 규약 (모든 구성요소의 기준): [`docs/interfaces.md`](docs/interfaces.md)
+- 에이전트별 작업 배정: [`docs/agent-assignments.md`](docs/agent-assignments.md)
 
 ## 안전 원칙
 
