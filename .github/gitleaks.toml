@@ -1,0 +1,10 @@
+# gitleaks 설정: 기본 규칙에 예외만 추가한다.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "예시 파일(.env.example, secrets.example.h)은 빈 값만 담는다. 'KEY=' 다음 줄을 값으로 오인하는 오탐 방지"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)secrets\.example\.h$''',
+]

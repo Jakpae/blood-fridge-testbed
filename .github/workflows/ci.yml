@@ -146,7 +146,7 @@ jobs:
       - name: gitleaks
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz | tar xz gitleaks
-          ./gitleaks git --no-banner --redact -v .
+          ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml .
 
   # ---------------------------------------------------------------- AGENTS.md 규칙 검사 (PR만)
   agents-rules:
