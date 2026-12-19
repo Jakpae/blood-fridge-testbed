@@ -178,6 +178,10 @@ def run(fridges: list[VirtualFridge], publisher, t0_ms: int, speed: float, log=s
                 for msg in f.tick(k, ts_ms):
                     publisher.publish(msg)
                     sent += 1
+            if speed <= 0 and k % TICKS_PER_MIN == TICKS_PER_MIN - 1 and hasattr(publisher, "sync"):
+                # 최대 속도: 시뮬레이션 1분마다 브로커 수신 확인을 기다린다. 노드별 연결이 서로 몇 분씩
+                # 앞서 나가지 않게 하고(수신 측 1분 집계), 브로커 대기열이 넘치지 않게 한다.
+                publisher.sync()
             if log and k % (TICKS_PER_MIN * 60) == 0:
                 minute = k // TICKS_PER_MIN
                 print(f"[emulator] {minute // 60:>4d}시간째, 보낸 메시지 {sent}", file=log, flush=True)
