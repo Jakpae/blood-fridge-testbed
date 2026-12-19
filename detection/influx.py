@@ -56,7 +56,9 @@ from(bucket: "{bucket}")
         df = self.query(flux)
         if df.empty:
             return df
-        df["ts"] = pd.to_datetime(df.pop("_time"), utc=True, format="ISO8601").astype("int64") // 1_000_000
+        # pandas 3은 날짜 해상도가 ns가 아닐 수 있어서(µs 등) 정수 변환 대신 시간 차이로 ms를 구한다
+        t = pd.to_datetime(df.pop("_time"), utc=True, format="ISO8601")
+        df["ts"] = ((t - pd.Timestamp(0, tz="UTC")) // pd.Timedelta(milliseconds=1)).astype("int64")
         for c in df.columns:
             if c != "ts":
                 df[c] = to_numeric_safe(df[c])   # 숫자 열은 숫자로, 문자열 열(v_attack, v_state 등)은 그대로

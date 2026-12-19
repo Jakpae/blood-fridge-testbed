@@ -5,7 +5,7 @@
 
 - 공격 구간: gt의 `attack`이 null이 아닌 연속 구간 (분 단위)
 - 탐지 지연: 공격 시작 ~ 그 이후 첫 경보 시작(det/alarm event=start)까지 [분]. 공격 구간 안에 경보가 없으면 미탐
-- 오경보: 공격 구간 밖에서 시작된 경보 (하루당 횟수)
+- 오경보: 공격 구간 밖에서 시작된 경보 (하루당 횟수). 공격 종료 후 60분 안의 경보는 `aftermath_alarms`로 따로 센다
 - 복원 오차: 공격 구간에서 경보가 켜진 분의 |T_est - T_true| 평균 (보고값 오차 |T_rep - T_true|와 비교)
 - 결측 복원: gt.attack == "missing" 구간에서 T_rep이 없는 분의 |T_est - T_true|
 """
@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 MIN = 60_000
+AFTERMATH_MIN = 60   # 공격 종료 후 이 시간 안에 시작된 경보는 오경보와 따로 센다
 
 
 def _minute(ts):
@@ -80,7 +81,19 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
     for s in segs:
         if s["kind"] != "missing":
             attack_mins.update(range(s["start_min"], s["end_min"]))
-    false_starts = 0 if starts.empty else int((~starts["minute"].isin(attack_mins)).sum())
+    # 공격이 끝난 직후(AFTERMATH_MIN 안)의 경보는 '공격 종료 여파'로 따로 센다.
+    # 보고값이 조작값에서 실제값으로 갑자기 돌아오는 것도 이상이기 때문이다 (simulation 평가에는 공격 종료가 없었다).
+    after = set()
+    for s in segs:
+        if s["kind"] != "missing":
+            after.update(range(s["end_min"], s["end_min"] + AFTERMATH_MIN))
+    after -= attack_mins
+    if starts.empty:
+        false_starts = aftermath = 0
+    else:
+        outside = ~starts["minute"].isin(attack_mins)
+        aftermath = int((outside & starts["minute"].isin(after)).sum())
+        false_starts = int((outside & ~starts["minute"].isin(after)).sum())
     normal_days = max(1e-9, (last_min - first_min + 1 - len(attack_mins & set(range(first_min, last_min + 1)))) / 1440)
 
     # 결측 복원
@@ -97,6 +110,7 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
             "detected": sum(r["detected"] for r in rows),
             "delay_median_min": float(np.median([r["delay_min"] for r in rows if r["detected"]])) if any(r["detected"] for r in rows) else None,
             "false_alarms": false_starts,
+            "aftermath_alarms": aftermath,
             "false_alarms_per_day": false_starts / normal_days,
             "minutes_evaluated": last_min - first_min + 1,
             "missing_MAE": float(np.mean(miss)) if miss else None,

@@ -63,7 +63,8 @@ python -m emulator --keys-file .env --speed 0 --duration-min 400 --attack offset
 3. **입력이 빠졌을 때**
    - 전력(`W`, `Ta`)이 빠진 분은 직전 값을 이어 쓴다.
    - 온도(`T`)가 빠진 분은 마지막 보고값에서 열모델로 굴린 값을 `T_est`로 낸다. 원본 누락 복원의 "열 모델(전력)" 방식과 같다.
-4. **압력 입력**
+4. **예열 30분**: 탐지기를 켠 뒤 처음 30분(`WINDOW_H`)은 경보를 내지 않는다. 원본의 임계값과 평가도 이 구간을 제외한다.
+5. **압력 입력**
    - 실물에서는 압력 대신 증발기 온도 `Te`를 쓴다. 엔진에는 `psat_r134a(Te)`로 바꿔서 넣는다.
    - 가상 센서는 `tsat_r134a(P)`, 즉 증발 온도를 입력으로 쓰므로, 냉매 종류와 상관없이 `Te`를 그대로 쓰는 것과 같다.
 
@@ -99,7 +100,31 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # �
 | `test_service.py` | 에뮬레이터 메시지 3,960건이 모두 검증을 통과하고, det/est와 det/alarm이 규약대로 서명되며, 공격 시작 추정이 실제와 10분 안에 든다 |
 | `test_live_pipeline.py` | 에뮬레이터 프로세스 → Mosquitto → 탐지기 프로세스 → 경보 수신 (Mosquitto가 없으면 건너뜀) |
 
+## 평가와 내보내기 (InfluxDB)
+
+```powershell
+# 정답(gt)과 탐지 결과(det)를 비교한다. 에뮬레이터 시각이 미래면 --stop을 직접 지정한다.
+python -m detection evaluate --env-file gateway/.env --start 2026-12-20T00:00:00Z --stop 2026-12-22T00:00:00Z --out eval.csv
+# 측정값을 1분 CSV로 내보낸다 (실측 보정 calibrate --csv의 입력)
+python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
+```
+
+`evaluate`가 내는 지표 (`detection/evaluate.py`):
+
+| 지표 | 정의 |
+|---|---|
+| `detected`, `delay_min` | 공격 구간 안에서 처음 시작된 경보, 공격 시작부터의 지연 [분] |
+| `onset_err_min` | 추정한 조작 시작 − 실제 공격 시작 [분] |
+| `MAE_reported` / `MAE_restored` | 공격 구간 중 경보가 켜진 분의 보고 온도 오차와 복원 온도 오차 |
+| `false_alarms`, `false_alarms_per_day` | 공격 구간 밖에서 시작된 경보 |
+| `aftermath_alarms` | 공격이 끝난 뒤 60분 안에 시작된 경보 (오경보와 따로 센다) |
+| `missing_MAE` | `missing` 구간에서 보고값이 없을 때 복원 온도 오차 |
+
+게이트웨이 전체 구성(TLS, ACL)에서 확인한 결과: `drift` 공격(150분)을 넣었을 때 37분 만에 탐지했다. 복원 오차는 보고값 0.94 °C → 복원값 0.06 °C였다.
+
 ## 아직 남은 것
+
+- **경보가 풀리지 않을 수 있다.** 공격이 끝나도 `switch` 같은 CUSUM 점수는 다음 전환 시점까지 값을 유지해서 경보가 계속 켜져 있을 수 있다. 원본 평가에는 공격 종료가 없어서 다루지 않은 부분이다. 운영에서는 운영자가 확인하고 초기화하는 절차가 필요하다 (후속 과제).
 
 - 게이트웨이(#13)가 merge되면 `integrity.py`가 자동으로 게이트웨이 구현을 쓴다. 지금은 대체 구현을 쓴다.
 - 탐지기의 마지막 `(boot, seq)`는 메모리에만 둔다. 디스크 저장은 게이트웨이 수집기가 한다.
