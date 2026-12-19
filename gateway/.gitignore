@@ -1,0 +1,4 @@
+certs/generated/
+state/
+dynsec.json
+.pytest_cache/
