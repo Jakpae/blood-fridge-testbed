@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -8,7 +9,8 @@ from urllib.request import Request, urlopen
 import paho.mqtt.client as mqtt
 
 from .integrity import verify
-from .settings import DB, HOST, ROOT, key
+from .settings import DB, FRIDGES, HOST, SITE, key
+from .topology import collector_topics
 
 
 def write(topic, body):
@@ -38,15 +40,25 @@ class Collector:
             CREATE TABLE IF NOT EXISTS verdict (received INTEGER, topic TEXT, code TEXT);
             CREATE TABLE IF NOT EXISTS counters (id TEXT PRIMARY KEY, boot INTEGER, seq INTEGER);
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(verdict)")}
+        for column in ("id TEXT", "boot INTEGER", "seq INTEGER", "ts INTEGER", "payload_sha256 TEXT"):
+            if column.split()[0] not in columns:
+                self.db.execute(f"ALTER TABLE verdict ADD COLUMN {column}")
         self.last = {i: (b, s) for i, b, s in self.db.execute("SELECT * FROM counters")}
         self.keys = keys
         self.clock = clock
 
     def receive(self, topic, payload):
         now = time.time_ns() // 1_000_000
-        code, body = verify(topic, payload, self.keys, self.last, now_ms=now, clock=self.clock)
+        evidence = dict.fromkeys(("id", "boot", "seq", "ts"))
+        code, body = verify(topic, payload, self.keys, self.last, now_ms=now,
+                            clock=self.clock, evidence=evidence)
         with self.db:
-            self.db.execute("INSERT INTO verdict VALUES (?,?,?)", (now, topic, code))
+            self.db.execute("""
+                INSERT INTO verdict (received, topic, code, id, boot, seq, ts, payload_sha256)
+                VALUES (:received, :topic, :code, :id, :boot, :seq, :ts, :payload_sha256)
+            """, dict(received=now, topic=topic, code=code, **evidence,
+                      payload_sha256=hashlib.sha256(payload).hexdigest()))
             if code == "ok":
                 write(topic, body)
                 self.db.execute("INSERT OR REPLACE INTO counters VALUES (:id,:boot,:seq)", body)
@@ -59,7 +71,8 @@ class Collector:
 def main():
     state = Path("state")
     state.mkdir(exist_ok=True)
-    keys = {f"{ROOT}/{n}": key(f"{ROOT}/{n}") for n in ("pwr", "env", "gt", "det")}
+    keys = {f"{SITE}/{f}/{n}": key(f"{SITE}/{f}/{n}")
+            for f in FRIDGES for n in ("pwr", "env", "gt", "det")}
     collector = Collector(state / "gateway.db", keys, os.getenv("CLOCK", "wall"))
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "gateway", clean_session=False)
     client.username_pw_set("collector", os.environ["MQTT_COLLECTOR"])
@@ -67,8 +80,7 @@ def main():
     def subscribe(client, userdata, flags, reason, properties):
         if reason.is_failure:
             raise RuntimeError(str(reason))
-        topics = ["pwr/tele", "env/tele", "gt/tele", "det/est", "det/alarm"]
-        client.subscribe([(f"bft/v1/{ROOT}/{t}", 1) for t in topics])
+        client.subscribe([(topic, 1) for topic in collector_topics(SITE, FRIDGES)])
 
     client.on_connect = subscribe
     client.on_message = lambda c, u, msg: collector.receive(msg.topic, msg.payload)

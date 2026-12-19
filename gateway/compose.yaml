@@ -3,16 +3,7 @@ services:
     build:
       context: .
       dockerfile: broker/Dockerfile
-    environment:
-      SITE: ${SITE:-lab01}
-      FRIDGE: ${FRIDGE:-fr01}
-      BIND_IP: ${BIND_IP:-127.0.0.1}
-      MQTT_PWR: ${MQTT_PWR:?}
-      MQTT_ENV: ${MQTT_ENV:?}
-      MQTT_DET: ${MQTT_DET:?}
-      MQTT_GT: ${MQTT_GT:?}
-      MQTT_COLLECTOR: ${MQTT_COLLECTOR:?}
-      MQTT_EVAL: ${MQTT_EVAL:?}
+    env_file: .env
     ports:
       - "${BIND_IP:-127.0.0.1}:1883:1883"
       - "${BIND_IP:-127.0.0.1}:8883:8883"
@@ -55,6 +46,7 @@ services:
   chrony:
     build: ./chrony
     environment:
+      BIND_IP: ${BIND_IP:-127.0.0.1}
       NTP_NET: ${NTP_NET:-10.42.0.0/24}
     ports:
       - "${BIND_IP:-127.0.0.1}:123:123/udp"

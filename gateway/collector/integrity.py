@@ -8,20 +8,33 @@ def _invalid(value):
     raise ValueError(value)
 
 
-def verify(topic, payload, keys, last, *, now_ms=None, clock="wall"):
+def verify(topic, payload, keys, last, *, now_ms=None, clock="wall", evidence=None):
     """(판정, 통과한 body 또는 None)을 반환한다. last는 id별 (boot, seq) 사전이다."""
     if clock not in ("wall", "message"):
         raise ValueError(clock)
     try:
         envelope = json.loads(payload.decode("utf-8"))
-        raw, tag = envelope["body"], envelope["tag"]
-        if not isinstance(raw, str) or not isinstance(tag, str):
+        raw = envelope["body"]
+        if not isinstance(raw, str):
             return "malformed", None
         body = json.loads(raw, parse_constant=_invalid)
+        if not isinstance(body, dict):
+            return "malformed", None
+        if evidence is not None:
+            # 서명 검증 전의 값이므로 감사 로그에만 사용한다.
+            for field in ("boot", "seq", "ts"):
+                value = body.get(field)
+                if type(value) is int and 0 <= value < 2**63:
+                    evidence[field] = value
+            if isinstance(body.get("id"), str):
+                evidence["id"] = body["id"].encode().decode()
+        tag = envelope["tag"]
+        if not isinstance(tag, str):
+            return "malformed", None
         node = body["id"]
         if not isinstance(node, str) or not isinstance(body["v"], dict):
             return "malformed", None
-        if any(type(body[k]) is not int or body[k] < 0 for k in ("boot", "seq", "ts")):
+        if any(type(body[k]) is not int or not 0 <= body[k] < 2**63 for k in ("boot", "seq", "ts")):
             return "malformed", None
         data = raw.encode("utf-8")
     except (KeyError, TypeError, ValueError, RecursionError):

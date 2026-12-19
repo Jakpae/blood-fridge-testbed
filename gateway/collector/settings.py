@@ -1,14 +1,11 @@
 import os
-import re
 
 from dotenv import load_dotenv
 
+from .topology import topology
+
 load_dotenv()
-SITE = os.getenv("SITE", "lab01")
-FRIDGE = os.getenv("FRIDGE", "fr01")
-if not re.fullmatch(r"[A-Za-z0-9_-]+", SITE) or not re.fullmatch(r"fr[0-9]+", FRIDGE):
-    raise ValueError("SITE/FRIDGE 설정 확인")
-ROOT = f"{SITE}/{FRIDGE}"
+SITE, FRIDGES = topology()
 HOST = os.getenv("MQTT_HOST", "127.0.0.1")
 DB = os.getenv("INFLUX_URL", "http://127.0.0.1:8086")
 

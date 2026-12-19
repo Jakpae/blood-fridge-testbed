@@ -1,6 +1,8 @@
+import hashlib
 import hmac
 import json
 import secrets
+import sqlite3
 
 import pytest
 
@@ -52,3 +54,32 @@ def test_restart(tmp_path, monkeypatch):
     assert len(writes) == 2
     assert second.db.execute("SELECT count(*) FROM verdict").fetchone() == (5,)
     second.db.close()
+
+
+def test_verdict_migration_and_evidence(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE verdict (received INTEGER, topic TEXT, code TEXT);
+        INSERT INTO verdict VALUES (0, 'old', 'ok');
+    """)
+    db.close()
+    collector = Collector(path, KEYS, "message")
+    monkeypatch.setattr("collector.main.write", lambda t, b: None)
+    valid = packet()
+    cases = [
+        (valid, "ok", (NODE, 1, 0, NOW)),
+        (valid, "replay", (NODE, 1, 0, NOW)),
+        (valid.replace(b"4.120", b"4.12"), "auth_fail", (NODE, 1, 0, NOW)),
+        (packet(seq=True), "malformed", (NODE, 1, None, NOW)),
+        (b"bad", "malformed", (None,) * 4),
+    ]
+    for raw, code, fields in cases:
+        assert collector.receive(TOPIC, raw) == code
+        row = collector.db.execute(
+            "SELECT id,boot,seq,ts,payload_sha256 FROM verdict ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+        assert row == (*fields, hashlib.sha256(raw).hexdigest())
+    assert collector.db.execute("SELECT * FROM verdict WHERE received=0").fetchone() == (
+        0, "old", "ok", None, None, None, None, None)
+    collector.db.close()

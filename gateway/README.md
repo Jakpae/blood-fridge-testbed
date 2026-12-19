@@ -14,9 +14,11 @@ docker compose logs -f collector
 ```
 
 초기 설정은 한 번만 생성한다. .env.example에서 빈 값을 각각 독립된 32바이트
-난수의 hex로 채우며 기존 .env를 덮어쓰지 않는다. 기본 대상은 lab01/fr01이다.
-SITE나 FRIDGE를 바꾸면 .env의 BFT_KEY 이름도 같은 대문자 접두사로 바꾼다.
-한 스택은 냉장고 한 대를 담당한다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
+난수의 hex로 채우며 기존 .env를 덮어쓰지 않는다. 예시는 SITE=lab01, FRIDGES=fr01,fr02 두 대다.
+각 냉장고에 대해 pwr, env, det, gt의 MQTT 비밀번호와 HMAC 키를 각각 설정한다.
+예를 들어 fr01-pwr 계정은 MQTT_FR01_PWR와 BFT_KEY_LAB01_FR01_PWR를 사용한다.
+기존 .env는 FRIDGE를 FRIDGES로 바꾸고 MQTT_PWR 등 노드 비밀번호 변수에
+냉장고 ID를 넣는다. collector와 eval은 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
 InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함께 보존한다.
 
 기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
@@ -29,6 +31,7 @@ InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함�
 chrony는 UDP 123에서 호스트 시계를 로컬 기준(stratum 10)으로 제공한다.
 -x 옵션으로 호스트 시계를 수정하지 않는다. 호스트 시각을 먼저 확인한 다음
 격리망 클라이언트에서 `chronyd -Q -t 10 'server 10.42.0.1 iburst'`로 확인한다.
+기본 루프백 바인딩에서만 Docker 브리지 게이트웨이의 전달 요청도 허용한다.
 예시 주소는 실제 게이트웨이 주소로 교체한다. 호스트 NTP 서비스와 포트가 겹치지 않아야 한다.
 
 ## 계정과 수집
@@ -38,12 +41,12 @@ Mosquitto Dynamic Security의 기본 정책은 거부다. 실제 토픽 앞에�
 
 | 계정 | 발행 | 구독 |
 | --- | --- | --- |
-| pwr, env, gt | 각자 tele, status | 없음 |
-| det | det/est, det/alarm, det/status | pwr 및 env의 tele, status |
+| {fridge}-pwr, {fridge}-env, {fridge}-gt | 각자 tele, status | 없음 |
+| {fridge}-det | det/est, det/alarm, det/status | pwr 및 env의 tele, status |
 | collector | 없음 | pwr, env, gt의 tele 및 det/est, det/alarm |
 | eval | 없음 | gt/tele, det/est, det/alarm |
 
-collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 det 계정만 준다.
+collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 해당 냉장고의 {fridge}-det 계정만 준다.
 서명 없는 status는 수집하지 않는다. CLOCK=wall은 과거 30초와 미래 5초를 허용한다.
 가속 실험에서는 .env에 CLOCK=message를 설정해 시각 검사만 생략한다.
 
@@ -53,7 +56,10 @@ measurement는 tele, est, alarm이며 태그는 id다. 시각은 ts(ms), 필드�
 v_ 접두사가 붙은 값이다. null은 생략하고 scores 객체는 JSON 문자열로 저장한다.
 같은 measurement, id, 밀리초의 값은 InfluxDB에서 한 점으로 합쳐진다.
 
-모든 판정은 collector-state 볼륨의 SQLite verdict에 남긴다. ok만 InfluxDB로 전송하고
+모든 판정은 collector-state 볼륨의 SQLite verdict에 남긴다.
+received(ms), topic, code 외에 id, boot, seq, ts와 MQTT 원본 바이트의 SHA-256
+(payload_sha256)을 기록한다. 해석할 수 없는 필드는 NULL이며 거부된 메시지의
+필드는 인증되지 않았을 수 있다. 기존 로그는 유지하고 새 열만 NULL로 추가한다. ok만 InfluxDB로 전송하고
 성공한 노드의 마지막 (boot, seq)를 counters에 기록한다. 두 DB는 독립적이다.
 DB 장애 시 수집기는 실패 후 재시작하며 재전달 시점에 신선도 검사를 다시 수행한다.
 
@@ -69,7 +75,7 @@ docker compose down
 python -m pytest -q tests/test_integrity.py
 docker compose up -d
 docker compose ps
-python -m tools.publish
+python -m tools.publish --fridge fr01
 LIVE=1 python -m pytest -q
 ```
 
@@ -77,5 +83,5 @@ PowerShell에서는 `$env:LIVE='1'` 설정 후 `python -m pytest -q`를 실행�
 브로커와 DB 및 수집기가 준비된 후 실행한다. BIND_IP를 변경한 경우 호스트의
 MQTT_HOST도 같은 값으로 설정한다. 발행기는 10초 간격으로 env 표본 3건을 보낸다.
 통합 테스트는 양쪽 포트에서 det의 구독·발행 권한을 확인하고 새 env 표본을
-발행해 같은 밀리초의 온도를 DB에서 조회한다. 테스트용 boot는 state/test_boot에
+발행해 같은 밀리초의 온도를 DB에서 조회한다. UDP 123의 NTP 응답과 시각도 검사한다. 테스트용 boot는 state/test_boot_{fridge}에
 보존된다. 동일 ID의 에뮬레이터와 카운터가 충돌하지 않도록 별도 실험 환경에서 실행한다.
