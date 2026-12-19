@@ -41,7 +41,7 @@ def test_priority():
 
 def test_restart(tmp_path, monkeypatch):
     writes = []
-    monkeypatch.setattr("collector.main.write", lambda t, b: writes.append(b))
+    monkeypatch.setattr("collector.main.write", lambda bucket, lines: writes.extend(lines))
     path = tmp_path / "test.db"
     first = Collector(path, KEYS, "message")
     assert first.receive(TOPIC, packet(seq=100)) == "ok"
@@ -51,7 +51,6 @@ def test_restart(tmp_path, monkeypatch):
     assert second.receive(TOPIC, packet(boot=2)) == "ok"
     assert second.receive(TOPIC, packet(seq=101)) == "replay"
     assert second.receive(TOPIC, b"bad") == "malformed"
-    assert deliver(second.db)
     assert deliver(second.db)
     assert not deliver(second.db)
     assert len(writes) == 2
@@ -93,7 +92,7 @@ def test_retry_after_restart(tmp_path, monkeypatch):
     first = Collector(path, KEYS, "message")
     first.receive(TOPIC, packet())
 
-    def unavailable(topic, body):
+    def unavailable(bucket, lines):
         raise ConnectionRefusedError()
 
     monkeypatch.setattr("collector.main.write", unavailable)
@@ -102,9 +101,9 @@ def test_retry_after_restart(tmp_path, monkeypatch):
     first.db.close()
     second = Collector(path, KEYS)
     writes = []
-    monkeypatch.setattr("collector.main.write", lambda t, b: writes.append(b))
+    monkeypatch.setattr("collector.main.write", lambda bucket, lines: writes.extend(lines))
     assert deliver(second.db)
-    assert writes[0]["ts"] == NOW
+    assert writes[0].endswith(f" {NOW}")
     assert second.receive(TOPIC, packet()) == "replay"
     assert not deliver(second.db)
     second.db.close()
