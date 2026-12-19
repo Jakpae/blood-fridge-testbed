@@ -24,6 +24,10 @@ def build_parser():
     r.add_argument("--clock", choices=["wall", "message"], default="wall",
                    help="wall: 벽시계로 구간을 닫고 신선도 검사. message: 메시지 ts로 닫고 신선도 검사 생략 (에뮬레이터 가속용)")
     r.add_argument("--grace-ms", type=int, default=15_000, help="구간을 닫기 전에 기다리는 시간")
+    r.add_argument("--stall-ms", type=int, default=300_000,
+                   help="message 시계: 한 노드가 이만큼(메시지 시각) 뒤처지면 기다리지 않고 구간을 닫는다")
+    r.add_argument("--idle-close-s", type=float, default=30.0,
+                   help="message 시계: 메시지가 이만큼(초) 끊기면 남은 구간을 닫는다")
     r.add_argument("--state-dir", default=str(STATE_DIR))
     r.add_argument("--max-minutes", type=int, help="이 분 수를 처리하면 끝낸다 (테스트용)")
 

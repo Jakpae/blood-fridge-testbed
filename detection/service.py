@@ -99,8 +99,11 @@ def alarm_values(ev: dict) -> dict:
 class DetectorService:
     """MQTT 없이도 테스트할 수 있도록 메시지 처리와 발행을 분리했다. publish(topic, payload, retain) 콜백을 받는다."""
 
+    NODES = ("pwr", "env")
+
     def __init__(self, art, site, fridge, keys: dict, signer: Signer, publish, clock="wall",
-                 grace_ms=15_000, log=sys.stderr, now_ms=None):
+                 grace_ms=15_000, log=sys.stderr, now_ms=None, stall_ms=300_000, idle_close_s=30.0,
+                 monotonic=time.monotonic):
         self.site, self.fridge = site, fridge
         self.prefix = f"bft/v1/{site}/{fridge}"
         self.engine = StreamingDetector(art)
@@ -108,7 +111,13 @@ class DetectorService:
         self.keys, self.last = keys, {}
         self.signer, self.publish = signer, publish
         self.clock = clock
-        self.max_ts = 0
+        # message 시계: 노드마다 따로 진행 시각을 기록한다. 노드별 MQTT 연결은 도착 순서가 서로 달라서
+        # 한쪽이 앞서 나가도 다른 쪽 표본이 늦게(late) 버려지지 않게, 가장 늦은 노드를 기준으로 닫는다.
+        self.node_ts: dict[str, int] = {}
+        self.stall_ms = stall_ms            # 한 노드가 이만큼(메시지 시각) 뒤처지면 기다리지 않는다
+        self.idle_close_s = idle_close_s    # 메시지가 이만큼(벽시계) 끊기면 남은 구간을 닫는다
+        self._mono = monotonic
+        self._last_rx = monotonic()
         self.verdicts: dict[str, int] = {}
         self.log = log
         self._now = now_ms or (lambda: time.time_ns() // 1_000_000)
@@ -127,18 +136,39 @@ class DetectorService:
             self.last[body["id"]] = (body["boot"], body["seq"])
             node = topic.split("/")[-2]
             self.binner.add(node, body["ts"], body["v"])
-            self.max_ts = max(self.max_ts, body["ts"])
+            self.node_ts[node] = max(self.node_ts.get(node, 0), body["ts"])
+            self._last_rx = self._mono()
             if self.clock == "message":
-                self._close(self.max_ts)
+                self._close(self.watermark())
+
+    def watermark(self) -> int:
+        """message 시계의 워터마크: 노드별 최신 ts 중 가장 늦은 값.
+        한 노드가 멈추거나 아직 안 왔으면 가장 앞선 노드에서 stall_ms를 뺀 값까지만 기다린다."""
+        if not self.node_ts:
+            return 0
+        hi = max(self.node_ts.values())
+        lo = min(self.node_ts.get(n, hi - self.stall_ms) for n in self.NODES)
+        return max(lo, hi - self.stall_ms)
 
     def tick(self):
-        """벽시계 모드에서 1초마다 부른다 (메시지가 끊겨도 구간을 닫기 위해)."""
-        if self.clock == "wall":
-            with self._lock:
+        """1초마다 부른다. 벽시계 모드는 메시지가 끊겨도 구간을 닫고,
+        message 모드는 메시지가 idle_close_s 동안 없으면 남은 구간을 마저 닫는다 (유한 재생의 마지막 분)."""
+        with self._lock:
+            if self.clock == "wall":
                 self._close(self._now())
+            elif self.binner.pending and self._mono() - self._last_rx > self.idle_close_s:
+                self._emit(self.binner.flush())
+
+    def finish(self):
+        """종료 시 남은 구간을 모두 닫는다."""
+        with self._lock:
+            self._emit(self.binner.flush())
 
     def _close(self, watermark):
-        for bin_ts, v in self.binner.close(watermark):
+        self._emit(self.binner.close(watermark))
+
+    def _emit(self, bins):
+        for bin_ts, v in bins:
             res = self.engine.process(bin_ts, v["T"], v["P"], v["W"], v["Ta"])
             if res is None:
                 continue
@@ -172,7 +202,8 @@ def run_mqtt(art, args):
 
     svc = DetectorService(art, site, fridge, keys, signer,
                           publish=lambda t, p, r: c.publish(t, p, qos=1, retain=r),
-                          clock=args.clock, grace_ms=args.grace_ms)
+                          clock=args.clock, grace_ms=args.grace_ms,
+                          stall_ms=args.stall_ms, idle_close_s=args.idle_close_s)
 
     def on_connect(client, userdata, flags, reason, props):
         if reason.is_failure:
@@ -197,6 +228,8 @@ def run_mqtt(art, args):
     except KeyboardInterrupt:
         pass
     finally:
+        if not args.max_minutes:
+            svc.finish()     # 남은 구간까지 처리하고 발행한 뒤 끝낸다
         c.publish(status_topic, b'{"online":false}', qos=1, retain=True).wait_for_publish(5)
         c.disconnect()
         c.loop_stop()

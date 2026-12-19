@@ -47,3 +47,98 @@ def test_emulator_to_detector_raises_alarm(art, tmp_path):
     assert set(first) >= {"bin_ts", "T_rep", "T_est", "state", "scores", "alarm"}
     onset_min = (starts[0]["onset_ts"] - T0) // 60_000
     assert 240 <= onset_min <= 260
+
+
+# ---------------------------------------------------------------- 도착 순서 (#17 리뷰)
+def _messages(tmp_path, n_min=40, attack=None):
+    kf = tmp_path / "k.env"
+    kf.write_text("\n".join(keygen_lines(IDS)), encoding="utf-8")
+    ks = KeyStore(kf)
+    df = build_scenario(n_min, seed=7, attack=attack)
+    pub = CollectPublisher()
+    run([VirtualFridge("lab01", "fr01", df, ks, BootCounter(tmp_path))], pub, T0, speed=0, log=None)
+    tele = [(m.topic, m.payload) for m in pub.messages if m.topic.endswith(("pwr/tele", "env/tele"))]
+    return ks, tele
+
+
+def _service(art, ks, out, **kw):
+    keys = {i: ks.get(i) for i in IDS[:2]}
+    return DetectorService(art, "lab01", "fr01", keys, Signer(IDS[3], ks.get(IDS[3]), 1),
+                           publish=lambda t, p, r: out.append((t, p)), clock="message", log=None, **kw)
+
+
+def _est(out):
+    return [json.loads(json.loads(p)["body"])["v"] for t, p in out if t.endswith("/det/est")]
+
+
+def _reorder(tele, lead_ticks):
+    """pwr를 lead_ticks틱(10초 단위) 먼저 보낸 것처럼 섞는다. 노드별 순서는 유지."""
+    pwr = [m for m in tele if "/pwr/" in m[0]]
+    env = [m for m in tele if "/env/" in m[0]]
+    out = pwr[:lead_ticks]
+    for i, e in enumerate(env):
+        out.append(e)
+        if i + lead_ticks < len(pwr):
+            out.append(pwr[i + lead_ticks])
+    return out
+
+
+def test_node_lead_does_not_drop_samples(art, tmp_path):
+    """한 노드가 3분 앞서 도착해도 다른 노드의 정상 표본을 late로 버리지 않고, 결과가 순서대로 받은 것과 같다."""
+    ks, tele = _messages(tmp_path)
+    ref_out, out = [], []
+    ref = _service(art, ks, ref_out)
+    for m in tele:
+        ref.on_message(*m)
+    ref.finish()
+    svc = _service(art, ks, out)
+    for m in _reorder(tele, 18):          # pwr가 3분 앞섬
+        svc.on_message(*m)
+    svc.finish()
+    assert svc.binner.late == 0
+    assert _est(out) == _est(ref_out)
+    assert len(_est(out)) == 40           # finish()로 마지막 분까지
+
+
+def test_minute_boundary_50_to_00(art, tmp_path):
+    """env의 :50 표본이 pwr의 다음 분 :00 표본보다 늦게 와도 late가 아니다."""
+    ks, tele = _messages(tmp_path, n_min=5)
+    svc = _service(art, ks, [])
+    for m in _reorder(tele, 1):
+        svc.on_message(*m)
+    assert svc.binner.late == 0
+
+
+def test_stalled_node_does_not_block_forever(art, tmp_path):
+    """env가 멈추면 pwr가 stall_ms만큼 앞선 뒤부터 구간을 닫는다 (T는 결측으로 처리)."""
+    ks, tele = _messages(tmp_path, n_min=20)
+    out = []
+    svc = _service(art, ks, out, stall_ms=300_000)
+    env = [m for m in tele if "/env/" in m[0]]
+    pwr = [m for m in tele if "/pwr/" in m[0]]
+    for m in env[:6]:                     # env는 첫 1분만 오고 멈춘다
+        svc.on_message(*m)
+    for m in pwr:
+        svc.on_message(*m)
+    est = _est(out)
+    # pwr 마지막 ts(19:50)에서 5분 + grace 15초를 뺀 14:35 이전 분(0~13분)까지 닫힌다
+    assert len(est) == 14
+    assert "T_rep" in est[0] and all("T_rep" not in e for e in est[1:])
+
+
+def test_idle_close_flushes_last_minute(art, tmp_path):
+    """message 시계에서 메시지가 idle_close_s 동안 없으면 남은 구간을 닫는다."""
+    ks, tele = _messages(tmp_path, n_min=3)
+    t = {"now": 0.0}
+    out = []
+    svc = _service(art, ks, out, idle_close_s=30, monotonic=lambda: t["now"])
+    for m in tele:
+        svc.on_message(*m)
+    n = len(_est(out))
+    assert n < 3
+    t["now"] = 10
+    svc.tick()
+    assert len(_est(out)) == n            # 아직 기다린다
+    t["now"] = 31
+    svc.tick()
+    assert len(_est(out)) == 3
