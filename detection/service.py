@@ -99,16 +99,31 @@ def alarm_values(ev: dict) -> dict:
 class DetectorService:
     """MQTT 없이도 테스트할 수 있도록 메시지 처리와 발행을 분리했다. publish(topic, payload, retain) 콜백을 받는다."""
 
+    NODES = ("pwr", "env")
+
     def __init__(self, art, site, fridge, keys: dict, signer: Signer, publish, clock="wall",
-                 grace_ms=15_000, log=sys.stderr, now_ms=None):
+                 grace_ms=15_000, log=sys.stderr, now_ms=None, stall_s=10.0, stall_ms=1_800_000, idle_close_s=30.0,
+                 monotonic=time.monotonic, last_path: Path | None = None):
         self.site, self.fridge = site, fridge
         self.prefix = f"bft/v1/{site}/{fridge}"
         self.engine = StreamingDetector(art)
         self.binner = MinuteBinner(grace_ms)
-        self.keys, self.last = keys, {}
+        self.keys = keys
+        # 노드별 마지막 (boot, seq). 재시작해도 이어 쓰도록 저장한다 (게이트웨이 counters와 같은 역할)
+        self.last_path = Path(last_path) if last_path else None
+        self.last = self._load_last()
         self.signer, self.publish = signer, publish
         self.clock = clock
-        self.max_ts = 0
+        # message 시계: 노드마다 따로 진행 시각을 기록한다. 노드별 MQTT 연결은 도착 순서가 서로 달라서
+        # 한쪽이 앞서 나가도 다른 쪽 표본이 늦게(late) 버려지지 않게, 가장 늦은 노드를 기준으로 닫는다.
+        self.node_ts: dict[str, int] = {}
+        self.node_rx: dict[str, float] = {}  # 노드별 마지막 수신 (벽시계, monotonic)
+        self.stall_s = stall_s              # 노드 메시지가 이만큼(벽시계) 안 오면 멈춘 것으로 보고 기다리지 않는다
+        self.stall_ms = stall_ms            # 메시지 시각으로 이만큼 뒤처지면 무조건 닫는다 (메모리 상한)
+        self.idle_close_s = idle_close_s    # 메시지가 이만큼(벽시계) 끊기면 남은 구간을 닫는다
+        self._mono = monotonic
+        self._first_rx = None
+        self._last_rx = monotonic()
         self.verdicts: dict[str, int] = {}
         self.log = log
         self._now = now_ms or (lambda: time.time_ns() // 1_000_000)
@@ -127,18 +142,68 @@ class DetectorService:
             self.last[body["id"]] = (body["boot"], body["seq"])
             node = topic.split("/")[-2]
             self.binner.add(node, body["ts"], body["v"])
-            self.max_ts = max(self.max_ts, body["ts"])
+            self.node_ts[node] = max(self.node_ts.get(node, 0), body["ts"])
+            self._last_rx = self.node_rx[node] = self._mono()
+            if self._first_rx is None:
+                self._first_rx = self._last_rx
             if self.clock == "message":
-                self._close(self.max_ts)
+                self._close(self.watermark())
+
+    def watermark(self) -> int:
+        """message 시계의 워터마크: 살아 있는 노드들의 최신 ts 중 가장 늦은 값.
+
+        노드별 MQTT 연결은 도착 순서가 서로 달라 한쪽이 몇 분씩 앞설 수 있다 (최대 속도 재생).
+        그래서 뒤처진 노드를 기다리되, 그 노드의 메시지가 stall_s초(벽시계) 동안 없으면 멈춘 것으로 보고 뺀다.
+        아직 한 번도 안 온 노드는 첫 수신 후 stall_s초까지 기다린다. 메시지 시각 차이가 stall_ms를 넘으면
+        (메모리 상한) 무조건 닫는다."""
+        if not self.node_ts:
+            return 0
+        now = self._mono()
+        hi = max(self.node_ts.values())
+        lo = hi
+        for n in self.NODES:
+            if n in self.node_ts:
+                if now - self.node_rx[n] <= self.stall_s:
+                    lo = min(lo, self.node_ts[n])
+            elif now - self._first_rx <= self.stall_s:
+                lo = hi - self.stall_ms        # 아직 안 온 노드: 시작 직후에는 기다린다
+        return max(lo, hi - self.stall_ms)
 
     def tick(self):
-        """벽시계 모드에서 1초마다 부른다 (메시지가 끊겨도 구간을 닫기 위해)."""
-        if self.clock == "wall":
-            with self._lock:
+        """1초마다 부른다. 벽시계 모드는 메시지가 끊겨도 구간을 닫고,
+        message 모드는 메시지가 idle_close_s 동안 없으면 남은 구간을 마저 닫는다 (유한 재생의 마지막 분)."""
+        with self._lock:
+            if self.clock == "wall":
                 self._close(self._now())
+            elif self.binner.pending and self._mono() - self._last_rx > self.idle_close_s:
+                self._emit(self.binner.flush())
+            elif self.node_ts:
+                self._close(self.watermark())   # 멈춘 노드를 빼고 닫을 수 있게 되었는지
+
+    def finish(self):
+        """종료 시 남은 구간을 모두 닫는다."""
+        with self._lock:
+            self._emit(self.binner.flush())
+
+    def _load_last(self) -> dict:
+        if self.last_path and self.last_path.exists():
+            return {k: tuple(v) for k, v in json.loads(self.last_path.read_text(encoding="utf-8")).items()}
+        return {}
+
+    def _save_last(self):
+        if self.last_path:
+            self.last_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.last_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.last), encoding="utf-8")
+            tmp.replace(self.last_path)
 
     def _close(self, watermark):
-        for bin_ts, v in self.binner.close(watermark):
+        self._emit(self.binner.close(watermark))
+
+    def _emit(self, bins):
+        if bins:
+            self._save_last()      # 1분에 한 번 정도
+        for bin_ts, v in bins:
             res = self.engine.process(bin_ts, v["T"], v["P"], v["W"], v["Ta"])
             if res is None:
                 continue
@@ -172,7 +237,12 @@ def run_mqtt(art, args):
 
     svc = DetectorService(art, site, fridge, keys, signer,
                           publish=lambda t, p, r: c.publish(t, p, qos=1, retain=r),
-                          clock=args.clock, grace_ms=args.grace_ms)
+                          clock=args.clock, grace_ms=args.grace_ms,
+                          stall_s=args.stall_s, stall_ms=args.stall_ms, idle_close_s=args.idle_close_s,
+                          last_path=Path(args.state_dir) / f"last_{site}_{fridge}.json")
+    if args.clock == "wall" and args.grace_ms >= 25_000:
+        print(f"[detector] 경고: --grace-ms {args.grace_ms}는 너무 크다. det/est는 구간 끝 시각으로 서명되므로 "
+              "grace + 처리 지연이 30초를 넘으면 게이트웨이가 stale로 거부한다", file=sys.stderr)
 
     def on_connect(client, userdata, flags, reason, props):
         if reason.is_failure:
@@ -197,6 +267,10 @@ def run_mqtt(art, args):
     except KeyboardInterrupt:
         pass
     finally:
+        if not args.max_minutes:
+            svc.finish()
+        with svc._lock:
+            svc._save_last()     # 남은 구간까지 처리하고 발행한 뒤 끝낸다
         c.publish(status_topic, b'{"online":false}', qos=1, retain=True).wait_for_publish(5)
         c.disconnect()
         c.loop_stop()

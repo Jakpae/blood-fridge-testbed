@@ -12,7 +12,8 @@ from pathlib import Path
 
 
 def env_name(nid: str) -> str:
-    return "BFT_KEY_" + nid.upper().replace("/", "_").replace("-", "_")
+    # gateway/collector/settings.key()와 같은 규칙 (같은 .env를 함께 읽는다). 하이픈은 그대로 둔다.
+    return "BFT_KEY_" + nid.upper().replace("/", "_")
 
 
 def read_env_file(path: str | Path) -> dict[str, str]:

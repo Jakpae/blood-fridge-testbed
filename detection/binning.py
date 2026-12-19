@@ -1,7 +1,8 @@
 """10초 메시지 → UTC 1분 구간 평균 (docs/interfaces.md 5장).
 
 - 메시지의 ts(10초 구간 시작 시각)로 분 구간을 정한다.
-- 구간은 '워터마크'(벽시계 또는 지금까지 본 최대 ts)에서 grace를 뺀 시각을 지나면 닫는다.
+- 구간은 '워터마크'에서 grace를 뺀 시각을 지나면 닫는다. 워터마크는 벽시계, 또는 message 시계에서는
+  노드별 최신 ts 중 가장 늦은 값이다 (DetectorService.watermark).
 - 데이터가 하나도 없는 분도 빈 구간으로 내보낸다. 엔진은 연속된 분을 가정하기 때문이다.
 - 이미 닫힌 구간에 늦게 도착한 메시지는 버리고 개수만 센다 (late).
 """
@@ -66,6 +67,17 @@ class MinuteBinner:
             out.append((self.next_min * MIN_MS, vals))
             self.next_min += 1
         return out
+
+
+    def flush(self) -> list[tuple[int, dict]]:
+        """데이터가 들어온 마지막 분까지 모두 닫는다 (종료할 때, 메시지가 끊겼을 때)."""
+        if not self.bins:
+            return []
+        return self.close((max(self.bins) + 1) * MIN_MS + self.grace_ms)
+
+    @property
+    def pending(self) -> bool:
+        return bool(self.bins)
 
 
 def is_nan(x) -> bool:

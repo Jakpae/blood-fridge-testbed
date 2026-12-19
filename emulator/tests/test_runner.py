@@ -99,3 +99,62 @@ def test_clock_speed():
     c0 = Clock(T0, speed=0, sleep=lambda s: slept.append(s))
     c0.wait_until(T0 + 10**9)
     assert len(slept) == 1
+
+
+def test_default_start_is_next_minute():
+    from datetime import datetime, timezone
+
+    from emulator.__main__ import parse_start
+
+    at = lambda s: datetime(2026, 12, 20, 9, 34, s, tzinfo=timezone.utc)
+    assert parse_start(None, now=at(45)) == datetime(2026, 12, 20, 9, 35, tzinfo=timezone.utc)
+    # 5초 안에 경계가 오면 그다음 분 (시나리오 생성·접속 시간 확보)
+    assert parse_start(None, now=at(57)) == datetime(2026, 12, 20, 9, 36, tzinfo=timezone.utc)
+
+
+def test_wall_clock_aligns_ts_with_utc(keyfile, tmp_path):
+    """:45에 시작해도 :00 표본은 :00에 나가야 한다 (#14 리뷰: 45초 늦어져 stale)."""
+    t = {"now": 1_797_811_200.0 - 15}           # 정각 분 15초 전 (=:45)
+    sent_at = []
+
+    def sleep(dt):
+        t["now"] += dt + 0.01                     # 접속·처리 지연 10 ms
+
+    class Pub(CollectPublisher):
+        def publish(self, msg):
+            if msg.topic.endswith("/tele"):
+                sent_at.append((json.loads(json.loads(msg.payload)["body"])["ts"], t["now"]))
+            super().publish(msg)
+
+    t0 = 1_797_811_200_000
+    fr = VirtualFridge("lab01", "fr01", build_scenario(2, seed=1), KeyStore(keyfile), BootCounter(tmp_path))
+    clock = Clock(t0, 1, sleep=sleep, wall=True, epoch=lambda: t["now"])
+    run([fr], Pub(), t0, 1, log=None, clock=clock)
+    assert sent_at and all(abs(wall - ts / 1000) < 0.1 for ts, wall in sent_at)
+
+
+def test_wall_clock_skips_samples_already_past(keyfile, tmp_path):
+    t0 = 1_797_811_200_000
+    now = t0 / 1000 + 25                          # 접속이 25초 늦어짐
+    fr = VirtualFridge("lab01", "fr01", build_scenario(1, seed=1), KeyStore(keyfile), BootCounter(tmp_path))
+    pub = CollectPublisher()
+    clock = Clock(t0, 1, sleep=lambda dt: None, wall=True, epoch=lambda: now)
+    run([fr], pub, t0, 1, log=None, clock=clock)
+    ts = sorted({json.loads(json.loads(m.payload)["body"])["ts"] for m in pub.messages if m.topic.endswith("/tele")})
+    assert clock.skipped == 2 and ts[0] == t0 + 20_000   # :00, :10은 건너뛰고 :20부터
+
+
+def test_max_speed_syncs_every_minute(keyfile, tmp_path):
+    """최대 속도에서 1분마다 sync()를 불러 노드별 연결의 진행 차이를 묶는다 (#14·#17 리뷰)."""
+    class Pub(CollectPublisher):
+        syncs = []
+
+        def sync(self):
+            self.syncs.append(len(self.messages))
+
+    fr = VirtualFridge("lab01", "fr01", build_scenario(5, seed=1), KeyStore(keyfile), BootCounter(tmp_path))
+    pub = Pub()
+    run([fr], pub, T0, speed=0, log=None)
+    assert len(pub.syncs) == 5
+    per_min = 3 * 6                                    # pwr, env, gt × 10초 6틱
+    assert pub.syncs[:2] == [1 * per_min + 3, 2 * per_min + 3]   # 앞의 3은 시작 status

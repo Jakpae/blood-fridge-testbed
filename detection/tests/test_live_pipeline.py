@@ -58,7 +58,7 @@ def test_end_to_end(art_path, tmp_path):
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
         det = subprocess.Popen([py, "-m", "detection", "run", "--artifact", str(art_path), "--broker", "127.0.0.1",
                                 "--port", str(port), "--keys-file", str(kf), "--clock", "message",
-                                "--state-dir", str(tmp_path / "det"), "--max-minutes", str(MINUTES - 2)],
+                                "--state-dir", str(tmp_path / "det"), "--max-minutes", str(MINUTES), "--idle-close-s", "2"],
                                cwd=ROOT, env=env, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         procs.append(det)
         for _ in range(200):     # 탐지기가 구독을 시작할 때까지 기다린다 (retain된 status로 확인)
@@ -72,6 +72,7 @@ def test_end_to_end(art_path, tmp_path):
         assert emu.returncode == 0, emu.stderr
         _, err = det.communicate(timeout=180)
         assert det.returncode == 0, err
+        time.sleep(1.0)          # 마지막 det/est가 구독자에게 도착할 때까지
         sub.loop_stop()
         sub.disconnect()
     finally:
@@ -81,6 +82,7 @@ def test_end_to_end(art_path, tmp_path):
 
     est = [t for t, _ in got if t.endswith("/det/est")]
     alarms = [json.loads(json.loads(p)["body"])["v"] for t, p in got if t.endswith("/det/alarm")]
-    assert len(est) >= MINUTES - 5
+    assert len(est) == MINUTES, err          # 마지막 분까지 모두 닫혀야 한다 (#17 리뷰)
+    assert "늦은 메시지 0" in err, err       # 노드별 도착 순서가 달라도 정상 표본을 버리지 않는다
     assert any(a["event"] == "start" for a in alarms), err
     assert "'ok'" in err and "auth_fail" not in err

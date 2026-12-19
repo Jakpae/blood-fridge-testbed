@@ -45,3 +45,13 @@ def test_keystore(tmp_path, monkeypatch):
     assert env_name(NID) == "BFT_KEY_LAB01_FR01_ENV"
     monkeypatch.setenv("BFT_KEY_LAB01_FR01_PWR", KEY.hex())
     assert KeyStore().get("lab01/fr01/pwr") == KEY
+
+
+def test_key_env_name_matches_gateway():
+    """게이트웨이 collector/settings.key()와 같은 변수 이름 (#14 리뷰: 하이픈 처리 불일치)."""
+    from emulator.keys import env_name
+
+    # gateway/collector/settings.py key()의 규칙을 옮김 (모듈은 import 시 .env를 읽어서 직접 부르지 않는다)
+    gateway_rule = lambda node: "BFT_KEY_" + node.upper().replace("/", "_")
+    for nid in ("lab01/fr01/pwr", "lab-01/fr-02/env", "lab_1/fr01/gt"):
+        assert env_name(nid) == gateway_rule(nid)
