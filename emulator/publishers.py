@@ -120,6 +120,10 @@ class MqttPublisher:
             if not info.is_published():
                 raise TimeoutError(f"MQTT 전송 확인 실패 (mid={info.mid})")
 
+    def sync(self):
+        """보낸 메시지가 모두 브로커에 도착(QoS 1 PUBACK)할 때까지 기다린다."""
+        self._drain(0)
+
     def flush(self):
         try:
             self._drain(0)
