@@ -4,8 +4,9 @@
 1) --sim: simulation 물리 모델로 정상 운전 데이터를 만들어 학습한다 (에뮬레이터와 짝을 맞출 때).
    - --quick: 학습 4일, 검증 2일×4, 보정 2일×2 (약 20초)
    - 기본: step1_generate.py와 같은 분량 (학습 10일, 검증 2일×15, 보정 2일×10, 약 2~3분)
-2) --csv: 실측 정상 운전 데이터 (1분 간격). 열: T, W, Ta와 P(bar) 또는 Te(°C). 결측은 비워 둔다.
-   앞 40%를 학습에 쓰고, 나머지를 1일 단위로 잘라 검증과 보정에 2:1로 나눈다. 최소 4일이 필요하다.
+2) --csv: 실측 정상 운전 데이터 (1분 간격, `python -m detection export` 출력). 열: T, W, Ta와 P(bar) 또는 Te(°C).
+   결측은 비워 둔다 (10분 이하는 보간). 앞 40%를 학습에 쓰고, 나머지를 1일 단위로 잘라
+   검증과 보정에 2:1로 나눈다 (겹치지 않게). 최소 4일이 필요하다.
 """
 from __future__ import annotations
 
@@ -40,15 +41,33 @@ def sim_datasets(plant_index: int, quick: bool, start_min: int = 0):
     return tr, va, ca
 
 
+GAP_FILL_MIN = 10   # 이보다 짧은 T·P 결측은 선형 보간한다 (더 길면 데이터를 다시 받아야 한다)
+
+
 def csv_datasets(path):
+    """실측 1분 CSV(`python -m detection export` 출력과 같은 열) → 학습·검증·보정 데이터.
+
+    - P(bar)가 없는 분은 Te(증발기 온도)를 R-134a 포화압력으로 바꿔 채운다 (탐지기 binning과 같은 규칙).
+    - 실측에는 정답 운전 상태(u, d)가 없다. train_one은 이를 '전력 상태 정확도' 계산에만 쓰므로,
+      학습 데이터로 맞춘 전력 모델의 추정값을 넣고 정확도는 측정 불가(NaN)로 기록한다 (calibrate()).
+    - 검증과 보정은 서로 겹치지 않는 날로 나눈다.
+    """
     df = pd.read_csv(path)
-    if "P" not in df and "Te" in df:
-        df["P"] = sim_core.psat_r134a(df["Te"].to_numpy(float))
+    if "Te" in df:
+        te_p = pd.Series(sim_core.psat_r134a(pd.to_numeric(df["Te"], errors="coerce").to_numpy(float)), index=df.index)
+        df["P"] = pd.to_numeric(df["P"], errors="coerce").fillna(te_p) if "P" in df else te_p
     need = {"T", "P", "W", "Ta"}
     if not need <= set(df.columns):
         raise SystemExit(f"CSV에 {sorted(need - set(df.columns))} 열이 없다 (P 대신 Te도 가능)")
     df = df.rename(columns={"T": "T_rep", "P": "P_rep"})
-    df[["W", "Ta"]] = df[["W", "Ta"]].ffill()
+    for c in ("T_rep", "P_rep", "W", "Ta"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df[["T_rep", "P_rep"]] = df[["T_rep", "P_rep"]].interpolate(limit=GAP_FILL_MIN, limit_area="inside")
+    df[["W", "Ta"]] = df[["W", "Ta"]].ffill().bfill()
+    bad = df[["T_rep", "P_rep", "W", "Ta"]].isna().any(axis=1)
+    if bad.any():
+        raise SystemExit(f"{GAP_FILL_MIN}분 넘게 비었거나 처음·끝이 빈 행이 {int(bad.sum())}개 있다. "
+                         "그 구간을 빼고 다시 내보내야 한다")
     n = len(df)
     if n < 4 * DAY:
         raise SystemExit(f"정상 운전 데이터가 최소 4일({4 * DAY}분) 필요하다 (현재 {n}분)")
@@ -57,14 +76,28 @@ def csv_datasets(path):
     tr["run"] = 0
     rest = df.iloc[n_tr:].reset_index(drop=True)
     days = [rest.iloc[i:i + DAY].reset_index(drop=True) for i in range(0, len(rest) - DAY + 1, DAY)]
-    va = [d for i, d in enumerate(days) if i % 3 != 2]
-    ca = [d for i, d in enumerate(days) if i % 3 == 2] or days[-1:]
+    if len(days) < 2:
+        raise SystemExit("검증·보정용으로 학습 뒤 최소 2일이 더 필요하다")
+    if len(days) < 3:
+        va, ca = days[:1], days[1:]
+    else:
+        va = [d for i, d in enumerate(days) if i % 3 != 2]
+        ca = [d for i, d in enumerate(days) if i % 3 == 2]
+
+    from models import PowerState    # simulation/
+    ps = PowerState().fit(tr["W"])
+    for d in va + ca:
+        st = ps.predict(d["W"])
+        d["u"] = (st == 1).astype(int)
+        d["d"] = (st == 2).astype(int)
     return tr, va, ca
 
 
 def calibrate(tr, va, ca, meta: dict) -> dict:
     t0 = time.time()
     art, info = _train_one()(tr, va, ca)
+    if meta.get("source") == "csv":
+        info["power_acc"] = float("nan")   # 실측에는 정답 운전 상태가 없다 (csv_datasets 참고)
     art["_meta"] = {**meta, "info": {k: float(v) for k, v in info.items()}, "train_seconds": time.time() - t0}
     return art
 
@@ -84,7 +117,7 @@ def main(args):
     joblib.dump(art, out)
     i = art["_meta"]["info"]
     print(f"저장: {out} ({art['_meta']['train_seconds']:.0f}초)\n"
-          f"  전력 상태 정확도 {i['power_acc']:.3f}, 단열 시정수 {1 / i['a']:.0f}분, 냉각 {i['b']:.3f}, 히터 {i['h']:.3f}\n"
+          f"  전력 상태 정확도 {'측정 불가 (실측)' if np.isnan(i['power_acc']) else format(i['power_acc'], '.3f')}, 단열 시정수 {1 / i['a']:.0f}분, 냉각 {i['b']:.3f}, 히터 {i['h']:.3f}\n"
           f"  30분 굴림 RMSE {i['rmse30_hybrid']:.3f} °C, 가상 센서 MAE {i['virtual_mae']:.3f} °C")
 
 

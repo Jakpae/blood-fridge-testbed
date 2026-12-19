@@ -110,20 +110,37 @@ def test_minute_boundary_50_to_00(art, tmp_path):
 
 
 def test_stalled_node_does_not_block_forever(art, tmp_path):
-    """env가 멈추면 pwr가 stall_ms만큼 앞선 뒤부터 구간을 닫는다 (T는 결측으로 처리)."""
+    """env가 멈추면(stall_s 동안 메시지 없음) 기다리지 않고 pwr 기준으로 닫는다 (T는 결측으로 처리)."""
     ks, tele = _messages(tmp_path, n_min=20)
+    t = {"now": 0.0}
     out = []
-    svc = _service(art, ks, out, stall_ms=300_000)
+    svc = _service(art, ks, out, stall_s=10, monotonic=lambda: t["now"])
     env = [m for m in tele if "/env/" in m[0]]
     pwr = [m for m in tele if "/pwr/" in m[0]]
     for m in env[:6]:                     # env는 첫 1분만 오고 멈춘다
         svc.on_message(*m)
-    for m in pwr:
+    for m in pwr[:60]:                    # 벽시계 5초 사이: env를 아직 기다린다
+        svc.on_message(*m)
+    assert len(_est(out)) == 0
+    t["now"] = 15                         # env가 15초째 조용함 → 멈춘 것으로 본다
+    svc.tick()
+    for m in pwr[60:]:
         svc.on_message(*m)
     est = _est(out)
-    # pwr 마지막 ts(19:50)에서 5분 + grace 15초를 뺀 14:35 이전 분(0~13분)까지 닫힌다
-    assert len(est) == 14
+    # pwr 마지막 ts(19:50) - grace 15초 → 0~18분이 닫힌다
+    assert len(est) == 19
     assert "T_rep" in est[0] and all("T_rep" not in e for e in est[1:])
+    assert svc.binner.late == 0
+
+
+def test_memory_cap_closes_when_lag_is_huge(art, tmp_path):
+    """벽시계로는 살아 있어도 메시지 시각 차이가 stall_ms를 넘으면 닫는다."""
+    ks, tele = _messages(tmp_path, n_min=20)
+    out = []
+    svc = _service(art, ks, out, stall_ms=5 * 60_000)
+    for m in _reorder(tele, 6 * 12):      # pwr가 12분 앞섬
+        svc.on_message(*m)
+    assert len(_est(out)) > 0
 
 
 def test_idle_close_flushes_last_minute(art, tmp_path):
@@ -142,3 +159,19 @@ def test_idle_close_flushes_last_minute(art, tmp_path):
     t["now"] = 31
     svc.tick()
     assert len(_est(out)) == 3
+
+
+def test_counters_survive_restart(art, tmp_path):
+    """재시작 후에도 이미 받은 (boot, seq)를 replay로 거부한다 (#17 리뷰 권장)."""
+    ks, tele = _messages(tmp_path, n_min=3)
+    path = tmp_path / "det" / "last.json"
+    first = _service(art, ks, [], last_path=path)
+    for m in tele[:24]:                 # 2분치
+        first.on_message(*m)
+    first.finish()
+    again = _service(art, ks, [], last_path=path)
+    again.on_message(*tele[0])
+    assert again.verdicts == {"replay": 1}
+    for m in tele[24:]:
+        again.on_message(*m)
+    assert again.verdicts["ok"] == len(tele) - 24
