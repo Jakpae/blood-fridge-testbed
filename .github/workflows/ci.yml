@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.f.outputs.python }}
+      firmware: ${{ steps.f.outputs.firmware }}
+      gateway: ${{ steps.f.outputs.gateway }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            python:
+              - 'simulation/**'
+              - 'emulator/**'
+              - 'detection/**'
+              - 'gateway/**'
+              - 'network/**'
+              - 'dashboard/**'
+              - '.github/workflows/ci.yml'
+            firmware:
+              - 'firmware/**'
+            gateway:
+              - 'gateway/**'
+
+  # ---------------------------------------------------------------- Python 폴더별 테스트
+  python:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [emulator, detection, gateway, network, dashboard]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 폴더에 테스트가 있는지 확인
+        id: has
+        run: |
+          if [ -f "${{ matrix.dir }}/requirements.txt" ] && [ -d "${{ matrix.dir }}/tests" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::${{ matrix.dir }}/ 에 requirements.txt 또는 tests/ 가 없어 건너뜀"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.has.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ matrix.dir }}/requirements.txt
+      - name: Mosquitto 설치 (통합 테스트용)
+        if: steps.has.outputs.run == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mosquitto
+          sudo systemctl stop mosquitto || true
+      - name: 의존성 설치
+        if: steps.has.outputs.run == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ${{ matrix.dir }}/requirements.txt ruff pytest
+      - name: ruff (문법 오류와 정의되지 않은 이름만 검사)
+        if: steps.has.outputs.run == 'true'
+        run: ruff check --select E9,F63,F7,F82 ${{ matrix.dir }}
+      - name: pytest
+        if: steps.has.outputs.run == 'true'
+        env:
+          MOSQUITTO_BIN: /usr/sbin/mosquitto
+        run: python -m pytest ${{ matrix.dir }}/tests -q
+
+  # ---------------------------------------------------------------- 펌웨어 빌드
+  firmware:
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/**/platformio.ini') }}
+      - run: pip install platformio
+      - name: pio run (firmware/*/platformio.ini 전부)
+        run: |
+          shopt -s nullglob
+          found=0
+          for ini in firmware/*/platformio.ini; do
+            found=1
+            dir=$(dirname "$ini")
+            # secrets.h가 없으면 예시 파일로 빌드한다 (비밀정보는 커밋하지 않는다)
+            for ex in $(find "$dir" -name 'secrets.example.h'); do
+              [ -f "${ex%secrets.example.h}secrets.h" ] || cp "$ex" "${ex%secrets.example.h}secrets.h"
+            done
+            echo "::group::$dir"
+            pio run -d "$dir"
+            echo "::endgroup::"
+          done
+          [ $found = 1 ] || echo "::notice::platformio.ini가 없어 건너뜀"
+
+  # ---------------------------------------------------------------- docker compose 설정 검사
+  compose:
+    needs: changes
+    if: needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose config
+        run: |
+          shopt -s nullglob
+          files=(gateway/compose.yaml gateway/compose.yml gateway/docker-compose.yml gateway/docker-compose.yaml)
+          [ ${#files[@]} -gt 0 ] || { echo "::notice::compose 파일 없음"; exit 0; }
+          # .env.example의 빈 값을 임시 값으로 채워서 필수 변수 검사를 통과시킨다 (실제 비밀정보 아님)
+          if [ -f gateway/.env.example ] && [ ! -f gateway/.env ]; then
+            sed 's/=$/=ci-dummy/' gateway/.env.example > gateway/.env
+          fi
+          for f in "${files[@]}"; do docker compose -f "$f" config -q && echo "$f OK"; done
+
+  # ---------------------------------------------------------------- 비밀정보 검사
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz | tar xz gitleaks
+          ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml .
+
+  # ---------------------------------------------------------------- AGENTS.md 규칙 검사 (PR만)
+  agents-rules:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 담당 폴더 침범 검사 (경고만) + 규약 파일 변경 라벨 검사 (실패)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python .github/scripts/check_agents_rules.py
