@@ -42,8 +42,8 @@ def sim_datasets(plant_index: int, quick: bool, start_min: int = 0):
 
 def csv_datasets(path):
     df = pd.read_csv(path)
-    if "P" not in df and "Te" in df:
-        df["P"] = sim_core.psat_r134a(df["Te"].to_numpy(float))
+    if ("P" not in df or df["P"].isna().all()) and "Te" in df:
+        df["P"] = sim_core.psat_r134a(df["Te"].to_numpy(float))   # 압력 센서가 없으면 증발기 온도로
     need = {"T", "P", "W", "Ta"}
     if not need <= set(df.columns):
         raise SystemExit(f"CSV에 {sorted(need - set(df.columns))} 열이 없다 (P 대신 Te도 가능)")

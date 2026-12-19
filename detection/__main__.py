@@ -1,4 +1,4 @@
-"""python -m detection {run | calibrate | replay} ..."""
+"""python -m detection {run | calibrate | replay | export | evaluate} ..."""
 from __future__ import annotations
 
 import argparse
@@ -37,7 +37,60 @@ def build_parser():
     o.add_argument("--artifact", required=True)
     o.add_argument("--csv", required=True, help="열: T(또는 T_rep), W, Ta, P(또는 P_rep, bar) 또는 Te")
     o.add_argument("--out", required=True)
+    for name, hlp in (("export", "InfluxDB의 측정값을 1분 CSV로 내보낸다 (calibrate --csv 입력용)"),
+                      ("evaluate", "InfluxDB의 정답(gt)과 탐지 결과(det)를 비교해 지표를 계산한다")):
+        x = sub.add_parser(name, help=hlp)
+        x.add_argument("--env-file", help="INFLUX_URL, INFLUX_TOKEN이 담긴 .env (게이트웨이 .env)")
+        x.add_argument("--influx-url")
+        x.add_argument("--site", default="lab01")
+        x.add_argument("--fridge", default="fr01")
+        x.add_argument("--start", required=True, help="Flux 시각 (예: -7d, 2026-12-20T00:00:00Z)")
+        x.add_argument("--stop", default="now()", help="Flux 시각 (기본 now()). 에뮬레이터 시각이 미래면 직접 지정")
+        x.add_argument("--bucket", default="tele")
+        if name == "evaluate":
+            x.add_argument("--gt-bucket", help="정답 데이터 bucket (#19 이후 분리되면 지정)")
+            x.add_argument("--out", help="공격 구간별 결과 CSV")
+        else:
+            x.add_argument("--out", required=True)
     return p
+
+
+def _influx(args):
+    from .influx import Influx
+    from .service import read_env_file
+    return Influx(url=args.influx_url, env=read_env_file(args.env_file))
+
+
+def export_main(args):
+    from .influx import minute_table
+    ix = _influx(args)
+    base = f"{args.site}/{args.fridge}"
+    pwr = ix.fields(args.bucket, "tele", f"{base}/pwr", args.start, args.stop)
+    env = ix.fields(args.bucket, "tele", f"{base}/env", args.start, args.stop)
+    m = minute_table(pwr, env)
+    m.to_csv(args.out, index=False)
+    days = len(m) / 1440
+    print(f"저장: {args.out} ({len(m)}분 = {days:.1f}일, 열 {list(m.columns)})", file=sys.stderr)
+    if days < 4:
+        print("주의: calibrate --csv에는 정상 운전 4일 이상이 필요하다", file=sys.stderr)
+
+
+def evaluate_main(args):
+    import json
+
+    import pandas as pd
+
+    from .evaluate import evaluate, from_influx
+    gt, est, al = from_influx(_influx(args), args.site, args.fridge, args.start, args.stop, args.bucket, args.gt_bucket)
+    if gt.empty or est.empty:
+        raise SystemExit(f"데이터 없음: gt {len(gt)}행, est {len(est)}행 (시간 범위와 bucket 확인)")
+    r = evaluate(gt, est, al)
+    print(json.dumps(r["summary"], ensure_ascii=False, indent=1))
+    ep = pd.DataFrame(r["episodes"])
+    if len(ep):
+        print(ep.to_string(index=False), file=sys.stderr)
+    if args.out:
+        ep.to_csv(args.out, index=False)
 
 
 def replay_main(args):
@@ -49,8 +102,8 @@ def replay_main(args):
 
     art = load_artifact(args.artifact)
     df = pd.read_csv(args.csv).rename(columns={"T_rep": "T", "P_rep": "P"})
-    if "P" not in df and "Te" in df:
-        df["P"] = sim_core.psat_r134a(df["Te"].to_numpy(float))
+    if ("P" not in df or df["P"].isna().all()) and "Te" in df:
+        df["P"] = sim_core.psat_r134a(df["Te"].to_numpy(float))   # 압력 센서가 없으면 증발기 온도로
     eng = StreamingDetector(art)
     rows, events = [], []
     for i, r in enumerate(df.itertuples(index=False)):
@@ -74,6 +127,10 @@ def main(argv=None):
         cal_main(args)
     elif args.cmd == "replay":
         replay_main(args)
+    elif args.cmd == "export":
+        export_main(args)
+    elif args.cmd == "evaluate":
+        evaluate_main(args)
     else:
         from .calibrate import load_artifact
         from .service import run_mqtt
