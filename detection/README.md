@@ -1,0 +1,106 @@
+# detection: 실시간 위변조 탐지 엔진
+
+`simulation/`의 배치 탐지(`detect.py`, `models.py`, `step3_evaluate.py`의 복원 로직)를 **1분 단위 스트리밍**으로 옮겼다. 원본 코드는 수정하지 않고 불러와 쓴다.
+
+```
+pwr/tele, env/tele (10초, 서명)
+  → 수신 검증 (gateway/collector/integrity.py, 없으면 같은 규칙의 대체 구현)
+  → UTC 1분 구간 평균 (binning.py)
+  → 엔진 (engine.py): 전력 상태(GMM) → 가상 온도 센서 → 열모델 30분 굴림 → 표준화 → CUSUM → 경보
+  → det/est (매분), det/alarm (경보 시작·끝), 둘 다 det 키로 서명
+```
+
+## 설치
+
+저장소 루트에서 실행한다.
+
+```powershell
+pip install -r detection/requirements.txt
+```
+
+## 사용법
+
+```powershell
+# 1) 학습 아티팩트 만들기
+python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib  # simulation 냉장고 0번 (에뮬레이터 fr01), 약 20초
+python -m detection calibrate --sim 0 --out detection/artifacts/fr01.joblib          # step1과 같은 분량, 약 2~3분
+python -m detection calibrate --csv data/fr01_normal.csv --out detection/artifacts/fr01.joblib  # 실측 정상 운전 (1분 간격, 4일 이상)
+
+# 2) 실시간 탐지 (에뮬레이터를 가속 재생할 때는 --clock message)
+python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file .env --clock message
+python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file gateway/.env --auth-file gateway/.env --tls --cafile gateway/certs/generated/ca.crt
+
+# 3) 오프라인 재생 (1분 CSV → 결과 CSV). 네트워크 실험(#8)에서 손실·지연을 준 데이터를 비교할 때 쓴다.
+python -m detection replay --artifact detection/artifacts/fr01.joblib --csv episode.csv --out result.csv
+```
+
+에뮬레이터와 함께 돌려 보기:
+```powershell
+python -m emulator keygen --with-det --out .env
+python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
+python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file .env --clock message   # 창 1
+python -m emulator --keys-file .env --speed 0 --duration-min 400 --attack offset --at 300               # 창 2
+```
+
+### `run` 옵션
+
+| 옵션 | 기본값 | 설명 |
+|---|---|---|
+| `--clock` | `wall` | `wall`: 벽시계로 구간을 닫고 신선도(stale, future)를 검사한다. `message`: 메시지 ts로 구간을 닫고 신선도 검사를 생략한다 (규약 5장, 에뮬레이터 가속용) |
+| `--grace-ms` | 15000 | 구간을 닫기 전에 늦은 메시지를 기다리는 시간 |
+| `--keys-file` | — | `BFT_KEY_*` (pwr, env는 검증용, det는 서명용) |
+| `--auth-file` | — | MQTT 계정. `MQTT_FR01_DET`(계정 `fr01-det`)를 먼저 찾고, 없으면 `MQTT_DET`(계정 `det`) |
+| `--max-minutes` | — | 이 분 수를 처리하면 끝낸다 (테스트용) |
+
+## 원본 배치와의 차이 (의도된 것)
+
+1. **미래를 보지 않는다.**
+   - 원본 `PowerState.predict()`는 5분보다 짧은 '제상'을 냉각으로 고치는데, 이때 미래 데이터를 본다. 그래서 제상이 시작된 직후 몇 분은 스트리밍에서 아직 냉각으로 보일 수 있다.
+   - **"그 시점까지의 데이터만으로 돌린 배치"와는 원신호가 소수점까지 같다** (테스트로 확인).
+2. **원인 판별 구간이 다르다.**
+   - 배치는 [경보 시점, 에피소드 끝]을 쓴다. 스트리밍은 경보가 시작될 때 [추정 시작, 지금]을 쓰고, 경보가 이어지는 동안 [경보 시점, 지금]으로 매분 다시 판별한다.
+   - 경보 시작 이벤트의 `sensors`는 첫 판단이고, 끝 이벤트의 `sensors`가 최종 판단이다.
+3. **입력이 빠졌을 때**
+   - 전력(`W`, `Ta`)이 빠진 분은 직전 값을 이어 쓴다.
+   - 온도(`T`)가 빠진 분은 마지막 보고값에서 열모델로 굴린 값을 `T_est`로 낸다. 원본 누락 복원의 "열 모델(전력)" 방식과 같다.
+4. **압력 입력**
+   - 실물에서는 압력 대신 증발기 온도 `Te`를 쓴다. 엔진에는 `psat_r134a(Te)`로 바꿔서 넣는다.
+   - 가상 센서는 `tsat_r134a(P)`, 즉 증발 온도를 입력으로 쓰므로, 냉매 종류와 상관없이 `Te`를 그대로 쓰는 것과 같다.
+
+## 복원 온도 `T_est`
+
+| 상황 | 방법 (`method`) |
+|---|---|
+| 경보 없음, 보고값 있음 | 보고값 그대로 (`reported`) |
+| 경보 없음, 보고값 결측 | 마지막 보고값에서 열모델로 굴린 값 (`gap_thermal`) |
+| 경보, 원인 `T` 또는 `?` | 가상 온도 센서 (`virtual`) |
+| 경보, 원인 `T+P` | 추정 시작 직전 보고값에서 전력 기반 열모델로 굴린 값 (`thermal`) |
+
+## 성능
+
+| 환경 | 1분 구간 처리 시간 |
+|---|---|
+| Ryzen 5 7500F, Windows 11, Python 3.12 | **약 45 ms** |
+| Raspberry Pi 5 | (미측정) 몇 배 느리더라도 1분 주기에는 여유가 있을 것으로 예상 |
+
+대부분의 시간은 열모델 30분 굴림(보정층 `HistGradientBoostingRegressor.predict`를 30번 호출)에 쓴다.
+
+## 테스트
+
+```powershell
+pytest detection/tests -q                                   # 약 3분 (학습 아티팩트를 한 번 만든다)
+$env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # 종단 간 테스트 포함
+```
+
+| 테스트 | 확인하는 것 |
+|---|---|
+| `test_engine_regression.py` | 원신호 8종이 "그 시점까지만 넣은 배치"와 정확히 같다. 공격 4종(`offset`, `multi`, `defrost_replay`, `compoff_replay`)의 첫 경보가 전체 배치와 5분 안에서 같다. 공격 전에는 경보가 없다. 복원 오차가 보고값보다 작다. 결측 구간을 복원한다. 전력 결측은 직전 값으로 채운다 |
+| `test_binning.py` | 1분 평균, grace, 빈 구간 생성, 늦은 메시지 처리, Te → P 변환 |
+| `test_service.py` | 에뮬레이터 메시지 3,960건이 모두 검증을 통과하고, det/est와 det/alarm이 규약대로 서명되며, 공격 시작 추정이 실제와 10분 안에 든다 |
+| `test_live_pipeline.py` | 에뮬레이터 프로세스 → Mosquitto → 탐지기 프로세스 → 경보 수신 (Mosquitto가 없으면 건너뜀) |
+
+## 아직 남은 것
+
+- 게이트웨이(#13)가 merge되면 `integrity.py`가 자동으로 게이트웨이 구현을 쓴다. 지금은 대체 구현을 쓴다.
+- 탐지기의 마지막 `(boot, seq)`는 메모리에만 둔다. 디스크 저장은 게이트웨이 수집기가 한다.
+- 실측 데이터 보정(`calibrate --csv`)은 실물 하드웨어가 생긴 뒤에 검증한다. 인버터 냉장고는 모델 확장이 필요하다 (#16 리뷰 참고).

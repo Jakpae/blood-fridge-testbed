@@ -1,0 +1,269 @@
+"""1분 단위 스트리밍 탐지 엔진.
+
+simulation/detect.py의 배치 처리(raw_signals → scores → alarms → onset_estimate → attribute)와
+simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계산하도록 옮겼다.
+
+배치와 다른 점 (의도된 차이)
+1. 인과성: 배치는 에피소드 전체를 한 번에 보지만, 스트리밍은 지금까지의 데이터만 본다.
+   - PowerState.predict()는 5분보다 짧은 '제상'을 냉각으로 바로잡는다. 제상이 막 시작된 1~4분 동안은
+     스트리밍에서 아직 냉각으로 보일 수 있다 (배치는 미래를 보고 바로 제상으로 판단).
+   - 원인 판별(attribute)은 배치가 [경보 시점, 에피소드 끝]을 쓰는 반면, 스트리밍은 [추정 시작, 지금]을 쓰고
+     경보가 이어지는 동안 매분 다시 계산한다.
+2. 버퍼: 최근 buffer_min분(기본 1440)만 보관한다. since(상태 지속 시간)는 600분에서 잘리므로
+   버퍼가 600 + WINDOW_H분보다 길면 결과에 영향이 없다.
+3. 결측 입력: W, Ta가 빠진 분은 직전 값을 이어 쓴다 (전력 채널 패킷 손실 대비). T, P가 빠지면 NaN으로 둔다
+   (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ._simlib import sim_config, sim_detect, sim_models
+
+H = sim_config.WINDOW_H
+CUSUM_K = sim_config.CUSUM_K
+Z_CLIP = sim_config.Z_CLIP
+FLOOR = sim_config.THERMAL_SCALE_FLOOR
+POINTWISE = sim_detect.POINTWISE
+ONE_SIDED_LOW = sim_detect.ONE_SIDED_LOW
+FINAL_MODULES = sim_detect.CONFIGS[list(sim_detect.CONFIGS)[-1]]
+POINT_ONSET = {"z_T", "z_P", "maha", "virtual_pt"}   # step3_evaluate와 같다: 이 모듈이면 경보 시점을 시작으로 본다
+ATTR_SIGNALS = ("virtual", "thermal_P", "switch_P", "thermal", "switch")
+STATE_NAMES = {0: "idle", 1: "cool", 2: "defrost"}
+MIN_BUFFER = 600 + H + 10
+
+
+@dataclass
+class MinuteResult:
+    index: int                 # 엔진이 받은 몇 번째 분인지 (0부터)
+    bin_ts: int
+    T_rep: float               # NaN이면 결측
+    T_est: float
+    state: str
+    scores: dict
+    alarm: bool
+    events: list = field(default_factory=list)   # det/alarm으로 보낼 이벤트 dict
+    signals: dict = field(default_factory=dict)  # 원신호 (디버그·회귀 테스트용)
+    method: str = "reported"   # T_est를 만든 방법: reported | virtual | thermal | gap_thermal
+
+
+def _nan(x):
+    return float("nan") if x is None else float(x)
+
+
+class StreamingDetector:
+    def __init__(self, art: dict, buffer_min: int = 1440, modules=FINAL_MODULES):
+        if buffer_min < MIN_BUFFER:
+            raise ValueError(f"buffer_min은 {MIN_BUFFER}분 이상이어야 한다")
+        self.art = art
+        self.th = art["thermal"]
+        self.modules = list(modules)
+        self.n_max = buffer_min
+        self.cols = {k: deque(maxlen=buffer_min) for k in ("ts", "T", "P", "W", "Ta")}
+        self.sig_hist = {k: deque(maxlen=buffer_min) for k in ATTR_SIGNALS}
+        self.score_hist = {m: deque(maxlen=buffer_min) for m in self.modules}
+        self.cusum = {}            # 모듈 → (sp, sn)
+        self.count = 0             # 지금까지 받은 분 수
+        self._last_W = self._last_Ta = None
+        # 경보 상태
+        self.alarm = False
+        self.alarm_info = None     # dict: start_count, onset_count, module, cause
+        self.roll_T = None         # 복원용 열모델 굴림 현재값 (경보 중)
+        self.gap_T = None          # 결측 구간 복원용 굴림 현재값
+
+    # ------------------------------------------------------------------ 입력
+    def process(self, bin_ts: int, T=None, P=None, W=None, Ta=None) -> MinuteResult | None:
+        """1분 구간의 평균값을 넣는다. P는 bar (simulation과 같은 단위). W가 아직 한 번도 없으면 None."""
+        W, Ta = _nan(W), _nan(Ta)
+        if np.isnan(W):
+            if self._last_W is None:
+                return None
+            W = self._last_W
+        if np.isnan(Ta):
+            if self._last_Ta is None:
+                return None
+            Ta = self._last_Ta
+        self._last_W, self._last_Ta = W, Ta
+        for k, v in (("ts", bin_ts), ("T", _nan(T)), ("P", _nan(P)), ("W", W), ("Ta", Ta)):
+            self.cols[k].append(v)
+        res = self._step()
+        self.count += 1
+        return res
+
+    # ------------------------------------------------------------------ 계산
+    def _arrays(self):
+        return {k: np.asarray(v, float) for k, v in self.cols.items()}
+
+    def _step(self) -> MinuteResult:
+        art, th = self.art, self.th
+        a = self._arrays()
+        T, P, W, Ta = a["T"], a["P"], a["W"], a["Ta"]
+        n = len(T)
+        t = n - 1
+        state = art["power"].predict(W)
+        u, d, since = sim_models.state_features(state)
+
+        # 가상 온도 센서: 마지막 H+4분만 예측한다 (pressure_features가 3분 전까지 지연값을 쓰므로 앞 3분은 버림)
+        Tv = np.full(n, np.nan)
+        k0 = max(0, t - H - 3)
+        sl = slice(k0, n)
+        pad = max(0, 4 - (n - k0))   # 처음 몇 분은 앞을 첫 값으로 채운다 (pressure_features의 지연값 처리와 같음)
+        f = lambda x: np.concatenate([np.full(pad, x[k0]), x[sl]]) if pad else x[sl]
+        Tv[sl] = art["virtual"].predict(f(P), f(u), f(d), f(since))[pad:]
+
+        sig = {}
+        sig["z_T"] = T[t]
+        sig["z_P"] = P[t]
+        x = np.array([T[t], P[t]]) - art["mu_TP"]
+        sig["maha"] = float(np.sqrt(x @ art["icov_TP"] @ x))
+        sig["cusum_T"] = T[t]
+        sig["virtual"] = T[t] - Tv[t]
+        sig["virtual_pt"] = sig["virtual"]
+        T_sim, Tv_sim = self._open_loop_last(T, Tv, Ta, u, d, since, t)
+        sig["thermal"] = T[t] - T_sim
+        sig["thermal_P"] = Tv[t] - Tv_sim
+        sig["switch"] = sig["switch_P"] = np.nan
+        if t >= 1:
+            on = state[t] == 1 and state[t - 1] == 0
+            off = state[t] == 0 and state[t - 1] == 1
+            if on or off:
+                ref = art["switch_T"][0 if on else 1]
+                sig["switch"] = T[t - 1] - ref
+                sig["switch_P"] = Tv[t - 1] - ref
+        for k in ATTR_SIGNALS:
+            self.sig_hist[k].append(sig[k])
+
+        scores = self._scores(sig)
+        for m in self.modules:
+            self.score_hist[m].append(scores[m])
+        fired = [m for m in self.modules if scores[m] > art["thr"][m]]
+        alarm = bool(fired)
+
+        res = MinuteResult(index=self.count, bin_ts=int(a["ts"][t]), T_rep=float(T[t]), T_est=float(T[t]),
+                           state=STATE_NAMES[int(state[t])], scores=scores, alarm=alarm, signals=sig)
+        inputs = (Ta, u, d, since)
+        if alarm and not self.alarm:
+            self._alarm_start(res, fired[0], T, Tv, inputs, t)
+        elif alarm and self.alarm:
+            self._alarm_continue(res, T, Tv, inputs, t)
+        elif not alarm and self.alarm:
+            self._alarm_end(res)
+        if not alarm:
+            self._normal_estimate(res, T, inputs, t)
+        self.alarm = alarm
+        return res
+
+    def _open_loop_last(self, T, Tv, Ta, u, d, since, t):
+        """ThermalModel.open_loop()의 마지막 한 점: t-H의 값에서 출발해 t-H..t-1의 입력으로 H분 굴린다.
+        보고 온도(T)와 가상 센서(Tv) 두 출발점을 한 번에 굴린다."""
+        if t < H:
+            return np.nan, np.nan
+        sim = np.array([T[t - H], Tv[t - H]], float)
+        for i in range(t - H, t):
+            ok = ~np.isnan(sim)
+            if not ok.any():
+                break
+            nxt = np.full(2, np.nan)
+            k = int(ok.sum())
+            nxt[ok] = self.th.step(sim[ok], np.full(k, Ta[i]), np.full(k, u[i]), np.full(k, d[i]), np.full(k, since[i]))
+            sim = nxt
+        return float(sim[0]), float(sim[1])
+
+    def _scores(self, sig):
+        art = self.art
+        out = {}
+        for name in self.modules:
+            x = sig[name]
+            med, sc = art["scale"][name]
+            if name in ONE_SIDED_LOW:
+                sc = max(sc, FLOOR)
+            z = (x - med) / sc
+            if name in POINTWISE:
+                out[name] = 0.0 if np.isnan(z) else float(abs(z))
+                continue
+            sp, sn = self.cusum.get(name, (0.0, 0.0))
+            if self.count > 0 and not np.isnan(z):   # detect.cusum()은 첫 점을 0으로 두고 1번째부터 누적한다
+                zc = float(np.clip(z, -Z_CLIP, Z_CLIP))
+                k = 2.0 if name in ONE_SIDED_LOW else CUSUM_K
+                sp, sn = max(0.0, sp + zc - k), max(0.0, sn - zc - k)
+            self.cusum[name] = (sp, sn)
+            out[name] = sn if name in ONE_SIDED_LOW else max(sp, sn)
+        return out
+
+    # ------------------------------------------------------------------ 경보와 복원
+    def _hist_index(self, count):
+        """엔진 누적 분 번호 → 현재 버퍼 위치 (버퍼 밖이면 0)."""
+        return max(0, count - (self.count - (len(self.cols["T"]) - 1)))
+
+    def _onset(self, module, t):
+        if module in POINT_ONSET:
+            return t
+        s = self.score_hist[module]
+        i = t
+        while i > 0 and s[i - 1] > 0:
+            i -= 1
+        return i
+
+    def _attribute(self, t0, t1):
+        sig = {k: np.asarray(v, float) for k, v in self.sig_hist.items()}
+        return sim_detect.attribute(sig, self.art, t0, t1)
+
+    def _roll_from(self, T0, inputs, start, end):
+        """ThermalModel.rollout()과 같다: start 위치의 값 = T0, 이후 start..end-1의 입력으로 한 분씩 굴린다."""
+        Ta, u, d, since = inputs
+        v = np.array([T0], float)
+        for i in range(start, end):
+            v = self.th.step(v, Ta[i:i + 1], u[i:i + 1], d[i:i + 1], since[i:i + 1])
+        return float(v[0])
+
+    def _alarm_start(self, res, module, T, Tv, inputs, t):
+        on = self._onset(module, t)
+        cause = self._attribute(on, t + 1)
+        T0 = T[on - 1] if on >= 1 and not np.isnan(T[on - 1]) else Tv[on] if not np.isnan(Tv[on]) else np.nan
+        self.roll_T = self._roll_from(T0, inputs, on, t) if not np.isnan(T0) else np.nan
+        onset_count = self.count - (t - on)
+        self.alarm_info = dict(start_count=self.count, start_t=t, onset_count=onset_count, module=module, cause=cause,
+                               onset_ts=int(self.cols["ts"][on]))
+        self._set_estimate(res, Tv, t)
+        res.events.append(dict(event="start", module=module, sensors=cause, onset_ts=self.alarm_info["onset_ts"],
+                               T_rep=res.T_rep, T_est=res.T_est))
+
+    def _alarm_continue(self, res, T, Tv, inputs, t):
+        info = self.alarm_info
+        Ta, u, d, since = inputs
+        if not np.isnan(self.roll_T):
+            self.roll_T = self._roll_from(self.roll_T, inputs, t - 1, t)
+        # 원인 판별을 [경보 시점, 지금]으로 다시 한다 (배치의 attribute(sig, art, hit, n)에 해당)
+        start = self._hist_index(info["start_count"])
+        info["cause"] = self._attribute(start, t + 1)
+        self._set_estimate(res, Tv, t)
+
+    def _alarm_end(self, res):
+        info = self.alarm_info
+        res.events.append(dict(event="end", module=info["module"], sensors=info["cause"], onset_ts=info["onset_ts"],
+                               T_rep=res.T_rep, T_est=res.T_est))
+        self.alarm_info = None
+        self.roll_T = None
+
+    def _set_estimate(self, res, Tv, t):
+        """step3_evaluate와 같다: 온도만 거짓('T', '?') → 가상 온도 센서, 온도·압력 모두 거짓 → 전력 기반 열 모델."""
+        if self.alarm_info["cause"] in ("T", "?"):
+            res.T_est, res.method = float(Tv[t]), "virtual"
+        else:
+            res.T_est, res.method = float(self.roll_T), "thermal"
+
+    def _normal_estimate(self, res, T, inputs, t):
+        """경보가 없을 때: 보고값을 그대로 쓴다. 보고값이 빠진 구간은 마지막 보고값에서 열모델로 굴린다
+        (step3_evaluate의 누락 복원 '열 모델(전력)'과 같다)."""
+        if not np.isnan(T[t]):
+            self.gap_T = None
+            return
+        if self.gap_T is None:
+            last = T[t - 1] if t >= 1 else np.nan
+            self.gap_T = last
+        elif not np.isnan(self.gap_T):
+            self.gap_T = self._roll_from(self.gap_T, inputs, t - 1, t)
+        res.T_est, res.method = float(self.gap_T), "gap_thermal"
