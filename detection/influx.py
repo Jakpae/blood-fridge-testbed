@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 from urllib.request import Request, urlopen
 
 import pandas as pd
+
+from .binning import env_pressure_bar
 
 
 class Influx:
@@ -70,6 +73,14 @@ def to_numeric_safe(s: pd.Series) -> pd.Series:
     return out if out.notna().any() or s.isna().all() else s
 
 
+def _num(x):
+    try:
+        f = float(x)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(f) else f
+
+
 def minute_table(pwr: pd.DataFrame, env: pd.DataFrame) -> pd.DataFrame:
     """10초 측정값 → UTC 1분 평균 (탐지기의 binning과 같은 규칙: ts 내림)."""
     def per_min(df, cols):
@@ -83,13 +94,18 @@ def minute_table(pwr: pd.DataFrame, env: pd.DataFrame) -> pd.DataFrame:
         return d.groupby("minute")[keep].mean().reset_index()
 
     p = per_min(pwr.rename(columns={"v_W": "W", "v_Ta": "Ta"}), ["W", "Ta"])
-    e = per_min(env.rename(columns={"v_T": "T", "v_Te": "Te", "v_P": "P_kPa"}), ["T", "Te", "P_kPa"])
+    env = env.rename(columns={"v_T": "T", "v_Te": "Te", "v_P": "P_kPa"}).copy()
+    if not env.empty:
+        # 실시간 MinuteBinner와 같은 규칙: 10초 표본마다 P(kPa)가 있으면 P, 없으면 Te로 압력(bar)을 구한 뒤 평균
+        def bar(row):
+            v = {"P": _num(row.get("P_kPa")), "Te": _num(row.get("Te"))}
+            return env_pressure_bar({k: x for k, x in v.items() if x is not None})
+        env["P"] = env.apply(bar, axis=1).astype(float)
+    e = per_min(env, ["T", "Te", "P"])
     m = pd.merge(p, e, on="minute", how="outer").sort_values("minute")
     if m.empty:
         return m
     full = pd.DataFrame({"minute": range(int(m.minute.min()), int(m.minute.max()) + 1)})
     m = full.merge(m, on="minute", how="left")
-    m.insert(0, "ts", m.pop("minute") * 60_000)
-    if "P_kPa" in m:
-        m["P"] = m.pop("P_kPa") / 100.0   # simulation 단위(bar)
+    m.insert(0, "ts", m.pop("minute") * 60_000)   # P는 이미 simulation 단위(bar)
     return m

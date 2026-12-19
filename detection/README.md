@@ -112,7 +112,11 @@ python -m detection evaluate --env-file gateway/.env --start 2026-12-20T00:00:00
 python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
 ```
 
-정답(gt/tele)은 기본으로 `gt` bucket에서 읽습니다 (게이트웨이 #19 이후 분리). 그 bucket이 없거나 비어 있으면 `--bucket`(기본 `tele`)에서 찾으므로 분리 전 데이터도 평가할 수 있습니다.
+정답(gt/tele)은 `gt` bucket(게이트웨이 #22 이후)과 `--bucket`(기본 `tele`, 분리 전 데이터)을 합쳐 읽습니다. 조회 범위가 분리 시점을 걸쳐도 정답이 빠지지 않습니다.
+
+시각 기준이 다른 점에 주의합니다. gt는 10초 구간 **시작** 시각이고, det/est·det/alarm은 1분 구간 **끝** 시각(`bin_ts + 60초`)으로 저장됩니다. `evaluate`는 det를 1분 늦춘 범위로 읽은 뒤 구간 시작이 `[--start, --stop)` 안인 것만 씁니다.
+
+`export`의 압력(`P`, bar)은 실시간 탐지기와 같은 규칙으로 만듭니다. 10초 표본마다 P(kPa)가 있으면 P, 없으면 Te를 포화압력으로 바꾼 뒤 1분 평균을 냅니다.
 
 `evaluate`가 내는 지표 (`detection/evaluate.py`):
 

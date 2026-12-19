@@ -107,15 +107,15 @@ def test_from_influx_gt_bucket_and_fallback():
 
     # 분리 후: gt bucket에서 읽음
     ix = _FakeInflux({"gt": {"tele": _gt_row()}, "tele": {}})
-    gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
+    gt, _, _ = from_influx(ix, "lab01", "fr01", "-1h", "now()")
     assert ix.calls[0] == ("gt", "tele") and len(gt) == 1
     # 분리 전: gt bucket이 없으면 tele bucket
     ix = _FakeInflux({"tele": {"tele": _gt_row()}})
-    gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
+    gt, _, _ = from_influx(ix, "lab01", "fr01", "-1h", "now()")
     assert ("tele", "tele") in ix.calls and len(gt) == 1
     # gt bucket은 있지만 비어 있으면 tele bucket
     ix = _FakeInflux({"gt": {}, "tele": {"tele": _gt_row()}})
-    gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
+    gt, _, _ = from_influx(ix, "lab01", "fr01", "-1h", "now()")
     assert len(gt) == 1
 
 
@@ -137,3 +137,89 @@ def test_margin_to_6c():
     late = run(130)             # 넘은 뒤 경보
     assert late["episodes"][0]["margin_6c_min"] == -9
     assert late["summary"]["alarm_before_6c"] == 0
+
+
+def test_minute_table_pressure_matches_live_binner():
+    """P와 Te가 섞인 분, Te만 있는 분, :50→:00 경계에서 실시간 binning과 같은 압력 (#25 리뷰)."""
+    from detection.binning import MinuteBinner
+
+    rows = []
+    for k in range(18):                     # 3분 × 6틱
+        ts = k * 10_000
+        v = {"T": 4.0 + 0.01 * k, "Te": -8.0 - 0.1 * k}
+        if k < 6 or k % 2 == 0:             # 0분: 모두 P 있음 / 1분: 섞임 / 2분: 짝수만 P
+            v["P"] = 210.0 + k
+        if 12 <= k:
+            v.pop("P", None)                # 2분: Te만
+        rows.append((ts, v))
+    b = MinuteBinner()
+    for ts, v in rows:
+        b.add("env", ts, v)
+        b.add("pwr", ts, {"W": 300.0, "Ta": 22.0})
+    live = {bin_ts: vals["P"] for bin_ts, vals in b.flush()}
+
+    env = pd.DataFrame([{"ts": ts, "v_T": v["T"], "v_Te": v["Te"], "v_P": v.get("P")} for ts, v in rows])
+    pwr = pd.DataFrame({"ts": [ts for ts, _ in rows], "v_W": 300.0, "v_Ta": 22.0})
+    table = minute_table(pwr, env).set_index("ts")["P"].to_dict()
+    assert set(live) == set(table) == {0, 60_000, 120_000}
+    for k in live:
+        assert abs(live[k] - table[k]) < 1e-12, k
+
+
+class _RangeInflux:
+    """[start, stop) 시간 범위를 실제 InfluxDB처럼 적용하는 가짜."""
+
+    def __init__(self, tables):
+        self.tables = tables
+
+    def fields(self, bucket, measurement, node_id, start, stop):
+        from detection.evaluate import flux_time_ms
+
+        df = self.tables.get((bucket, measurement), pd.DataFrame())
+        if df.empty:
+            return df.copy()
+        a, b = flux_time_ms(start), flux_time_ms(stop)
+        return df[(df["ts"] >= a) & (df["ts"] < b)].reset_index(drop=True)
+
+
+def test_from_influx_aligns_det_window_with_gt():
+    """gt는 구간 시작, det는 구간 끝 시각이다. [1분, 3분) 조회에서 2분 구간의 경보(3분에 발행)를 빠뜨리면 안 된다 (#25 리뷰)."""
+    from detection.evaluate import from_influx
+
+    M = 60_000
+    gt = pd.DataFrame({"ts": [k * 10_000 for k in range(24)], "v_T_true": 4.0,
+                       "v_attack": [("offset" if k >= 12 else None) for k in range(24)]})
+    est = pd.DataFrame({"ts": [(m + 1) * M for m in range(4)], "v_bin_ts": [m * M for m in range(4)],
+                        "v_T_rep": 2.5, "v_T_est": 4.0, "v_alarm": [False, False, True, True]})
+    al = pd.DataFrame({"ts": [1 * M, 3 * M], "v_event": ["start", "start"], "v_onset_ts": [0, 2 * M],
+                       "v_sensors": ["T", "T"]})
+    ix = _RangeInflux({("gt", "tele"): gt, ("tele", "est"): est, ("tele", "alarm"): al})
+    g, e, a = from_influx(ix, "lab01", "fr01", "1970-01-01T00:01:00Z", "1970-01-01T00:03:00Z")
+    assert sorted(e["bin_ts"]) == [M, 2 * M]                 # 구간 시작이 [1분, 3분) 안
+    assert list(a["ts"]) == [3 * M]                          # 0분 구간 경보(1분 발행)는 빠지고 2분 구간 경보는 포함
+    r = evaluate(g, e, a)
+    assert r["summary"]["detected"] == 1 and r["episodes"][0]["delay_min"] == 0
+
+
+def test_flux_time_parsing():
+    from detection.evaluate import flux_time_ms
+
+    now = 1_797_811_200_000
+    assert flux_time_ms("now()", now) == now
+    assert flux_time_ms("-7d", now) == now - 7 * 86_400_000
+    assert flux_time_ms("-1h30m", now) == now - 90 * 60_000
+    assert flux_time_ms("2026-12-21T00:00:00Z") == 1_797_811_200_000
+
+
+def test_from_messages_counts_redelivery_once():
+    import json as _j
+
+    from detection.evaluate import from_messages
+
+    def msg(topic, seq, v):
+        body = _j.dumps({"id": "lab01/fr01/det", "boot": 1, "seq": seq, "ts": 60_000, "v": v})
+        return topic, _j.dumps({"body": body, "tag": "0" * 64}).encode()
+
+    m = msg("bft/v1/lab01/fr01/det/est", 1, {"bin_ts": 0, "T_est": 4.0, "alarm": False})
+    g, e, a = from_messages([m, m])          # QoS 1 재전달
+    assert len(e) == 1

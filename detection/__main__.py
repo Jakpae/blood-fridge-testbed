@@ -108,8 +108,8 @@ def replay_main(args):
 
     art = load_artifact(args.artifact)
     df = pd.read_csv(args.csv).rename(columns={"T_rep": "T", "P_rep": "P"})
-    if ("P" not in df or df["P"].isna().all()) and "Te" in df:
-        df["P"] = sim_core.psat_r134a(df["Te"].to_numpy(float))   # 압력 센서가 없으면 증발기 온도로
+    from .binning import fill_pressure_from_te
+    fill_pressure_from_te(df)    # P가 빈 분은 증발기 온도 Te로 (실시간 binning과 같은 규칙)
     eng = StreamingDetector(art)
     rows, events = [], []
     for i, r in enumerate(df.itertuples(index=False)):

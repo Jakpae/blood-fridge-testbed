@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import time
 from urllib.error import HTTPError
 
 import numpy as np
@@ -56,7 +57,8 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
     est의 bin_ts는 1분 구간 시작 시각(ms). alarms의 시각은 발행 시각(구간 끝)이라 1분을 빼서 구간에 맞춘다."""
     segs = attack_segments(gt)
     g = gt.assign(minute=_minute(gt["ts"])).groupby("minute")["T_true"].mean()
-    e = est.assign(minute=_minute(est["bin_ts"])).set_index("minute").sort_index()
+    e = (est.assign(minute=_minute(est["bin_ts"])).drop_duplicates("minute", keep="last")
+         .set_index("minute").sort_index())
     starts = alarms[alarms["event"] == "start"].copy() if not alarms.empty else alarms
     if not starts.empty:
         starts["minute"] = _minute(starts["ts"]) - 1
@@ -130,24 +132,59 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
     }
 
 
+_UNIT_MS = {"ms": 1, "s": 1000, "m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
+
+
+def flux_time_ms(s: str, now_ms: int | None = None) -> int:
+    """Flux 시각 문자열(now(), -7d, -90m, 2026-12-20T00:00:00Z)을 epoch ms로."""
+    import re
+
+    now_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
+    s = s.strip()
+    if s in ("now()", "now"):
+        return now_ms
+    m = re.fullmatch(r"(-?)((?:\d+(?:ms|s|m|h|d|w))+)", s)
+    if m:
+        total = sum(int(n) * _UNIT_MS[u] for n, u in re.findall(r"(\d+)(ms|s|m|h|d|w)", m.group(2)))
+        return now_ms - total if m.group(1) else now_ms + total
+    t = pd.Timestamp(s)
+    if t.tzinfo is None:
+        t = t.tz_localize("UTC")
+    return int((t - pd.Timestamp(0, tz="UTC")) // pd.Timedelta(milliseconds=1))
+
+
+def _rfc3339(ms: int) -> str:
+    return pd.Timestamp(ms, unit="ms", tz="UTC").strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def _gt_fields(influx, gt_bucket, bucket, node, start, stop) -> pd.DataFrame:
-    """정답은 gt bucket에 있다 (#19). 그 bucket이 없거나 비면 이전 구성대로 tele bucket을 본다."""
-    try:
-        gt = influx.fields(gt_bucket, "tele", node, start, stop)
-    except HTTPError as e:
-        if e.code != 404 or gt_bucket == bucket:
-            raise
-        gt = pd.DataFrame()
-    if gt.empty and gt_bucket != bucket:
-        gt = influx.fields(bucket, "tele", node, start, stop)
-    return gt
+    """정답은 gt bucket에 있다 (#22). 분리 전 데이터는 tele bucket에 있으므로 두 곳을 합친다
+    (조회 범위가 분리 시점을 걸쳐도 빠지지 않게). gt bucket이 없으면(404) tele만 본다."""
+    frames = []
+    if gt_bucket != bucket:
+        try:
+            frames.append(influx.fields(gt_bucket, "tele", node, start, stop))
+        except HTTPError as e:
+            if e.code != 404:
+                raise
+    frames.append(influx.fields(bucket, "tele", node, start, stop))
+    frames = [f for f in frames if not f.empty]
+    if not frames:
+        return pd.DataFrame()
+    gt = pd.concat(frames, ignore_index=True)
+    return gt.drop_duplicates("ts", keep="first").sort_values("ts").reset_index(drop=True)
 
 
-def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt") -> tuple:
-    """InfluxDB에서 gt, est, alarm을 읽어 evaluate()의 입력 형식으로 바꾼다."""
-    gt = _gt_fields(influx, gt_bucket or bucket, bucket, f"{site}/{fridge}/gt", start, stop)
-    est = influx.fields(bucket, "est", f"{site}/{fridge}/det", start, stop)
-    al = influx.fields(bucket, "alarm", f"{site}/{fridge}/det", start, stop)
+def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt", now_ms=None) -> tuple:
+    """InfluxDB에서 gt, est, alarm을 읽어 evaluate()의 입력 형식으로 바꾼다.
+
+    시각 기준이 다르다: gt는 10초 구간 시작, det/est·det/alarm은 1분 구간 끝(bin_ts + 60초).
+    그래서 det는 1분 늦춘 범위로 읽은 뒤 구간 시작(bin_ts, alarm ts - 60초)이 [start, stop) 안인 것만 남긴다."""
+    t0, t1 = flux_time_ms(start, now_ms), flux_time_ms(stop, now_ms)
+    gt = _gt_fields(influx, gt_bucket or bucket, bucket, f"{site}/{fridge}/gt", _rfc3339(t0), _rfc3339(t1))
+    d0, d1 = _rfc3339(t0 + MIN), _rfc3339(t1 + MIN)
+    est = influx.fields(bucket, "est", f"{site}/{fridge}/det", d0, d1)
+    al = influx.fields(bucket, "alarm", f"{site}/{fridge}/det", d0, d1)
     gt = gt.rename(columns={"v_T_true": "T_true", "v_attack": "attack"})
     if "attack" not in gt:
         gt["attack"] = None
@@ -156,21 +193,34 @@ def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt"
         est["T_rep"] = np.nan
     if "alarm" in est:
         est["alarm"] = est["alarm"].astype(str).str.lower().isin(["true", "1", "1.0"])
+    if "bin_ts" in est:
+        est["bin_ts"] = pd.to_numeric(est["bin_ts"])
+        est = est[(est["bin_ts"] >= t0) & (est["bin_ts"] < t1)].reset_index(drop=True)
     al = al.rename(columns={"v_event": "event", "v_onset_ts": "onset_ts", "v_sensors": "sensors", "v_module": "module"})
     if al.empty:
         al = pd.DataFrame(columns=["ts", "event", "onset_ts", "sensors"])
+    else:
+        al = al[(al["ts"] - MIN >= t0) & (al["ts"] - MIN < t1)].reset_index(drop=True)
     return gt, est, al
 
 
 def from_messages(messages) -> tuple:
-    """(topic, payload) 목록(MQTT로 받은 그대로)에서 gt, est, alarm 표를 만든다. 서명 검증은 하지 않는다."""
+    """(topic, payload) 목록(MQTT로 받은 그대로)에서 gt, est, alarm 표를 만든다.
+
+    서명은 검증하지 않는다. 이미 검증된 입력(게이트웨이를 거친 기록, 테스트에서 직접 만든 메시지)에만 쓴다.
+    QoS 1 재전달로 같은 (id, boot, seq)가 두 번 오면 한 번만 센다."""
     import json
     gt, est, al = [], [], []
+    seen = set()
     for topic, payload in messages:
         try:
             body = json.loads(json.loads(payload)["body"])
+            key = (body["id"], body["boot"], body["seq"])
         except (ValueError, KeyError, TypeError):
             continue
+        if key in seen:
+            continue
+        seen.add(key)
         v = body["v"]
         if topic.endswith("/gt/tele"):
             gt.append({"ts": body["ts"], "T_true": v.get("T_true"), "attack": v.get("attack")})
