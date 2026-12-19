@@ -117,3 +117,23 @@ def test_from_influx_gt_bucket_and_fallback():
     ix = _FakeInflux({"gt": {}, "tele": {"tele": _gt_row()}})
     gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
     assert len(gt) == 1
+
+
+def test_margin_to_6c():
+    # 100분부터 히터 공격, 실제 온도는 120분에 6°C를 넘는다
+    T = [4.0 if m < 100 else 4.0 + 0.1 * (m - 100) for m in range(200)]
+    gt = pd.DataFrame({"ts": [m * 60_000 for m in range(200)], "T_true": T,
+                       "attack": [("defrost_replay" if 100 <= m < 160 else None) for m in range(200)]})
+    est = pd.DataFrame({"bin_ts": gt.ts, "T_rep": 4.0, "T_est": T, "alarm": False})
+
+    def run(alarm_min):
+        al = pd.DataFrame({"ts": [(alarm_min + 1) * 60_000], "event": "start", "onset_ts": 0, "sensors": "T+P"})
+        return evaluate(gt, est, al)
+
+    early = run(112)            # 넘기 9분 전 경보
+    ep = early["episodes"][0]
+    assert ep["cross_6c_min"] == 21 and ep["margin_6c_min"] == 9
+    assert early["summary"]["exceeded_6c"] == 1 and early["summary"]["alarm_before_6c"] == 1
+    late = run(130)             # 넘은 뒤 경보
+    assert late["episodes"][0]["margin_6c_min"] == -9
+    assert late["summary"]["alarm_before_6c"] == 0

@@ -8,6 +8,7 @@
 - 오경보: 공격 구간 밖에서 시작된 경보 (하루당 횟수). 공격 종료 후 60분 안의 경보는 `aftermath_alarms`로 따로 센다
 - 복원 오차: 공격 구간에서 경보가 켜진 분의 |T_est - T_true| 평균 (보고값 오차 |T_rep - T_true|와 비교)
 - 결측 복원: gt.attack == "missing" 구간에서 T_rep이 없는 분의 |T_est - T_true|
+- 6°C 여유: 실제 온도가 처음 6°C를 넘은 분 - 첫 경보 분 (`margin_6c_min`, 음수면 넘은 뒤 경보)
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import pandas as pd
 
 MIN = 60_000
 AFTERMATH_MIN = 60   # 공격 종료 후 이 시간 안에 시작된 경보는 오경보와 따로 센다
+SAFE_LIMIT = 6.0     # 적혈구 보관 상한 [°C] (simulation/config.py와 같음)
 
 
 def _minute(ts):
@@ -69,6 +71,10 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
         delay = int(hit["minute"].iloc[0] - s["start_min"]) if len(hit) else None
         mins = [m for m in range(s["start_min"], s["end_min"]) if m in e.index and m in g.index]
         al = [m for m in mins if bool(e.at[m, "alarm"])]
+        # 6°C 여유: 실제 온도가 SAFE_LIMIT를 처음 넘은 분 - 첫 경보 분 (음수면 넘은 뒤에 경보)
+        over = [m for m in range(s["start_min"], s["end_min"]) if m in g.index and g[m] > SAFE_LIMIT]
+        cross = over[0] if over else None
+        margin = (cross - (s["start_min"] + delay)) if (cross is not None and delay is not None) else None
         rows.append({
             "attack": s["kind"], "start_min": s["start_min"], "length_min": s["end_min"] - s["start_min"],
             "detected": delay is not None, "delay_min": delay,
@@ -76,6 +82,8 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
             "onset_err_min": (int(_minute([hit["onset_ts"].iloc[0]])[0]) - s["start_min"]) if len(hit) and "onset_ts" in hit else None,
             "MAE_reported": float(np.nanmean([abs(e.at[m, "T_rep"] - g[m]) for m in al])) if al else None,
             "MAE_restored": float(np.nanmean([abs(e.at[m, "T_est"] - g[m]) for m in al])) if al else None,
+            "cross_6c_min": (cross - s["start_min"]) if cross is not None else None,
+            "margin_6c_min": margin,
         })
 
     # 오경보: 공격 구간(missing 제외) 밖에서 시작된 경보
@@ -111,6 +119,8 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
             "attacks": len(rows),
             "detected": sum(r["detected"] for r in rows),
             "delay_median_min": float(np.median([r["delay_min"] for r in rows if r["detected"]])) if any(r["detected"] for r in rows) else None,
+            "exceeded_6c": sum(r["cross_6c_min"] is not None for r in rows),
+            "alarm_before_6c": sum(r["margin_6c_min"] is not None and r["margin_6c_min"] > 0 for r in rows),
             "false_alarms": false_starts,
             "aftermath_alarms": aftermath,
             "false_alarms_per_day": false_starts / normal_days,

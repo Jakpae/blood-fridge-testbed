@@ -120,6 +120,8 @@ python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --o
 | `MAE_reported` / `MAE_restored` | 공격 구간 중 경보가 켜진 분의 보고 온도 오차와 복원 온도 오차 |
 | `false_alarms`, `false_alarms_per_day` | 공격 구간 밖에서 시작된 경보 |
 | `aftermath_alarms` | 공격이 끝난 뒤 60분 안에 시작된 경보 (오경보와 따로 센다) |
+| `margin_6c_min` | 실제 온도가 처음 6°C를 넘은 분 - 첫 경보 분. 양수면 넘기 전에 경보 (공격 구간별) |
+| `exceeded_6c`, `alarm_before_6c` | 6°C를 넘은 공격 수, 그중 넘기 전에 경보가 울린 수 |
 | `missing_MAE` | `missing` 구간에서 보고값이 없을 때 복원 온도 오차 |
 
 게이트웨이 전체 구성(TLS, ACL)에서 확인한 결과: `drift` 공격(150분)을 넣었을 때 37분 만에 탐지했다. 복원 오차는 보고값 0.94 °C → 복원값 0.06 °C였다.
