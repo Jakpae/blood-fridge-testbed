@@ -11,14 +11,15 @@ import paho.mqtt.publish as mqtt
 from collector.settings import FRIDGES, HOST, SITE, key
 
 
-def publish(fridge, boot, seq):
-    node = f"{SITE}/{fridge}/env"
-    body = dict(id=node, boot=boot, seq=seq, ts=time.time_ns() // 1000000, v={"T": 4.12, "Te": -8.4})
+def publish(fridge, boot, seq, role="env"):
+    node = f"{SITE}/{fridge}/{role}"
+    body = dict(id=node, boot=boot, seq=seq, ts=time.time_ns() // 1000000, v=({"T_true": 4.12, "door": 0, "attack": None}
+                                              if role == "gt" else {"T": 4.12, "Te": -8.4}))
     raw = json.dumps(body, separators=(",", ":"))
     tag = hmac.digest(key(node), raw.encode(), "sha256").hex()
     mqtt.single(f"bft/v1/{node}/tele", json.dumps(dict(body=raw, tag=tag)), qos=1,
-                hostname=HOST, auth=dict(username=f"{fridge}-env",
-                                         password=os.environ[f"MQTT_{fridge.upper()}_ENV"]))
+                hostname=HOST, auth=dict(username=f"{fridge}-{role}",
+                                         password=os.environ[f"MQTT_{fridge.upper()}_{role.upper()}"]))
     return body
 
 
