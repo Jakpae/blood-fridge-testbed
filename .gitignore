@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+simulation/data/
+simulation/models/
+simulation/results/
+simulation/log_*.txt
+
+# Firmware (PlatformIO / Arduino)
+.pio/
+build/
+firmware/**/secrets.h
+
+# Secrets
+.env
+*.key
+*.pem
+
+# Data (raw measurements stay out of git)
+data/raw/
+*.pcap
+*.pcapng
+
+# OS / Office
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
