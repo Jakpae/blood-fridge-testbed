@@ -1,0 +1,94 @@
+# 논문 목차 초안 (`paper-outline.md`)
+
+본 문서는 혈액 냉장고 센서 위변조 탐지·복원 실물 테스트베드 및 네트워크 실험 연구의 투고 후보 학술지·학회 3곳과 장별 핵심 주장을 정리한 초안이다.
+
+> 참고 문서: [`literature.md`](literature.md), [`threat-model.md`](threat-model.md), [`experiment-design.md`](experiment-design.md), [`docs/interfaces.md`](../interfaces.md)
+
+---
+
+## 1. 가제 (Working Title)
+
+- **국문 가제**: 대역 외 전력 계측과 경량 인증 MQTT 기반 혈액 냉장고 센서 위변조 실시간 탐지·복원 테스트베드 설계 및 네트워크 성능 평가
+- **영문 가제**: *Out-of-Band Power-Assisted Real-Time Detection and Temperature Reconstruction of Stealthy Sensor Tampering in Blood Cold-Chain Refrigerators: Testbed Design and Network Evaluation*
+
+---
+
+## 2. 투고 후보 학술지 및 학회 (3곳, 국내 2곳 + 국제 1곳)
+
+> **주의**: 각 학술지의 최신 Impact Factor, 심사 기간, 정확한 쪽수 제한 및 게재료(APC)는 투고 시점에 변동되므로 본 문서에서는 추정치를 적지 않았으며 `(미확인)`으로 표기한다. 투고 직전 공식 홈페이지에서 직접 확인한다.
+
+| 후보 | 구분 | 공식 URL | 적합성 및 선정 근거 | 투고 전략 / 비고 |
+| --- | --- | --- | --- | --- |
+| **1. 한국통신학회논문지 (J-KICS)** | 국내 학술지 (KCI 등재) | [https://journal.kics.or.kr/](https://journal.kics.or.kr/)<br>(학회: [https://www.kics.or.kr](https://www.kics.or.kr)) | 정보통신공학 전공 핵심 학술지. IoT/네트워크 보안, MQTT·TLS/HMAC 오버헤드 측정(EXP-C), 패킷 손실·지연과 실시간 탐지 결합(EXP-B)의 통신공학 기여를 정면으로 부각하기에 가장 적합. | 한국통신학회 종합학술발표회(하계·추계·동계)에서 단편 논문 선행 발표 후 실물 검증을 보강해 논문지 확장 투고 권장. 최신 투고 규정·심사 기간은 투고 시점 확인 필요`(미확인)`. |
+| **2. 한국정보보호학회논문지 (JKIISC)** | 국내 학술지 (KCI 등재) | [https://kiisc.or.kr/](https://kiisc.or.kr/) | 국내 정보보호 대표 학술지. ICS/OT 보안, CPS 센서 거짓 데이터 주입(FDI)·스텔스 재생 공격 탐지, 위협 모델(계측 채널 분리), HMAC+ACL 이중 방어(EXP-A) 등 보안 기여를 강조하기에 적합. | 정보보호학회 하계/동계학술대회(CISC-S/W) 선행 발표 후 논문지 투고 가능. 최신 투고 규정·심사 기간은 투고 시점 확인 필요`(미확인)`. |
+| **3. IEEE Internet of Things Journal (IEEE IoTJ)** | 국제 학술지 (SCIE) | [https://ieee-iotj.org/](https://ieee-iotj.org/) | IoT 하드웨어 테스트베드(ESP32 + 실물 냉장고), 경량 보안 프로토콜(MQTT/HMAC/TLS), 물리 기반 실시간 이상 탐지, 네트워크 손상(netem) 종단 간 분석이 모두 어우러진 융합 논문의 최상위 목표지. | 실물 냉장고 검증(EXP-D)과 에뮬레이터 대규모 반복 통계 검정(EXP-A/B/C)이 모두 확보된 최종판 투고 권장. 신속 오픈액세스 대안으로 **IEEE Access**([https://ieeeaccess.ieee.org/](https://ieeeaccess.ieee.org/)) 검토 가능. 최신 IF·페이지 제한·APC는 투고 시점 확인 필요`(미확인)`. |
+
+---
+
+## 3. 논문 목차 초안 및 장별 핵심 주장
+
+### 초록 (Abstract)
+- **핵심 주장**: 기존 혈액 냉장고 모니터링은 온도 센서를 신뢰하므로 제어기와 센서가 동시에 장악되는 위장 공격(히터 강제 가동 + 전날 기록 재생 등)에 무력하다. 본 논문은 제어망과 분리된 대역 외 전력 계측 채널, 1차 열물리-ML 하이브리드 실시간 스트리밍 탐지기, 그리고 HMAC-SHA256·TLS 기반 경량 보안 MQTT 파이프라인을 통합한 실물 테스트베드를 구축하고, 네트워크 공격 차단율, 패킷 손실·지연(0~20%)에 따른 탐지·복원 강건성, 보안 모드별 오버헤드를 정량 평가한다.
+
+### 1장. 서론 (Introduction)
+- **핵심 주장**:
+  1. 2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 원격 조작 사건([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))은 콜드체인 OT 설비가 현실적 공격 표적임을 입증했다.
+  2. 적혈구 보관(1~6°C)은 히터 강제 가동 시 약 15분, 냉각 정지 시 약 35분 만에 상한을 초과하므로, 단순 사후 감사(블록체인 로그 등)가 아닌 **실시간 탐지 및 실제 온도 복원**이 필수적이다.
+  3. 본 연구의 4대 기여(Contributions): ① 이종 채널 분리 기반 2계층 방어 테스트베드 및 공개 인터페이스 규약(`v1`), ② 배치 모델의 실시간 1분 스트리밍 포팅과 결측·외삽 강건성 검증, ③ 4종 보안 모드(평문/HMAC/TLS/HMAC+TLS) 및 8종 네트워크 공격 차단 실측, ④ 패킷 손실·지연이 실시간 물리 탐지 지연과 온도 복원 오차에 미치는 종단 간 정량 분석.
+
+### 2장. 관련 연구 (Related Work)
+- **핵심 주장**: 기존 연구는 ① 물리 기반 ICS 이상 탐지([Cárdenas et al., 2011](https://doi.org/10.1145/1966913.1966959); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Giraldo et al., 2018](https://doi.org/10.1145/3203245)), ② 전력 사이드채널·NILM([Hart, 1992](https://doi.org/10.1109/5.192069); [Clark et al., 2013](https://www.usenix.org/conference/healthtech13/workshop-program/presentation/Clark); [Xiao et al., 2017](https://doi.org/10.1631/FITEE.1601540); [Li et al., 2024](https://doi.org/10.1109/TIFS.2024.3451362)), ③ 콜드체인 모니터링 보안([Kim et al., 2020](https://doi.org/10.3390/app10093330); [Singh et al., 2020](https://doi.org/10.3390/s20143951)), ④ IoT MQTT/CoAP 보안 오버헤드([Katsikeas et al., 2017](https://doi.org/10.1109/ISCC.2017.8024687); [Seoane et al., 2021](https://doi.org/10.1016/j.comnet.2021.108338); [Dimov et al., 2022](https://doi.org/10.1109/NOMS54207.2022.9789806)), ⑤ 통신 손실·지연 하 상태 추정([Sinopoli et al., 2004](https://doi.org/10.1109/TAC.2004.834121); [Sargolzaei et al., 2020](https://doi.org/10.1109/TII.2019.2952067))이 각각 분절되어 있어, **대역 외 전력 역산 + 실시간 경량 보안 통신 + 네트워크 손상 영향**을 통합 검증한 실물 콜드체인 연구가 부재하다.
+- **수록 표**: Table 1 — 선행연구 5개 분야 비교표(대역 외 채널, 물리량 복원, 경량 인증 실측, 통신 손상 분석, 실물 테스트베드 유무).
+
+### 3장. 시스템 아키텍처 및 위협 모델 (System Architecture & Threat Model)
+- **핵심 주장**: 암호학적 인증(제1 방어선)은 전송 변조·재전송만 막고 센서 단 거짓 서명을 막지 못하며, 물리 기반 탐지(제2 방어선)는 **계측 채널(`pwr`)이 공격자로부터 격리된다는 가정(A1)** 하에서만 스텔스 위장 공격을 무력화할 수 있다. 두 계층의 책임 경계와 범위 밖 조건(A1 위반 포함)을 명시적으로 분리해야 현실적인 보안 보장이 성립한다.
+- **세부 절**:
+  - 3.1 테스트베드 전체 구조 (`pwr` 신뢰 채널, `env` 제어망 노드, 게이트웨이 TCB, `det` 탐지기)
+  - 3.2 통신 규약 및 무결성 설계 (`bft/v1` 토픽, `{"body","tag"}` HMAC-SHA256 봉투, `(boot,seq)` 영속 카운터, `ts` 신선도, Dynamic Security ACL)
+  - 3.3 공격자 모델(계층 1 네트워크 공격자 vs 계층 2 제어망·설비 장악 공격자) 및 핵심 가정·범위 밖 항목([`threat-model.md`](threat-model.md))
+- **수록 그림/표**: Fig. 1 — 시스템 및 신뢰 경계 다이어그램 / Table 2 — 공격 표면 및 방어 계층 매핑표.
+
+### 4장. 전력 기반 실시간 위변조 탐지 및 온도 복원 엔진 (Detection & Reconstruction Engine)
+- **핵심 주장**: 순수 딥러닝(GRU)은 학습 분포 밖 과열 공격에서 외삽에 실패하지만, **1차 열물리식(Huber 회귀)을 뼈대로 두고 도메인 제한 ML 보정층·비지도 전력 GMM·증발기 배관 온도(`Te`) 기반 가상 센서를 결합한 스트리밍 CUSUM 엔진**은 미래 데이터 없이도 실시간(1분당 수십 ms)으로 위장 공격을 탐지하고 실제 온도를 복원할 수 있다.
+- **세부 절**:
+  - 4.1 10초→UTC 1분 구간 집계(`binning.py`)와 `grace-ms` 및 `Te → psat_r134a(Te)` 변환
+  - 4.2 비지도 전력 상태 분류(3-성분 GMM + 돌입전력 필터링)
+  - 4.3 물리-ML 하이브리드 열모델($T_{k+1} = T_k + a(T_{a,k}-T_k) - b u_k + h d_k + g(\cdot)$)과 도메인 외삽 시 보정층 차단
+  - 4.4 단측/양측 CUSUM, 공격 시작 추정(`onset_ts`), 3중 정합성 기반 원인 판별(`T` vs `T+P`), 상황별 복원 온도(`reported`/`gap_thermal`/`virtual`/`thermal`)
+  - 4.5 배치 기준선 대비 실시간 스트리밍의 구조적 차이(비인과 후처리 제거 및 원인 판별 창 변화)
+- **수록 그림/표**: Fig. 2 — 실시간 스트리밍 탐지·복원 파이프라인 / Table 3 — 배치 vs 스트리밍 정합성 회귀 결과(PR #17).
+
+### 5장. 실험 환경 및 평가 결과 (Experimental Setup & Evaluation)
+- **핵심 주장**: 제안 2계층 체계는 제어망 네트워크 공격을 100% 차단하면서도 ESP32에서 실용적인 오버헤드 이내로 동작하며, 패킷 손실 1~5% 구간에서는 탐지·복원 성능 저하가 미미하고 `pwr` 채널 분리가 고손실 구간(10~20%)에서 복원 오차 급증을 억제한다.
+- **세부 절**:
+  - 5.1 테스트베드 구현 환경(하드웨어 BOM·ESP32 노드·Mosquitto/InfluxDB/Chrony 게이트웨이·에뮬레이터·`tc netem` 격리망)
+  - 5.2 [EXP-A] 네트워크 공격 8종 차단율(`verdict`) 및 정상 오차단율(RQ1 검증)
+  - 5.3 [EXP-B] 패킷 손실(0~20%)·지연·지터가 탐지율·TTD·6°C 안전 여유·복원 MAE에 미치는 영향 및 `env_only` vs `both` 채널 분리 효과(RQ2 검증)
+  - 5.4 [EXP-C] 보안 전송 모드 4종(`plain`/`hmac`/`tls`/`hmac_tls`)의 바이트·지연·연결 수립·ESP32 CPU/전력·게이트웨이 처리시간 트레이드오프(RQ3 검증)
+  - 5.5 [EXP-D] 실물 소형 냉장고 보정 및 위변조 탐지·복원 실증 결과(RQ4 검증, `결정 필요 [D1]`에 따라 범위 조정)
+- **수록 그림/표**:
+  - Table 4 — 네트워크 공격별 `verdict` 차단 결과
+  - Fig. 3 — 패킷 손실률(0~20%)에 따른 탐지 지연(TTD) 및 복원 MAE 변화 곡선(`env_only` vs `both`, 부트스트랩 95% CI)
+  - Fig. 4 — 네트워크 지연 증가에 따른 `stale` 거부율 및 탐지 지연 변화
+  - Fig. 5 / Table 5 — 4종 보안 모드별 바이트·지연·핸드셰이크 시간·ESP32 전력 비교
+  - Fig. 6 — 실물 냉장고(또는 실시간 파이프라인) 위장 공격 탐지 및 온도 복원 시계열 예시
+
+### 6장. 논의 및 한계 (Discussion & Limitations)
+- **핵심 주장**: 제안 기법은 기존 설비 비개조·저비용 배치가 가능하지만, ① 계측 채널 격리 가정(A1)의 실운영 보장 방법(유선/별도 망/물리 봉인), ② 히터 공격의 짧은 6°C 도달 시간(~15분)에 따른 일부 초과 탐지 문제, ③ 문 열림 열 유입 미관측 및 과냉(1°C 미만) 단측 검사 한계, ④ 인버터 가변속 압축기 확장 필요성을 투명하게 논의해야 한다.
+- **세부 절**:
+  - 6.1 MVP 논리 분리에서 실운영 물리 망분리로의 이행 지침
+  - 6.2 보안 강도(`HMAC` vs `TLS` vs `HMAC+TLS`)와 신선도 창(`stale=30s`, `grace=15s`) 설계 트레이드오프
+  - 6.3 물리 모델 한계(문 열림, 냉매 누설, 인버터 압축기, 과냉 방향)와 확장 방안(리드 스위치, 연속 전력 회귀 모델)
+
+### 7장. 결론 및 향후 연구 (Conclusion & Future Work)
+- **핵심 주장**: 제어망 침해를 전제로 한 혈액 콜드체인 보안에서 "전송 무결성(HMAC/TLS)"과 "대역 외 전력 기반 물리 역산"의 결합은 실용적이고 정량 검증된 심층 방어 해법이다. 향후 다중 냉장고 병원 현장 실증(인허가·안전 기준 준수 하), 인버터 냉장고용 연속 부하 열모델, 냉매 누설 고장-공격 자동 분류로 연구를 확장한다.
+
+---
+
+## 4. 단계별 집필 마일스톤 (프로젝트 일정 연계)
+
+| 단계 | 선행 이슈 완료 | 논문 작업 |
+| --- | --- | --- |
+| **1단계 (현재, M1)** | #1, #2, #3, #5, #6, #9 | 2장(선행연구)·3장(위협 모델)·5.1절(실험 설계) 초안 확정 및 사람 검토 승인 |
+| **2단계 (M3, 네트워크 실험)** | #4, #8 | EXP-A/B/C 데이터 수집 및 통계 검정 완료 → **국내 학술대회(KICS 또는 CISC) 단편 논문 투고** |
+| **3단계 (실물 통합)** | 실물 냉장고 보정(`data/`) | EXP-D 실측 데이터 반영 → **국내 학술지(J-KICS 또는 JKIISC) 또는 국제지(IEEE IoTJ) 본 논문 투고** |

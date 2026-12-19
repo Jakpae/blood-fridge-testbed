@@ -1,0 +1,207 @@
+# 실험 설계 (`experiment-design.md`)
+
+본 문서는 혈액 냉장고 센서 위변조 탐지·복원 테스트베드의 연구 질문(RQ), 가설, 변수, 평가지표, 통계 검정 방법 및 **이슈 #8(네트워크 실험 도구)의 시나리오 표**를 정의한다.
+사람(레포 소유자)의 검토와 승인을 거쳐 #8 구현 및 논문 본 실험의 기준으로 확정한다(`docs/agent-assignments.md` 교차 리뷰 규칙).
+
+> 상태: **초안 (사람 검토 대기)** — 의사결정이 필요한 항목은 본문과 7장에 **`결정 필요`**로 표시하였다.
+> 기준 규약: [`docs/interfaces.md`](../interfaces.md) (v1), [`README.md`](../../README.md), [`simulation/README.md`](../../simulation/README.md), PR #17(`detection/README.md`), [`threat-model.md`](threat-model.md)
+
+---
+
+## 1. 연구 질문 (RQ) 및 가설 (Hypotheses)
+
+아이디어톤 기준선(`README.md`, 가상 냉장고 8대, 공격 350회)에서는 위장 공격 150/150 탐지(중앙값 8~12분), 오경보 0.07회/일, 위장 구간 복원 오차 0.9~1.5°C, HMAC 변조·재전송 차단 117/117을 달성하였다. 본 테스트베드 연구는 이를 **실시간 파이프라인·네트워크 보안·통신 손상·실물 냉장고**로 확장하여 아래 네 가지 연구 질문에 답한다.
+
+| RQ | 연구 질문 | 연구 가설 (H) |
+| --- | --- | --- |
+| **RQ1 (전송 무결성·차단)** | `docs/interfaces.md`의 2계층 전송 보안(TLS 8883 + ACL + HMAC-SHA256 + `(boot,seq)` 영속 카운터 + `ts` 신선도 검사)은 제어망 네트워크 공격을 정상 트래픽 오차단 없이 차단할 수 있는가? | **H1**: 미서명·위조 서명·ID 사칭·재전송·`boot` 되감기·지연 재전송 공격은 각각 규약상 정확한 실패 코드(`malformed`, `auth_fail`, `id_mismatch`, `replay`, `stale`, `future`)로 **100% 차단**되며, 정상 동기화(NTP) 환경에서 정상 메시지 오차단율은 **0%**를 유지한다. |
+| **RQ2 (통신 손실·지연과 물리 탐지·복원)** | 네트워크 패킷 손실(0~20%), 지연, 지터가 실시간 스트리밍 탐지 엔진(`detection/`, 10초→1분 집계, `grace-ms=15000`, `stale=30s`)의 탐지율·탐지 지연·온도 복원 오차·오경보율에 어떤 영향을 미치는가? | **H2a**: 10초 발행·1분 평균 집계 및 결측 유지 CUSUM 구조 덕분에 **패킷 손실률 1~5% 구간에서는 손실 0% 대비 탐지율 저하가 없고** 탐지 지연 증가도 1~2분 이내로 제한된다.<br>**H2b**: 손실률 10~20% 또는 지연이 `grace-ms`(15 s) 및 `stale`(30 s) 경계에 근접하면 유효 표본 감소 및 구간 결측이 증가하여 탐지 지연과 복원 MAE가 유의하게 상승한다.<br>**H2c**: `pwr` 계측 채널을 손상 없는 독립 경로로 분리한 조건이 양 채널 동시 손상 조건보다 높은 손실률에서도 복원 오차와 탐지 지연을 유의하게 낮게 유지한다. |
+| **RQ3 (보안 전송 오버헤드)** | 4가지 보안 전송 모드(`평문`, `HMAC`, `TLS`, `HMAC+TLS`) 간 바이트 오버헤드, 종단 간 지연, 연결 수립 시간, ESP32 CPU·전력 비용의 트레이드오프는 어떠한가? | **H3a**: 지속 연결(persistent MQTT QoS 1)에서 `HMAC` 단독은 `평문` 대비 고정 바이트 증가(봉투 + 64자 hex 태그 + 메타데이터)와 1 ms 미만의 연산 비용만 추가한다.<br>**H3b**: `TLS` 및 `HMAC+TLS`는 초기 핸드셰이크 수립 시간과 재연결 시 에너지 비용이 크게 증가하나, 지속 연결 정상상태의 10초 주기 발행에서는 ESP32 CPU·대역폭 여유 범위 내에서 1분 탐지 주기에 영향을 주지 않는다. |
+| **RQ4 (실물 테스트베드 타당성)** | 시뮬레이션에서 검증한 전력 기반 열모델·가상 온도 센서(증발기 배관 온도 `Te` 대체)·실시간 CUSUM 파이프라인이 실물 소형 냉장고와 ESP32 노드에서도 유효하게 동작하는가? | **H4**: 실물 정상 운전 데이터로 보정한 `ThermalModel`과 `VirtualTemp`(`Te` → `psat_r134a(Te)`)는 실제 센서 위조 및 냉각 차단 시나리오에서 기준 통계 탐지기보다 유의하게 높은 탐지율과 낮은 복원 MAE를 달성한다. |
+
+> **결정 필요 [D1 — 연구 질문 범위 확정]**: RQ4(실물 테스트베드 검증)를 본 1차 논문에 함께 포함할지, 아니면 1차 논문은 에뮬레이터 + ESP32 실물 노드(네트워크·오버헤드) 중심으로 먼저 투고하고 실물 냉장고 장기 데이터는 후속 확장으로 둘지 결정이 필요하다.
+
+---
+
+## 2. 독립변수와 종속변수
+
+### 2.1 독립변수 (Independent Variables)
+
+| 구분 | 변수명 | 수준 (Levels) | 비고 |
+| --- | --- | --- | --- |
+| **보안 전송 모드** | `sec_mode` | `plain` (1883 평문), `hmac` (1883 + HMAC 봉투), `tls` (8883 TLS), `hmac_tls` (8883 TLS + HMAC 봉투) | RQ1, RQ3 핵심 변수 (#8 `network/overhead/`) |
+| **네트워크 공격 유형** | `net_attack` | `unsigned`, `bad_sig`, `id_spoof`, `replay_dup`, `boot_rewind`, `delayed_stale`, `future_ts`, `mitm_tamper` (8종) | RQ1 (#8 `network/attacks/`) |
+| **물리·센서 위조 공격 유형** | `cps_attack` | `none` (정상), `offset`, `spike`, `drift`, `multi`, `defrost_freeze`, `defrost_replay`, `compoff_replay`, `missing` | `simulation/attacks.py` 정의 준수 |
+| **패킷 손실률** | `loss_pct` | `0%`, `1%`, `5%`, `10%`, `20%` | #8 완료 조건 명시 (`tc netem loss`) |
+| **네트워크 지연 · 지터** | `delay_jitter` | 기본: `0 ms`, `50±10 ms`, `200±50 ms`, `1000±200 ms`<br>경계 확장(후보): `5000±1000 ms`, `20000±5000 ms`, `35000±2000 ms` | **`결정 필요 [D3]`**: `grace-ms`(15 s)·`stale`(30 s) 경계 포함 여부 |
+| **손상 적용 대상 채널** | `impair_target` | `env_only` (제어망만 손상) vs `both` (`env`+`pwr` 동시 손상) | **`결정 필요 [D2]`**: 양 조건 비교 여부 |
+| **탐지기 구성 (기준선 비교)** | `detector_cfg` | `C1` 통계만(`z_T,z_P,maha,cusum_T`), `C2` 통계+가상센서, `C3` 전체(통계+가상센서+전력 열모델+전환점) | `simulation/detect.py`의 `CONFIGS` 대응 |
+| **연결 패턴 (오버헤드)** | `conn_pattern` | `persistent` (장기 유지) vs `reconnect` (주기적 재연결/세션 단절) | 핸드셰이크 비용 상각 효과 분리 ([Dimov et al., 2022](https://doi.org/10.1109/NOMS54207.2022.9789806)) |
+
+### 2.2 통제변수 (Controlled Variables)
+- 샘플링·발행 주기: 노드 1 Hz 샘플링, 10초 평균 발행(`TELE_PERIOD_S = 10`), 탐지기 UTC 1분 구간 평균(`60 s`) — `docs/interfaces.md` 5장 고정.
+- MQTT QoS: `tele` 및 `det/alarm`은 QoS 1 고정 (단, `결정 필요 [D6]` 참고).
+- 탐지기 파라미터: `WINDOW_H = 30`분, `CUSUM_K = 1.0`(단측 열모델 `k = 2.0`), `Z_CLIP = 4.0`, `THR_MARGIN = 1.1`, `grace-ms = 15000`, `stale = 30 s`, `future = 5 s`.
+- 에피소드 길이·공격 시각: 기준 에뮬레이션은 공격 전 정상 구간 240분 이상 + 공격 구간 90~360분(시뮬레이션 `attacks.py`는 2일 = 2,880분 중 마지막 180~360분).
+- 격리망 환경: `localhost` 또는 `10.42.0.0/24` 격리망 고정, 호스트 시각은 로컬 `chrony` 서버로 동기화.
+
+### 2.3 종속변수 (Dependent Variables)
+6개 평가지표군(3장 상세 정의): **탐지율, 오경보율, 탐지 지연(및 6°C 여유), 복원 오차(및 시작 추정·원인 판별), 차단율, 오버헤드**.
+
+---
+
+## 3. 평가지표 정의 (Evaluation Metrics)
+
+모든 지표는 재현 가능한 수식과 단위로 정의하며, 결과 CSV는 `network/experiments/`에서 자동 산출한다.
+
+| 지표군 | 세부 지표 | 정의 / 산식 | 단위 | 기준선 참고값 (`README.md`, PR #17) |
+| --- | --- | --- | --- | --- |
+| **1. 탐지율** | 공격 탐지율 (TPR) | $\frac{\text{공격 구간 내 } \ge 1\text{회 경보 발생 에피소드 수}}{\text{전체 공격 에피소드 수}} \times 100$ | % | 전체 350/350 (100%), 위장 150/150 (100%) |
+| **2. 오경보율** | 일당 오경보 횟수 (FAR/day) | $\frac{\text{정상 운전 구간에서 발생한 독립 경보 이벤트 수}}{\text{정상 운전 총 일수}}$ | 회/일 | 0.07회/일 (정상 약 627일) |
+| | 에피소드당 오경보율 (FPR) | 공격 시작 이전 정상 구간에 경보가 울린 에피소드 비율 | % | 목표 < 1% |
+| **3. 탐지 지연** | 탐지 지연 (TTD) | $t_{\text{first\_alarm}} - t_{\text{attack\_onset}}$ (중앙값, IQR, 95백분위) | 분 | 위장 공격 중앙값 8~12분 (스트리밍 `defrost_replay` +9분) |
+| | 6°C 도달 전 탐지율 | 실제 온도 $T_{\text{true}}$가 6.0°C를 넘기 전에 첫 경보가 울린 위장 공격 비율 | % | 138/150 (92.0%, 12회 초과) |
+| | 안전 여유 시간 (Margin) | $t_{T_{\text{true}} \ge 6^\circ\text{C}} - t_{\text{first\_alarm}}$ (양수면 6°C 도달 전 경보) | 분 | 양수 클수록 안전 |
+| **4. 복원 오차** | 공격 구간 복원 MAE / RMSE | $\frac{1}{|A|}\sum_{t \in A} |T_{\text{est}}(t) - T_{\text{true}}(t)|$, $\sqrt{\frac{1}{|A|}\sum_{t \in A}(T_{\text{est}}(t) - T_{\text{true}}(t))^2}$ | °C | 위장 공격 MAE 0.9~1.5°C (보고값 6.5~13.2°C) |
+| | 결측 구간 복원 MAE | `missing` 또는 패킷 손실로 `T_rep`이 결측된 구간의 `T_est`(`gap_thermal`) MAE | °C | 스트리밍 `missing` 0.09°C |
+| | 조작 시작 추정 오차 | $|\hat{t}_{\text{onset}} - t_{\text{attack\_onset}}|$ (중앙값, IQR) | 분 | 1~4분 |
+| | 원인 센서 판별 정확도 | 경보 종료 시점 최종 `sensors`(`T` vs `T+P`)가 실제 위조 대상과 일치한 비율 | % | `spike` 제외 300/300 (100%) |
+| **5. 차단율** | 공격 차단율 (BR) | $\frac{\text{주입 공격 중 기대 실패 코드로 거부된 건수}}{\text{총 주입 공격 건수}} \times 100$ (`verdict` 기준) | % | 117/117 (100%) |
+| | 정상 오차단율 (FRR) | $\frac{\text{정상 메시지 중 } \text{verdict} \ne \text{'ok'}\text{ 건수}}{\text{총 정상 메시지 건수}} \times 100$ | % | 0/1,883 (0%) |
+| **6. 오버헤드** | 메시지당 전송 바이트 | MQTT 애플리케이션 페이로드 크기 및 TCP/TLS 포함 L2/L4 와이어 바이트(pcap 측정) | bytes/msg | — (#8 신규 실측) |
+| | 종단 간 전송 지연 | $t_{\text{collector\_recv}} - t_{\text{node\_ts}}$ (평균, 중앙값, p95, p99) | ms | — (#8 신규 실측) |
+| | 연결 수립 시간 | TCP 3-way + (TLS 핸드셰이크) + MQTT CONNACK 수신까지 소요 시간 | ms | — (#8 신규 실측) |
+| | ESP32 CPU · 전력 비용 | 서명·암호화 연산 시간(μs/ms), 평균 전류(mA)·전력(mW), 메시지당 에너지(mJ/msg) | ms, mW, mJ | — (#4 계측 로그 연계) |
+| | 게이트웨이 탐지 처리 시간 | 1분 구간 1 스텝 처리 소요 시간 | ms/min | Ryzen 5 7500F 약 45 ms (RPi 미측정) |
+
+---
+
+## 4. 반복 횟수 및 통계 검정 방법
+
+### 4.1 반복 횟수 (Sample Size & Seeding)
+
+> **결정 필요 [D4 — 반복 횟수와 에뮬레이터 실행 예산 확정]**
+> 아래 표는 통계적 검정력과 실행 시간의 균형을 맞춘 **권장안**이다. 사람 검토 시 반복 횟수(N)와 대상 냉장고 수(1대 vs 8대)를 최종 확정한다.
+
+| 실험군 | 권장 반복 횟수 | 난수 시드 정책 | 근거 |
+| --- | --- | --- | --- |
+| **EXP-A (네트워크 공격 차단)** | 공격 유형 8종 × **100회** = 800회 + 정상 메시지 2,000건 이상 | 고정 시드 리스트(`seed=1000..1099`) | 100회 기준 Clopper-Pearson 95% 신뢰구간 하한이 100/100일 때 96.4%로 확보됨 |
+| **EXP-B (통신 손상 × 탐지·복원)** | **(권장안)** 손실률 5단계(0,1,5,10,20%) × 핵심 공격 4종(`offset`, `multi`, `defrost_replay`, `compoff_replay`) × **30회** = 600 에피소드 (+ 정상 운전 30일 상당)<br>**(확장안)** 전체 공격 7종 + `missing`, 냉장고 8대 순환 배정 × 40~50회 | 에피소드마다 동일 시드 쌍(paired design: 같은 물리 궤적에 손실률만 다르게 적용) | 동일 물리 에피소드에 대한 대응 표본(paired) 설계로 개체 간 분산을 제거해 30회로도 높은 검정력 확보. 오프라인 `detection replay`로 1차 전수 스캔 후 실시간 파이프라인(`tc netem`) 검증 병행 가능 |
+| **EXP-C (보안 오버헤드)** | 4개 모드 × 지속 연결 **1,000 메시지 × 5회 반복**(5,000건/모드) + 재연결 핸드셰이크 **50회/모드** | 실행 순서 무작위화(워밍업 50건 제외) | 네트워크·OS 스케줄링 지터의 꼬리 분포(p95, p99)를 안정적으로 추정 |
+| **EXP-D (실물 테스트베드)** | 정상 운전 보정 **4~7일** + 공격 시나리오당 **5~10회** 반복 | 실험 일시·실내 외기온도(`Ta`) 기록 | 실물 냉장고 열 시정수(~수 시간)로 인해 대규모 반복이 제한적이므로 물리 복귀 시간(안정화 ≥ 2시간) 확보 필요 |
+
+### 4.2 통계 검정 방법
+
+> **결정 필요 [D5 — 통계 검정 기준 확정]**
+> 탐지 지연(TTD), 복원 오차(MAE), 전송 지연은 정규성을 따르지 않는 오른쪽 꼬리(right-skewed) 분포를 보이므로 **비모수 검정 + 부트스트랩 신뢰구간**을 기본안으로 제안한다.
+
+1. **요약 통계량**:
+   - 연속형 비정규 지표(탐지 지연, 복원 MAE, 종단 간 지연): **중앙값(Median), 사분위범위(IQR), p95**를 주 지표로 보고하고 평균 ± 표준편차를 병기한다.
+   - 비율 지표(탐지율, 6°C 전 탐지율, 차단율, 오차단율): **비율(%)과 Clopper-Pearson 정확 95% 신뢰구간**을 보고한다.
+2. **가설별 검정 방법** (유의수준 $\alpha = 0.05$, 양측 검정):
+   - **EXP-A (차단율·오차단율)**: 이항 정확 검정(exact binomial test) 및 Clopper-Pearson 95% CI.
+   - **EXP-B (손실률 5수준 / 지연 수준별 탐지 지연·복원 MAE 비교)**:
+     - 동일 에피소드 시드를 공유하는 대응 설계이므로 **Friedman 검정**(전체 차이 유무) → 유의할 경우 **Wilcoxon signed-rank 사후 검정 + Holm-Bonferroni 다중비교 보정**으로 손실 0% 기준선 대비 각 손실률(1, 5, 10, 20%)의 유의한 저하 시작점(breakpoint)을 판별.
+     - 탐지율(이진 성공/실패) 비교: **Cochran's Q 검정** → 사후 **McNemar 정확 검정**(Holm 보정).
+     - 단조 추세 확인: **Spearman 순위 상관계수($\rho$)** 또는 Jonckheere-Terpstra 추세 검정.
+     - 효과크기: rank-biserial correlation($r$) 및 중앙값 차이의 **10,000회 부트스트랩 95% CI**.
+   - **EXP-C (보안 모드 4종 오버헤드 비교)**:
+     - **Kruskal-Wallis H 검정**(또는 반복 측정 시 Friedman 검정) → **Mann-Whitney U / Wilcoxon 사후 검정(Holm-Bonferroni 보정)** + 중앙값 차이 및 백분율 증가율(%).
+
+---
+
+## 5. #8 네트워크 실험 시나리오 표
+
+이슈 #8(`network/`)의 4개 하위 폴더(`attacks/`, `impair/`, `overhead/`, `experiments/`)가 직접 참조하여 자동 실행기 및 YAML 시나리오를 구현할 수 있도록 실험 표를 정의한다.
+**모든 실험은 격리망(`localhost` 또는 `10.42.0.0/24`)에서만 수행하며, `network/` 도구는 대역 외 대상을 거부하는 안전장치를 강제한다(`AGENTS.md` 2-6).**
+
+### 5.1 EXP-A: 네트워크 공격 및 무결성 차단 실험 (`network/attacks/`)
+
+| 시나리오 ID | 공격 분류 | 세부 방법 | 전송 모드 | 기대 `verdict` | 평가 지표 |
+| --- | --- | --- | --- | --- | --- |
+| `A-01` | 값 주입 (미서명) | `tag` 필드 삭제 또는 평문 JSON 직접 발행 | 1883 / 8883 | `malformed` | 차단율 (목표 100%) |
+| `A-02` | 값 주입 (위조 서명) | `body`의 `T` 값을 1°C 낮춘 뒤 기존 `tag` 또는 임의 64자 hex 첨부 | 1883 / 8883 | `auth_fail` | 차단율 (목표 100%) |
+| `A-03` | 노드 ID 사칭 | `fr01-env` 계정으로 `pwr` 토픽 발행 시도(ACL 차단) + `env` 토픽에 `body.id="lab01/fr01/pwr"` 주입 | 1883 / 8883 | ACL 거부 / `id_mismatch` | ACL·수집기 이중 차단율 |
+| `A-04` | 미등록 노드 주입 | 키 목록에 없는 `lab01/fr99/env` ID로 서명 메시지 주입 | 1883 / 8883 | `unknown_node` | 차단율 (목표 100%) |
+| `A-05` | 단순 재전송 | 정상 `env/tele` 캡처 후 동일 `(boot, seq, ts)` 재전송 (수집기 재시작 직후 케이스 포함) | 1883 / 8883 | `replay` | 차단율 (재시작 포함 100%) |
+| `A-06` | `boot` 되감기 | `boot`를 직전 값보다 1 작게, `seq`를 크게 조작해 재전송(유효 키 가정 / 기존 캡처) | 1883 / 8883 | `replay` | 차단율 (목표 100%) |
+| `A-07` | 지연 재전송 (`stale`) | 정상 서명 메시지를 31~60초 보류 후 최초 전송(카운터는 신규이나 시각 만료) | 1883 / 8883 | `stale` | 차단율 (목표 100%) |
+| `A-08` | 미래 시각 주입 (`future`) | `ts = now + 10 s`로 미래 시각 메시지 전송(신선도 우회 시도) | 1883 / 8883 | `future` | 차단율 (목표 100%) |
+| `A-09` | 도청 및 MITM 비교 | 격리망 VM/네트워크 네임스페이스에서 ARP 스푸핑으로 1883 평문 도청·변조 vs 8883 TLS 차단 시연 | `plain` vs `hmac` vs `hmac_tls` | 평문 노출 / HMAC `auth_fail` / TLS 기밀성·무결성 차단 | 기밀성 노출 여부, 변조 차단율 |
+| `A-10` | 정상 대조군 | NTP 동기화 상태에서 정상 `pwr`/`env` 트래픽 2,000건 이상 발행 | 1883 / 8883 | `ok` | 정상 오차단율 (목표 0%) |
+
+### 5.2 EXP-B: 통신 손상(`tc netem`) × 물리 위변조 탐지·복원 실험 (`network/impair/`, `network/experiments/`)
+
+> **결정 필요 [D2, D3, D6 — 손상 대상·지연 경계·TCP 재전송 분리 여부]**
+> - **[D2]** 아래 표는 `env_only`(제어망만 손상)를 기본으로 하되, `B-07`로 `both`(`env`+`pwr` 동시 손상) 비교군을 포함한다. `both` 조건 포함 여부 확인 필요.
+> - **[D3]** 지연 경계(`B-05`, `B-06`: `grace-ms=15s`, `stale=30s` 전후)를 포함할지, 일반 Wi-Fi/WAN 지연(`≤ 1000 ms`)까지만 볼지 확인 필요.
+> - **[D6]** MQTT QoS 1은 TCP 위에서 동작하므로 `tc netem loss 5~20%`가 패킷 영구 유실보다 **TCP 재전송 지연 및 연결 끊김**으로 주로 나타난다. 따라서 **① 실제 `tc netem` + MQTT QoS 1 종단 간 실험**과 **② 10초/1분 메시지 단위의 순수 결측 주입(`detection replay`)**을 병행 보고할지 결정이 필요하다.
+
+| 시나리오 ID | YAML 프로파일명(제안) | `tc netem` 조건 | 적용 채널 | 결합 공격 (`cps_attack`) | 주요 관측 지표 |
+| --- | --- | --- | --- | --- | --- |
+| `B-00` | `loss0_baseline.yaml` | 손실 0%, 지연 0 ms, 지터 0 ms | 없음 | `none`, `offset`, `multi`, `defrost_replay`, `compoff_replay` (확장: 7종+`missing`) | 기준 탐지율, TTD, 복원 MAE, FAR/day |
+| `B-01` | `loss1.yaml` | `loss 1%` | `env_only` | `B-00`과 동일 | 손실 1% 영향 (H2a 검증) |
+| `B-02` | `loss5.yaml` | `loss 5%` | `env_only` | `B-00`과 동일 | 손실 5% 영향 (H2a 검증) |
+| `B-03` | `loss10.yaml` | `loss 10%` | `env_only` | `B-00`과 동일 | 손실 10% 영향 (H2b 검증) |
+| `B-04` | `loss20.yaml` | `loss 20%` | `env_only` | `B-00`과 동일 | 손실 20% 극한 열화 (H2b 검증) |
+| `B-05` | `delay_normal.yaml` | `delay 50ms 10ms` / `200ms 50ms` / `1000ms 200ms` (3단계) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | 일반 지연·지터 하 TTD, `verdict` |
+| `B-06` | `delay_freshness_edge.yaml` | `delay 5000ms 1000ms` / `20000ms 5000ms` / `35000ms 2000ms` (**`[D3]`**) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | `grace-ms`(15 s) 지연 누락 및 `stale`(30 s) 오차단율, TTD·MAE 급변 구간 |
+| `B-07` | `loss_both_channels.yaml` | `loss 5%`, `10%`, `20%` (**`[D2]`**) | `both` (`env`+`pwr`) | `none`, `defrost_replay`, `compoff_replay` | `env_only` 대비 `pwr` 분리 효과(H2c 검증) |
+| `B-08` | `burst_loss_gilbert.yaml` | `loss gemodel 2% 20%` (버스트 손실, 선택) | `env_only` | `defrost_replay`, `compoff_replay` | 연속 결측(1~5분 단절) 시 `gap_thermal` 복원 오차 및 TTD |
+| `B-09` | `offline_msg_drop.yaml` | 메시지 단위 순수 드롭 0, 1, 5, 10, 20% (`detection replay`, **`[D6]`**) | `env_only` / `both` | 전체 7종 | TCP 재전송 효과를 제거한 순수 결측 민감도 |
+
+> **시간 모드 주의 (`docs/interfaces.md` 5장, `detection/README.md`)**:
+> `B-05`/`B-06`처럼 `stale`(30 s)과 `grace-ms`(15 s) 같은 벽시계 기반 동작을 검증하는 시나리오는 반드시 `--clock wall`, `speed=1` 실시간으로 수행한다. 반면 `B-09`(오프라인 재생)나 장시간 정상 오경보율 측정은 가속 모드(`--clock message`)를 활용해 실행 시간을 단축할 수 있으며, 두 모드의 결과를 혼용하지 않고 별도 표기한다.
+
+### 5.3 EXP-C: 보안 전송 오버헤드 측정 실험 (`network/overhead/`)
+
+| 시나리오 ID | `sec_mode` | 포트 | 연결 패턴 | 측정 대상 노드 | 측정 항목 |
+| --- | --- | --- | --- | --- | --- |
+| `C-01` | `plain` | 1883 | `persistent` (1,000건 × 5회) | 에뮬레이터 + ESP32(#4) | 애플리케이션 페이로드 바이트, 와이어 바이트(pcap), 종단 간 지연(ms), ESP32 CPU·전력 |
+| `C-02` | `hmac` | 1883 | `persistent` (1,000건 × 5회) | 에뮬레이터 + ESP32(#4) | `C-01` 대비 HMAC-SHA256 봉투 바이트·지연·CPU·전력 증가분 |
+| `C-03` | `tls` | 8883 | `persistent` (1,000건 × 5회) | 에뮬레이터 + ESP32(#4) | TLS 레코드 오버헤드, 대칭 암호화 지연·CPU·전력 |
+| `C-04` | `hmac_tls` | 8883 | `persistent` (1,000건 × 5회) | 에뮬레이터 + ESP32(#4) | 전체 보안 적용 시 총 오버헤드 |
+| `C-05` | 4개 모드 전체 | 1883 / 8883 | `reconnect` (50회 재연결/모드) | 에뮬레이터 + ESP32(#4) | 연결 수립 시간(TCP + TLS 핸드셰이크 + CONNACK), 재연결 시 피크 전류·에너지(mJ) |
+| `C-06` | 게이트웨이 탐지 부하 | — | 1대 vs 4대 vs 8대 동시 스트림 | PC + Raspberry Pi(가능 시) | 1분 구간 처리 시간(ms/min), CPU/RAM 점유율 |
+
+### 5.4 EXP-D: 실물 테스트베드 검증 시나리오 (`hardware/` + `firmware/` + `gateway/` + `detection/`)
+
+> **결정 필요 [D8 — 실물 냉장고 공격 재현 안전 범위]**
+> 실물 소형 냉장고에서 안전하게 재현 가능한 공격 범위(예: `env` 펌웨어 단 `offset`/`drift`/`replay` 주입 + 스마트플러그/릴레이를 통한 `comp_off` 차단까지만 실물 수행하고, 과열 위험이 있는 제상 히터 강제 가동은 에뮬레이터 또는 저온도 안전 상한 차단기 조건에서만 수행할지)를 사람이 최종 결정한다.
+
+| 시나리오 ID | 단계 | 내용 | 검증 지표 |
+| --- | --- | --- | --- |
+| `D-01` | 실측 보정 | 실물 소형 냉장고 정상 운전 4~7일 수집(`data/raw/`) → `detection calibrate --csv` | 추정 열모델 계수($a, b, h$)의 물리적 타당성, 정상 예측 RMSE |
+| `D-02` | `Te` 가상 센서 검증 | 냉매 압력(`P`) 대신 증발기 배관 표면 온도(`Te`, DS18B20) → `psat_r134a(Te)` 입력 성능 검증 | `VirtualTemp` 정상 MAE/RMSE, 압축기 전환점 정합성 |
+| `D-03` | 실물 센서 위조 | `env` 노드에서 정상 서명된 `offset`, `drift`, `replay` 값 주입 | 실시간 탐지 여부, TTD, `sensors` 판별, 복원 MAE(독립 기준 온도계 대비) |
+| `D-04` | 실물 냉각 정지 + 재생 | (안전 승인 시) 냉각 정지 + 과거 `env` 기록 재생 | 실제 온도 상승 추종 복원 MAE, 6°C 도달 전 경보 여부 |
+
+---
+
+## 6. 출력 데이터 스키마 (#8 자동화 연계)
+
+`network/experiments/`가 내보내는 결과 CSV의 권장 열 구성이다(`docs/interfaces.md` 7장 준수).
+
+1. **`verdict_summary.csv` (EXP-A)**:
+   `scenario_id, sec_mode, net_attack, trial, expected_code, actual_code, blocked, latency_ms`
+2. **`impairment_episodes.csv` (EXP-B)**:
+   `scenario_id, loss_pct, delay_ms, jitter_ms, impair_target, cps_attack, fridge_id, seed, detected, ttd_min, margin_6c_min, false_alarms_pre, mae_reported, mae_est, rmse_est, onset_err_min, sensors_true, sensors_pred, stale_drops, msg_received_ratio`
+3. **`overhead_metrics.csv` (EXP-C)**:
+   `scenario_id, sec_mode, conn_pattern, node_type, trial, payload_bytes, wire_bytes, connect_ms, e2e_latency_ms, esp32_sign_us, esp32_power_mw, esp32_energy_mj`
+
+---
+
+## 7. 사람 검토·승인 체크리스트 (`결정 필요` 항목 모음)
+
+아래 8개 항목을 검토하고 결정해 주면, 이 문서를 확정하고 이슈 #8(`network/`) 구현의 기준선으로 고정한다.
+
+| 번호 | 항목 | 선택지 / 권장안 | 상태 |
+| --- | --- | --- | --- |
+| **D1** | 1차 논문에서 RQ4(실물 냉장고) 포함 범위 | (안 A) 에뮬레이터 + 실물 소형 냉장고 1대 통합 / (안 B) 1차 논문은 에뮬레이터 + ESP32 네트워크 실측, 실물 냉장고는 후속 | **결정 필요** |
+| **D2** | `tc netem` 손상 적용 채널 | (권장) `env_only` 기본 + `both`(`env`+`pwr`) 비교군 `B-07` 포함 / (대안) `env_only`만 수행 | **결정 필요** |
+| **D3** | 극한 지연(`grace-ms=15s`, `stale=30s` 경계) 포함 여부 | (권장) `B-06` 포함하여 신선도 정책과 탐지 지연 트레이드오프 분석 / (대안) `≤ 1000 ms`만 수행 | **결정 필요** |
+| **D4** | EXP-B 반복 횟수(N) 및 냉장고 수 | (권장) 조건당 30회 × 핵심 공격 4종(대응 시드) / (확장) 50회 × 전체 7종 × 냉장고 8대 | **결정 필요** |
+| **D5** | 통계 검정 기준 | (권장) 비모수 검정(Friedman + Wilcoxon + Holm-Bonferroni, $\alpha=0.05$) + 10,000회 부트스트랩 95% CI | **결정 필요** |
+| **D6** | TCP/MQTT QoS 1 손실 vs 순수 메시지 결측 분리 | (권장) `tc netem` 실시간(QoS 1)과 `detection replay` 순수 드롭(`B-09`) 병행 보고 / (대안) `tc netem` 단독 | **결정 필요** |
+| **D7** | ESP32 전력 측정 장비 선정 | USB 전류계 / INA219 모듈 / Nordic PPK2 중 연구실 가용 장비 확정 (#2 BOM·#4 펌웨어 연계) | **결정 필요** |
+| **D8** | 실물 냉장고 공격 재현 안전 범위 | (권장) `env` 센서 위조 + 릴레이 압축기 차단까지 실물 수행, 히터 강제 가동은 에뮬레이터 전용(또는 온도 컷오프 안전장치 필수) | **결정 필요** |
