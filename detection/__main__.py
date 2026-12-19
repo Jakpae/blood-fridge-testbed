@@ -48,7 +48,7 @@ def build_parser():
         x.add_argument("--stop", default="now()", help="Flux 시각 (기본 now()). 에뮬레이터 시각이 미래면 직접 지정")
         x.add_argument("--bucket", default="tele")
         if name == "evaluate":
-            x.add_argument("--gt-bucket", help="정답 데이터 bucket (#19 이후 분리되면 지정)")
+            x.add_argument("--gt-bucket", default="gt", help="정답 데이터 bucket (기본 gt, 없거나 비면 --bucket)")
             x.add_argument("--out", help="공격 구간별 결과 CSV")
         else:
             x.add_argument("--out", required=True)

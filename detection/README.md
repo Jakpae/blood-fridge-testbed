@@ -109,6 +109,8 @@ python -m detection evaluate --env-file gateway/.env --start 2026-12-20T00:00:00
 python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
 ```
 
+정답(gt/tele)은 기본으로 `gt` bucket에서 읽습니다 (게이트웨이 #19 이후 분리). 그 bucket이 없거나 비어 있으면 `--bucket`(기본 `tele`)에서 찾으므로 분리 전 데이터도 평가할 수 있습니다.
+
 `evaluate`가 내는 지표 (`detection/evaluate.py`):
 
 | 지표 | 정의 |

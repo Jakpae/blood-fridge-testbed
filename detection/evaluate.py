@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from urllib.error import HTTPError
+
 import numpy as np
 import pandas as pd
 
@@ -118,9 +120,22 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
     }
 
 
-def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket=None) -> tuple:
+def _gt_fields(influx, gt_bucket, bucket, node, start, stop) -> pd.DataFrame:
+    """정답은 gt bucket에 있다 (#19). 그 bucket이 없거나 비면 이전 구성대로 tele bucket을 본다."""
+    try:
+        gt = influx.fields(gt_bucket, "tele", node, start, stop)
+    except HTTPError as e:
+        if e.code != 404 or gt_bucket == bucket:
+            raise
+        gt = pd.DataFrame()
+    if gt.empty and gt_bucket != bucket:
+        gt = influx.fields(bucket, "tele", node, start, stop)
+    return gt
+
+
+def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt") -> tuple:
     """InfluxDB에서 gt, est, alarm을 읽어 evaluate()의 입력 형식으로 바꾼다."""
-    gt = influx.fields(gt_bucket or bucket, "tele", f"{site}/{fridge}/gt", start, stop)
+    gt = _gt_fields(influx, gt_bucket or bucket, bucket, f"{site}/{fridge}/gt", start, stop)
     est = influx.fields(bucket, "est", f"{site}/{fridge}/det", start, stop)
     al = influx.fields(bucket, "alarm", f"{site}/{fridge}/det", start, stop)
     gt = gt.rename(columns={"v_T_true": "T_true", "v_attack": "attack"})

@@ -80,3 +80,40 @@ def test_aftermath_alarm_counted_separately():
                        "onset_ts": 0, "sensors": "T"})
     s = evaluate(gt, est, al)["summary"]
     assert s["detected"] == 1 and s["aftermath_alarms"] == 1 and s["false_alarms"] == 1
+
+
+class _FakeInflux:
+    """bucket별 표를 돌려주는 가짜 InfluxDB. 없는 bucket은 404."""
+
+    def __init__(self, tables):
+        self.tables = tables
+        self.calls = []
+
+    def fields(self, bucket, measurement, node_id, start, stop):
+        from urllib.error import HTTPError
+
+        self.calls.append((bucket, measurement))
+        if bucket not in self.tables:
+            raise HTTPError("http://x", 404, "bucket not found", {}, None)
+        return self.tables[bucket].get(measurement, pd.DataFrame()).copy()
+
+
+def _gt_row():
+    return pd.DataFrame({"ts": [0], "v_T_true": [4.0], "v_attack": [None]})
+
+
+def test_from_influx_gt_bucket_and_fallback():
+    from detection.evaluate import from_influx
+
+    # 분리 후: gt bucket에서 읽음
+    ix = _FakeInflux({"gt": {"tele": _gt_row()}, "tele": {}})
+    gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
+    assert ix.calls[0] == ("gt", "tele") and len(gt) == 1
+    # 분리 전: gt bucket이 없으면 tele bucket
+    ix = _FakeInflux({"tele": {"tele": _gt_row()}})
+    gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
+    assert ("tele", "tele") in ix.calls and len(gt) == 1
+    # gt bucket은 있지만 비어 있으면 tele bucket
+    ix = _FakeInflux({"gt": {}, "tele": {"tele": _gt_row()}})
+    gt, _, _ = from_influx(ix, "lab01", "fr01", "0", "1")
+    assert len(gt) == 1
