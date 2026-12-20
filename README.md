@@ -15,18 +15,26 @@
 
 ```
  [실험용 냉장고]
-   │  AC 전원 ── CT ──┐                         ┌──────────────── 게이트웨이 (docker compose) ────────────────┐
-   │                  ▼                         │                                                              │
-   │          전력 노드 pwr (ESP32)  ──계측 채널──▶ Mosquitto ──▶ 수집기(검증) ──▶ InfluxDB ──▶ 대시보드        │
-   │          W, V, I, PF, Wh, Ta    (신뢰)     │   1883/8883  │                                  ▲            │
-   │                                            │   ACL        └──▶ 탐지 엔진 ──▶ det/est, det/alarm ──┘ 알림   │
-   └── 내부 ─ 환경 노드 env (ESP32) ──제어망────▶              (1분 집계 → 열모델 → CUSUM)                   │
-              T(표시 온도, 공격 대상), Te        │   chrony (격리망 시간 서버)                                 │
-                                                └──────────────────────────────────────────────────────────────┘
+   ├─ AC 전원 ─ CT ─ 전력 노드 pwr (ESP32): W, V, I, PF, Wh, Ta ──── 계측 채널 (신뢰) ──┐
+   └─ 내부 ──────── 환경 노드 env (ESP32): T (표시 온도, 공격 대상), Te ── 제어망 ───────┤
+                                                                                        ▼
+ ┌─ 게이트웨이 (gateway/, docker compose)
+ │    Mosquitto (1883/8883, 계정·ACL) ──▶ 수집기 (서명·재전송·신선도 검증) ──▶ InfluxDB (tele, gt)
+ │         │   ▲                                       └──▶ verdict DB (SQLite)
+ │    chrony (격리망 시간 서버)
+ └─────────┼───┼──────────────────────────────────
+           │   │
+ pwr·env 구독   det/est, det/alarm 발행 (서명) → 수집기가 검증해 InfluxDB에 저장
+           ▼   │
+ ┌─ 탐지 엔진 (detection/, 별도 실행): 1분 집계 → 열모델 → CUSUM → 경보·복원 온도
+
+ ┌─ 대시보드 (dashboard/, 별도 compose): InfluxDB 읽기 + status·det/alarm 구독 → Grafana, 텔레그램·메일
+
  하드웨어가 없을 때는 emulator/가 pwr, env 노드를 대신한다 (simulation 물리 모델 + 공격 주입).
 ```
 
-- 모든 메시지는 노드별 HMAC-SHA256으로 서명한다.
+- 게이트웨이 compose의 서비스는 `broker`, `collector`, `influx`, `chrony`다(#22에서 bucket 초기화 `buckets` 추가). 탐지 엔진과 대시보드는 따로 실행한다.
+- 측정값(`tele`)과 탐지 결과(`det/est`, `det/alarm`)는 노드별 HMAC-SHA256으로 서명한다. 온라인 상태(`status`, 접속이 끊길 때의 LWT 포함)는 서명하지 않는 참고용이다.
 - 수신 측은 서명, 재전송(`boot`·`seq`), 신선도를 검사한다.
 - 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.1)에 있다.
 
@@ -69,24 +77,60 @@
 
 ## 빠른 시작 (하드웨어 없이)
 
-Windows PowerShell 기준이고, 저장소 루트에서 실행한다. 에뮬레이터와 탐지 엔진은 #14와 #17이 merge된 뒤에 `main`에서 쓸 수 있다.
+Windows PowerShell 기준이고, 저장소 루트에서 실행한다. 에뮬레이터와 탐지 엔진은 #14와 #17이 merge된 뒤에 `main`에서 쓸 수 있다. 두 가지 경로가 있다.
+
+### 공통 준비 (한 번만)
 
 ```powershell
 py -3.12 -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r detection/requirements.txt      # emulator와 같은 의존성
+python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib   # 탐지 모델 학습 (약 20초)
+```
 
-# 1) 노드 키 생성과 탐지 모델 학습 (약 20초)
+새 PowerShell 창을 열 때마다 `.venv\Scripts\Activate.ps1`을 먼저 실행한다.
+
+### 경로 1: 로컬 Mosquitto만 (가장 빠름)
+
+게이트웨이 없이 에뮬레이터 → 브로커 → 탐지기만 확인한다. 이 경로에서만 익명 접속을 허용한다. Mosquitto 2.x가 필요하다.
+
+```powershell
+# 노드 키 생성 (루트 .env, 이 경로 전용)
 python -m emulator keygen --with-det --out .env
-python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
 
-# 2) 브로커: gateway/를 쓰거나 (gateway/README.md), 로컬 Mosquitto를 띄운다
-# 3) 탐지기 (창 1)
+# 창 0: 로컬 브로커 (127.0.0.1에서만 익명 허용)
+"listener 1883 127.0.0.1`nallow_anonymous true" | Set-Content -Encoding ascii $env:TEMP\bft-local.conf
+& "C:\Program Files\mosquitto\mosquitto.exe" -c $env:TEMP\bft-local.conf -v
+
+# 창 1: 탐지기
 python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file .env --clock message
-# 4) 가상 냉장고: 300분째부터 표시 온도를 1.5 °C 낮게 조작 (창 2)
+
+# 창 2: 가상 냉장고. 300분째부터 표시 온도를 1.5 °C 낮게 조작
 python -m emulator --keys-file .env --speed 0 --duration-min 400 --attack offset --at 300
 ```
 
-창 1에 `경보 start: ... 원인=T`가 찍히면 성공이다. 자세한 옵션은 각 폴더의 README를 본다.
+창 1에 `경보 start: ... 원인=T`가 찍히면 성공이다.
+
+### 경로 2: 게이트웨이 경유 (수집·저장·대시보드까지)
+
+게이트웨이 브로커는 익명 접속을 받지 않는다(`allow_anonymous false`). 키와 MQTT 계정은 `gateway/.env` 하나로 같이 쓴다. 자세한 내용은 [`gateway/README.md`](gateway/README.md)에 있다.
+
+```powershell
+# 게이트웨이 최초 설정과 기동 (Docker Compose v2 필요)
+cd gateway
+python -m pip install -r requirements.txt
+python tools/init_env.py                      # gateway/.env 생성 (기존 파일은 덮어쓰지 않음)
+# 가속 재생을 하려면 gateway/.env의 CLOCK=wall을 CLOCK=message로 바꾼다 (시각 검사만 생략)
+docker compose up --build -d
+cd ..
+
+# 창 1: 탐지기 (게이트웨이 계정과 키 사용)
+python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file gateway/.env --auth-file gateway/.env --clock message
+
+# 창 2: 가상 냉장고. 게이트웨이를 거칠 때는 --speed 300 이하 (emulator/README.md)
+python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120 --duration-min 400 --attack offset --at 300
+```
+
+실시간 재생(`--speed 1`)을 할 때는 `CLOCK=wall` 그대로 두고, 탐지기의 `--clock message`도 뺀다. 자세한 옵션은 각 폴더의 README를 본다.
 
 ## 폴더 구조
 
