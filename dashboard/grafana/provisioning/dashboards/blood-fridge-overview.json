@@ -436,7 +436,7 @@
       "id": 10,
       "type": "bargauge",
       "title": "게이트웨이 판정 (verdict) 코드별 누적 개수",
-      "description": "수집기 SQLite verdict 테이블의 코드별(ok, replay, auth_fail, id_mismatch, stale, future, malformed, unknown_node) 누적 건수",
+      "description": "수집기 SQLite verdict 테이블의 코드별 누적 건수. 수용 계열: ok(초록), late(파랑, 30초~1시간 지연 수용). 거부 계열: replay, auth_fail, id_mismatch, stale, future, malformed, unknown_node",
       "datasource": { "type": "prometheus", "uid": "bft-prom-gateway" },
       "gridPos": { "h": 7, "w": 8, "x": 8, "y": 21 },
       "targets": [
@@ -464,6 +464,10 @@
             "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
           },
           {
+            "matcher": { "id": "byName", "options": "late" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } }]
+          },
+          {
             "matcher": { "id": "byName", "options": "auth_fail" },
             "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
           },
@@ -487,8 +491,8 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "게이트웨이 거부 판정 추이 (최근 5분 증가분)",
-      "description": "ok를 제외한 무결성 검증 거부(replay, auth_fail, stale 등) 발생 추이",
+      "title": "게이트웨이 지연(late)·거부 판정 추이 (최근 5분 증가분)",
+      "description": "ok를 제외한 지연 수용(late, 파랑) 및 무결성 검증 거부(replay, auth_fail, stale 등) 발생 추이",
       "datasource": { "type": "prometheus", "uid": "bft-prom-gateway" },
       "gridPos": { "h": 7, "w": 8, "x": 16, "y": 21 },
       "targets": [
@@ -507,7 +511,12 @@
             "fillOpacity": 65
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "late" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } }]
+          }
+        ]
       },
       "options": {
         "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },

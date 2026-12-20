@@ -58,6 +58,8 @@ def test_read_verdict_counts_missing_and_populated_db(tmp_path):
         (4, "bft/v1/lab01/fr01/env/tele", "auth_fail"),
         (5, "bft/v1/lab01/fr01/env/tele", "auth_fail"),
         (6, "bft/v1/lab01/fr01/env/tele", "stale"),
+        (7, "bft/v1/lab01/fr01/env/tele", "late"),
+        (8, "bft/v1/lab01/fr01/pwr/tele", "late"),
     ]
     conn.executemany(
         "INSERT INTO verdict (received, topic, code) VALUES (?, ?, ?)", rows
@@ -66,7 +68,9 @@ def test_read_verdict_counts_missing_and_populated_db(tmp_path):
     conn.close()
 
     counts = read_verdict_counts(db_path)
+    assert "late" in VERDICT_CODES
     assert counts["ok"] == 2
+    assert counts["late"] == 2
     assert counts["replay"] == 1
     assert counts["auth_fail"] == 2
     assert counts["stale"] == 1
@@ -79,6 +83,7 @@ def test_metrics_http_endpoint_and_prometheus_format(tmp_path):
     conn.execute("CREATE TABLE verdict (received INTEGER, topic TEXT, code TEXT)")
     conn.execute("INSERT INTO verdict VALUES (1, 'bft/v1/lab01/fr01/env/tele', 'ok')")
     conn.execute("INSERT INTO verdict VALUES (2, 'bft/v1/lab01/fr01/env/tele', 'replay')")
+    conn.execute("INSERT INTO verdict VALUES (3, 'bft/v1/lab01/fr01/env/tele', 'late')")
     conn.commit()
     conn.close()
 
@@ -107,6 +112,7 @@ def test_metrics_http_endpoint_and_prometheus_format(tmp_path):
             assert 'bft_node_online{site="lab01",fridge="fr01",node="det"} 1' in body
             assert 'bft_node_online{site="lab01",fridge="fr01",node="pwr"} 0' in body
             assert 'bft_verdict_total{code="ok"} 1' in body
+            assert 'bft_verdict_total{code="late"} 1' in body
             assert 'bft_verdict_total{code="replay"} 1' in body
             assert 'node="gt"' not in body
     finally:

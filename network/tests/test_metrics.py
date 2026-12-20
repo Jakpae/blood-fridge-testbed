@@ -63,6 +63,7 @@ def test_read_only_and_clock(tmp_path, capsys):
     db.executemany("INSERT INTO verdict VALUES (?,?,?,?)", [
         (31000, PWR, "stale", 0), (31001, PWR, "ok", 30000),
         (31002, PWR, "replay", None), (31003, PWR, "auth_fail", None),
+        (31003, PWR, "late", 1),
         (31004, ENV, "ok", 30000), (31005, PWR, "stale", 0),
         (31001, "bft/v1/lab01/fr02/pwr/tele", "ok", 30000)])
     db.commit()
@@ -70,10 +71,12 @@ def test_read_only_and_clock(tmp_path, capsys):
     original = path.read_bytes()
     main(["verdict", str(path), "--clock", "wall", "--start-ms", "31000", "--stop-ms", "31004"])
     pwr, env = csv.DictReader(capsys.readouterr().out.splitlines())
-    assert pwr["total"] == "4" and pwr["stale_ratio"] == "0.25"
+    assert pwr["total"] == "5" and pwr["stale_ratio"] == "0.2"
+    assert pwr["late"] == "1" and pwr["late_ratio"] == "0.2"
     assert pwr["auth_fail"] == pwr["replay"] == "1" and pwr["other"] == "0"
-    assert pwr["age_samples"] == "2" and pwr["age_p99_ms"] == "31000"
-    assert env["total"] == "0" and env["stale_ratio"] == ""
+    assert pwr["age_samples"] == "3" and pwr["age_p99_ms"] == "31002"
+    assert env["total"] == "0" and env["stale_ratio"] == env["late_ratio"] == ""
     row = verdicts(path, [PWR, ENV], 31000, 31004, "message")[0]
-    assert row["age_mean_ms"] is row["stale_ratio"] is None
+    assert row["late"] == 1 and row["other"] == 0
+    assert row["age_mean_ms"] is row["stale_ratio"] is row["late_ratio"] is None
     assert path.read_bytes() == original
