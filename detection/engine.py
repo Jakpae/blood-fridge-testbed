@@ -12,11 +12,14 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
 2. 버퍼: 최근 buffer_min분(기본 1440)만 보관한다. since(상태 지속 시간)는 600분에서 잘리므로
    버퍼가 600 + WINDOW_H분보다 길면 결과에 영향이 없다.
 3. 예열: 처음 WINDOW_H(30)분은 점수만 계산하고 경보는 내지 않는다 (배치 임계값·평가와 같은 기준).
+   재시작할 때는 state_dict()로 저장한 상태를 load_state()로 되살려 예열을 건너뛴다 (service.py).
 4. 결측 입력: W, Ta가 빠진 분은 직전 값을 이어 쓴다 (전력 채널 패킷 손실 대비). T, P가 빠지면 NaN으로 둔다
    (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -35,6 +38,19 @@ POINT_ONSET = {"z_T", "z_P", "maha", "virtual_pt"}   # step3_evaluate와 같다:
 ATTR_SIGNALS = ("virtual", "thermal_P", "switch_P", "thermal", "switch")
 STATE_NAMES = {0: "idle", 1: "cool", 2: "defrost"}
 MIN_BUFFER = 600 + H + 10
+STATE_VERSION = 1
+
+
+def artifact_id(art: dict) -> str:
+    """아티팩트를 구별하는 짧은 지문. 학습 메타데이터(학습 시간 포함)와 임계값으로 만든다.
+    다른 아티팩트로 저장한 엔진 상태를 잘못 이어 쓰지 않게 하는 용도다."""
+    blob = json.dumps({"meta": art.get("_meta", {}), "thr": {k: float(v) for k, v in art["thr"].items()}},
+                      sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+class StateMismatch(ValueError):
+    """저장한 엔진 상태를 이 엔진에 이어 쓸 수 없다 (버전, 아티팩트, 모듈, 형식이 다름)."""
 
 
 @dataclass
@@ -74,6 +90,59 @@ class StreamingDetector:
         self.alarm_info = None     # dict: start_count, onset_count, module, cause
         self.roll_T = None         # 복원용 열모델 굴림 현재값 (경보 중)
         self.gap_T = None          # 결측 구간 복원용 굴림 현재값
+
+    # ------------------------------------------------------------------ 상태 저장·복원
+    @property
+    def last_bin_ts(self) -> int | None:
+        """마지막으로 처리한 분 구간의 시작 시각 (아직 없으면 None)."""
+        return int(self.cols["ts"][-1]) if self.cols["ts"] else None
+
+    def state_dict(self) -> dict:
+        """재시작 뒤 그대로 이어 갈 수 있는 상태 전부 (아티팩트 제외). JSON으로 저장할 수 있다 (NaN 포함)."""
+        fl = lambda d: {k: [float(x) for x in v] for k, v in d.items()}
+        return {
+            "version": STATE_VERSION, "artifact": artifact_id(self.art), "modules": self.modules,
+            "buffer_min": self.n_max, "count": self.count,
+            "cols": {"ts": [int(x) for x in self.cols["ts"]], **fl({k: v for k, v in self.cols.items() if k != "ts"})},
+            "sig_hist": fl(self.sig_hist), "score_hist": fl(self.score_hist),
+            "cusum": {k: [float(sp), float(sn)] for k, (sp, sn) in self.cusum.items()},
+            "last_W": self._last_W, "last_Ta": self._last_Ta,
+            "alarm": self.alarm, "alarm_info": self.alarm_info,
+            "roll_T": None if self.roll_T is None else float(self.roll_T),
+            "gap_T": None if self.gap_T is None else float(self.gap_T),
+        }
+
+    def load_state(self, st: dict):
+        """state_dict()로 저장한 상태를 되살린다. 맞지 않으면 StateMismatch를 내고 아무것도 바꾸지 않는다."""
+        try:
+            if st.get("version") != STATE_VERSION:
+                raise StateMismatch(f"상태 형식 버전이 다르다 ({st.get('version')} != {STATE_VERSION})")
+            if st.get("artifact") != artifact_id(self.art):
+                raise StateMismatch("다른 아티팩트로 저장한 상태다")
+            if list(st["modules"]) != self.modules:
+                raise StateMismatch("탐지 모듈 구성이 다르다")
+            n = len(st["cols"]["ts"])
+            lens = [len(v) for v in (*st["cols"].values(), *st["sig_hist"].values(), *st["score_hist"].values())]
+            if set(st["cols"]) != set(self.cols) or set(st["sig_hist"]) != set(self.sig_hist) \
+                    or set(st["score_hist"]) != set(self.score_hist) or any(x != n for x in lens) \
+                    or n > int(st["count"]) or (n == 0) != (int(st["count"]) == 0):
+                raise StateMismatch("버퍼 길이나 항목이 맞지 않는다")
+            if bool(st["alarm"]) != (st["alarm_info"] is not None):
+                raise StateMismatch("경보 상태가 맞지 않는다")
+            m = self.n_max
+            cols = {k: deque(v, maxlen=m) for k, v in st["cols"].items()}
+            sig_hist = {k: deque(v, maxlen=m) for k, v in st["sig_hist"].items()}
+            score_hist = {k: deque(v, maxlen=m) for k, v in st["score_hist"].items()}
+            cusum = {k: (float(a), float(b)) for k, (a, b) in st["cusum"].items()}
+            count = int(st["count"])
+        except (KeyError, TypeError, ValueError) as e:
+            if isinstance(e, StateMismatch):
+                raise
+            raise StateMismatch(f"상태 파일 형식이 잘못되었다: {e!r}") from e
+        self.cols, self.sig_hist, self.score_hist, self.cusum, self.count = cols, sig_hist, score_hist, cusum, count
+        self._last_W, self._last_Ta = st["last_W"], st["last_Ta"]
+        self.alarm, self.alarm_info = bool(st["alarm"]), st["alarm_info"]
+        self.roll_T, self.gap_T = st["roll_T"], st["gap_T"]
 
     # ------------------------------------------------------------------ 입력
     def process(self, bin_ts: int, T=None, P=None, W=None, Ta=None) -> MinuteResult | None:
