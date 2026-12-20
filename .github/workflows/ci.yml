@@ -111,7 +111,18 @@ jobs:
           path: ~/.platformio
           key: pio-${{ hashFiles('firmware/**/platformio.ini') }}
       - run: pip install platformio
-      - name: pio run (firmware/*/platformio.ini 전부)
+      - name: 호스트 테스트 (HMAC 벡터, 10초 구간, FIFO, SHT31)
+        run: |
+          if [ -f firmware/tests/host.cpp ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q libmbedtls-dev
+            cd firmware
+            g++ -std=c++11 -Icommon tests/host.cpp -lmbedcrypto -o /tmp/bft-test
+            /tmp/bft-test
+          else
+            echo "::notice::firmware/tests/host.cpp가 없어 건너뜀"
+          fi
+      - name: pio run (firmware/*/platformio.ini의 모든 env)
         run: |
           shopt -s nullglob
           found=0
@@ -122,8 +133,12 @@ jobs:
             for ex in $(find "$dir" -name 'secrets.example.h'); do
               [ -f "${ex%secrets.example.h}secrets.h" ] || cp "$ex" "${ex%secrets.example.h}secrets.h"
             done
-            echo "::group::$dir"
-            pio run -d "$dir"
+            # default_envs만이 아니라 [env:*] 전부 빌드한다 (tls, sht31 등 선택 빌드 포함)
+            envs=$(sed -n 's/^\[env:\([^]]*\)\].*/\1/p' "$ini")
+            args=()
+            for e in $envs; do args+=(-e "$e"); done
+            echo "::group::$dir (${envs//$'\n'/ })"
+            pio run -d "$dir" "${args[@]}"
             echo "::endgroup::"
           done
           [ $found = 1 ] || echo "::notice::platformio.ini가 없어 건너뜀"
