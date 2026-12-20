@@ -6,10 +6,7 @@ Mosquitto 실행 파일을 찾지 못하면 건너뛴다. 찾는 순서:
 (순수 Python 브로커 amqtt는 대량 QoS 1 전달에서 메시지가 빠져서 쓰지 않는다.)
 """
 import json
-import os
-import shutil
 import socket
-import subprocess
 import threading
 import time
 
@@ -21,34 +18,18 @@ from emulator.publishers import MqttPublisher
 from emulator.runner import VirtualFridge, run
 from emulator.scenario import build_scenario
 from emulator.state import BootCounter
+from emulator.testing import mosquitto, mosquitto_bin
 
 from spec_verifier import SpecVerifier
 
-MOSQUITTO = os.environ.get("MOSQUITTO_BIN") or shutil.which("mosquitto")
+MOSQUITTO = mosquitto_bin()
 pytestmark = pytest.mark.skipif(not MOSQUITTO, reason="mosquitto 실행 파일 없음 (MOSQUITTO_BIN 설정)")
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 @pytest.fixture
 def broker(tmp_path):
-    port = free_port()
-    conf = tmp_path / "mosquitto.conf"
-    conf.write_text(f"listener {port} 127.0.0.1\nallow_anonymous true\nmax_queued_messages 100000\n")
-    proc = subprocess.Popen([MOSQUITTO, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(100):
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
-            break
-        except OSError:
-            time.sleep(0.05)
-    yield port
-    proc.terminate()
-    proc.wait(5)
+    with mosquitto(tmp_path) as port:     # 실패하면 브로커 로그를 담아 알려 준다 (emulator/testing.py)
+        yield port
 
 
 def test_publish_through_broker(broker, tmp_path):
