@@ -1,0 +1,7 @@
+# 손실률 1% 시나리오 (실험 설계 B-09, #8). 격리망 전용 인터페이스에만 적용한다.
+# 실제 인터페이스 이름은 --interface로 덮어쓸 수 있다. allow 목록에 있어야 적용된다.
+interface: bft0
+allow: [bft0]
+loss_pct: 1
+delay_ms: 0
+jitter_ms: 0
