@@ -13,7 +13,7 @@ import time
 
 import paho.mqtt.client as mqtt
 
-from .craft import injection_attacks, replay_attacks, stale_replay_attack
+from .craft import clock_skew_attacks, injection_attacks, replay_attacks, stale_replay_attack
 from .safety import guard_target
 
 PREFIX = "bft/v1"
@@ -50,6 +50,9 @@ def main(argv=None) -> int:
     p.add_argument("--capture-seconds", type=float, default=0.0,
                    help="재전송 공격용으로 정상 표본을 가로채는 시간. 0이면 주입 공격만 보낸다")
     p.add_argument("--username", help="브로커 계정 (비밀번호는 환경변수 BFT_ATTACK_PASSWORD)")
+    p.add_argument("--clock-skew", action="store_true",
+                   help="시계가 틀어진 정상 노드(NTP 위조 등)를 모사한다 (future_ts, past_stale). --keys-file 필요")
+    p.add_argument("--keys-file", help="시험 환경의 노드 키 파일 (python -m emulator keygen). --clock-skew에서만 쓴다")
     p.add_argument("--dry-run", action="store_true", help="연결·발행 없이 보낼 공격 목록만 출력한다")
     args = p.parse_args(argv)
 
@@ -59,6 +62,14 @@ def main(argv=None) -> int:
 
     now_ms = time.time_ns() // 1_000_000
     attacks = injection_attacks(args.site, args.fridge, now_ms)
+    if args.clock_skew:
+        if not args.keys_file:
+            raise SystemExit("--clock-skew에는 --keys-file(시험 환경 노드 키)이 필요합니다")
+        from emulator.keys import KeyStore
+        ks = KeyStore(args.keys_file)
+        for n in ("pwr", "env"):
+            nid = f"{args.site}/{args.fridge}/{n}"
+            attacks += clock_skew_attacks(nid, ks.get(nid), now_ms)
 
     if args.dry_run:
         for a in attacks:

@@ -66,11 +66,12 @@ python -m pytest network/tests -q
 
 ## `attacks/` — MQTT 공격 주입
 
-격리망 브로커에 조작된 봉투를 발행해 게이트웨이의 무결성 검사(규약 6장)를 시험한다. 공격자는 실제 HMAC 키를 모른다고 가정한다.
+격리망 브로커에 조작된 봉투를 발행해 게이트웨이의 무결성 검사(규약 6장)를 시험한다. 공격자는 실제 HMAC 키를 모른다고 가정한다. 예외는 시계 조작 계열(`--clock-skew`)로, 공격자가 아니라 **시계가 틀어진 정상 노드**를 모사하므로 시험 환경의 노드 키를 쓴다.
 
 ```sh
 python -m network.attacks --host localhost --port 1883 --site lab01 --fridge fr01
 python -m network.attacks --dry-run          # 보낼 공격 목록만 출력(연결·발행 없음)
+python -m network.attacks --clock-skew --keys-file .env   # 시계 조작 계열 포함 (에뮬레이터 키 파일)
 ```
 
 | 공격 | 기대 verdict | 방법 |
@@ -81,8 +82,14 @@ python -m network.attacks --dry-run          # 보낼 공격 목록만 출력(�
 | `id_spoof` | `id_mismatch` | 한 노드 본문을 다른 노드 토픽으로 발행한다 |
 | `replay`, `boot_rewind` | `replay` | 가로챈 정상 표본을 다시 보낸다 (`--capture-seconds`로 먼저 수집) |
 | `stale_replay` | `stale` | `ts`가 3600초를 넘긴 프레임을 재전송한다 |
+| `no_tag` | `malformed` | `tag` 필드를 지운다 |
+| `bad_json` | `malformed` | JSON으로 읽을 수 없는 페이로드를 보낸다 |
+| `non_ascii_tag` | `auth_fail` | 비ASCII 문자 태그를 보낸다. 검증 함수가 예외로 멈추지 않는지 확인한다(#78) |
+| `future_ts` | `future` | `--clock-skew`: 노드 시계가 10초 앞선 경우. 서명은 맞고 미래 허용(5초)에서 막힌다 |
+| `past_stale` | `stale` | `--clock-skew`: 노드 시계가 1시간 넘게 뒤처진 경우 |
 
 - **안전장치**: 대상은 `network/attacks/safety.py`의 `guard_target`이 `localhost`와 `10.42.0.0/24`로만 제한한다. 외부 주소와 호스트 이름은 MQTT 클라이언트를 만들기 전에 거부한다. 재전송 계열은 선에서 가로챈 봉투를 그대로 보낼 뿐, 키 없이 본문을 바꾸지 않는다.
+- **시계 조작 계열**: NTP 위조처럼 노드 시계를 틀어지게 만든 상황을 모사한다. 키 없는 공격자는 `future`까지 가지 못하고 `auth_fail`에서 막힌다(서명 검사가 신선도 검사보다 먼저다). 거부된 메시지는 게이트웨이의 `(boot, seq)`를 갱신하지 않는다. 그래서 큰 `boot`를 써도 실제 노드의 다음 메시지에 영향이 없다. 운영 키에는 쓰지 않는다.
 - 발행 뒤 실제 판정은 `python -m network verdict <gateway.db>`로 확인한다. 30초~1시간 지연은 거부가 아니라 `late` 수용임에 유의한다(규약 v1.2).
 
 ## `impair/` — `tc netem` 손상 주입
