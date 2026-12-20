@@ -2,7 +2,7 @@
 
 ## YAML 시나리오와 탐지 평가
 
-Python 3.12 이상과 Mosquitto 2.x가 필요하다. 저장소 루트에 #14 에뮬레이터, #25 탐지 평가 모듈, gateway/collector/integrity.py와 #29 측정 모듈이 있어야 한다. #25 브랜치의 e06ec488에서 확인했다. 아래 명령을 루트에서 실행한다.
+Python 3.12 이상과 Mosquitto 2.x가 필요하다. 저장소에 포함된 에뮬레이터, 탐지기와 게이트웨이 검증 모듈을 사용한다. 아래 명령을 저장소 루트에서 실행한다.
 
 ```sh
 python -m pip install -r emulator/requirements.txt -r detection/requirements.txt -r network/experiments/requirements.txt
@@ -10,24 +10,6 @@ python -m network.experiments scenario network/experiments/example.yaml --output
 ```
 
 기존 결과를 덮어쓰지 않으므로 매번 새 출력 디렉터리를 지정한다. 기본 동작은 냉장고 인덱스별로 `detection calibrate --sim N --quick`을 한 번 실행해 임시 모델을 학습하는 것이다. 직접 학습한 모델을 재사용하려면 `--models`로 fr01.joblib, fr02.joblib 등이 들어 있는 디렉터리를 지정한다. 출처를 신뢰할 수 없는 모델은 불러오지 않는다.
-
-아직 #25가 병합되기 전이라면 아래 PowerShell 명령으로 현재 브랜치를 유지한 채 검증에 사용한 커밋과 로컬 실행기를 조합할 수 있다. 로컬 Python 3.12와 Mosquitto를 사용하며, 임시 폴더에서 만든 결과는 실행 후 출력되는 경로에 남는다.
-
-```powershell
-$runDir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
-git archive -o "$runDir/stack.tar" e06ec488 emulator simulation detection gateway/collector/integrity.py
-tar -xf "$runDir/stack.tar" -C $runDir
-Copy-Item -Recurse -LiteralPath network -Destination "$runDir/network"
-Push-Location $runDir
-try {
-    py -3.12 -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install -r detection/requirements.txt -r network/experiments/requirements.txt
-    .\.venv\Scripts\python.exe -m network.experiments scenario network/experiments/example.yaml --output run01
-    Write-Output "$runDir/run01"
-} finally {
-    Pop-Location
-}
-```
 
 ### 설정
 
@@ -37,6 +19,8 @@ try {
 - 127.0.0.1에만 바인딩한 임시 Mosquitto에서 평가기가 구독 승인을 받고 냉장고별 탐지기의 온라인 상태를 확인한 다음 발행을 시작한다. 탐지기는 전력·환경만 구독한다. 평가기는 게이트웨이의 verify로 검증을 통과한 gt·det 메시지만 #25의 from_messages와 evaluate에 넘긴다. 모든 노드의 종료 상태까지 기다리며 정답과 추정값의 분 구간이 불완전하면 평가를 중단한다.
 
 ### 출력
+
+결과가 없는 회차는 건너뛴다. 각 CSV는 첫 결과가 있을 때 헤더와 함께 생성한다. 냉장고나 회차마다 열이 다르면 처음 등장한 순서대로 열을 추가하고 해당 값이 없는 칸은 비워 둔다.
 
 | 항목 | 파일 | 기준 |
 | --- | --- | --- |
@@ -54,20 +38,11 @@ msg_received_ratio는 전력·환경 ok 건수를 예상 건수(분당 12건)로
 
 ## 준비 및 실행
 
-Python 3.12 이상, Mosquitto 2.x, #14의 `emulator/` 및 `simulation/`이 필요하다. Mosquitto가 PATH에 없으면 환경변수 `MOSQUITTO_BIN`에 실행 파일 경로를 넣는다. 아래 명령은 저장소 루트에서 실행한다.
+Python 3.12 이상, Mosquitto 2.x, `emulator/` 및 `simulation/`이 필요하다. Mosquitto가 PATH에 없으면 환경변수 `MOSQUITTO_BIN`에 실행 파일 경로를 넣는다. 아래 명령은 저장소 루트에서 실행한다.
 
 ```sh
 python -m pip install -r network/requirements.txt -r emulator/requirements.txt
 python -m network.experiments --minutes 2 --repeat 2 --seed 2026 --start 2026-12-20T00:00:00Z > baseline.csv
-```
-
-#14가 아직 병합되지 않은 경우 아래 PowerShell 예시로 에뮬레이터와 현재 로컬 작업본을 임시 폴더에 따로 복사해 시험할 수 있다. Docker에 Python 3.12, Mosquitto 및 양쪽 의존성이 설치된 로컬 이미지 `bf25-runtime`이 있는 환경용이다.
-
-```powershell
-$work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
-git archive -o "$work/emulator.tar" ca41d4d emulator simulation
-$net = (Resolve-Path network).Path
-docker run --rm --network none -v "${net}:/app/network:ro" -v "${work}:/src:ro" -w /app bf25-runtime sh -c "tar xf /src/emulator.tar && python -m network.experiments --repeat 2" > baseline.csv
 ```
 
 ## 결과 해석

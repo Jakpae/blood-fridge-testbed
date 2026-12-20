@@ -154,6 +154,35 @@ async def measure(config, folder, keys, models, binary):
     return receiver, path
 
 
+def append_rows(path: Path, rows: list[dict]):
+    """첫 결과부터 한 번만 헤더를 쓰고, 새 열이 생기면 기존 행을 보존한다."""
+    if not rows:
+        return
+    columns = dict.fromkeys(key for row in rows for key in row)
+    fields = list(columns)
+    if path.exists():
+        with path.open(encoding="utf-8", newline="") as stream:
+            fields = next(csv.reader(stream), [])
+        if not columns.keys() <= set(fields):
+            # 같은 디스크에서 헤더와 기존 행을 모두 갱신한 뒤 파일을 교체한다.
+            fields.extend(key for key in columns if key not in fields)
+            with TemporaryDirectory(dir=path.parent) as tmp:
+                updated = Path(tmp) / path.name
+                with (path.open(encoding="utf-8", newline="") as src,
+                      updated.open("x", encoding="utf-8", newline="") as dst):
+                    writer = csv.DictWriter(dst, fieldnames=fields)
+                    writer.writeheader()
+                    writer.writerows(csv.DictReader(src))
+                    writer.writerows(rows)
+                updated.replace(path)
+            return
+    with path.open("a", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        if stream.tell() == 0:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
 async def execute(config, output, models, binary):
     if not binary:
         raise ValueError("Mosquitto가 필요합니다")
@@ -200,9 +229,5 @@ async def execute(config, output, models, binary):
                     records["impairment_episodes.csv"].extend(
                         episode_rows(label, config, receiver.evaluation[fridge], counts))
             for name, rows in records.items():
-                with (output / name).open("a", encoding="utf-8", newline="") as stream:
-                    writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-                    if trial == 1:
-                        writer.writeheader()
-                    writer.writerows(rows)
+                append_rows(output / name, rows)
     return 0
