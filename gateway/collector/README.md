@@ -4,6 +4,9 @@ gateway/에서 `python -m pip install -r requirements.txt` 후 브로커와 DB�
 `python -m collector.main`으로 시작한다. Compose 수집기와 동시에 실행하지 않는다.
 `python -m pytest -q tests/test_integrity.py`로 검증한다.
 
+호스트에서 직접 실행할 때는 `INFLUX_WRITE_TOKEN` 또는 gateway/influx-secrets/write/.env가
+필요하다. 두 버킷의 쓰기 권한만 부여한다. [발급과 전환 절차](../README.md#influxdb-초기화와-토큰-분리)를 따른다.
+
 탐지기는 저장소 루트에서 `from gateway.collector.integrity import verify`로 가져온다.
 `verify(topic, payload, keys, last, clock="wall")`은 토픽 문자열, 페이로드 bytes,
 전체 ID별 32바이트 키 사전과 (boot, seq) 사전을 받아 (판정 코드, body 또는 None)을 반환한다.

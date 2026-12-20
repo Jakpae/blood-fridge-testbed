@@ -13,7 +13,7 @@ from collector import main
 def queue(monkeypatch):
     monkeypatch.setattr(main, "BATCH_SIZE", 500)
     db = main.Collector(":memory:", {}).db
-    monkeypatch.setenv("INFLUX_TOKEN", "test-only")
+    monkeypatch.setenv("INFLUX_WRITE_TOKEN", "test-only")
     yield db
     db.close()
 
@@ -31,6 +31,7 @@ def capture(monkeypatch, status):
     calls = []
 
     def request(req, timeout):
+        assert req.get_header("Authorization") == "Token test-only"
         bucket = parse_qs(urlsplit(req.full_url).query)["bucket"][0]
         lines = req.data.decode().splitlines()
         seqs = [int(line.rsplit(" ", 1)[1]) // 10000 for line in lines]

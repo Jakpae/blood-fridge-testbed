@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import paho.mqtt.client as mqtt
+from dotenv import dotenv_values
 
 from .integrity import verify
 from .settings import DB, FRIDGES, HOST, SITE, key
@@ -43,7 +44,7 @@ def line_protocol(topic, body, *, late=False):
 def write(bucket, lines):
     payload = "\n".join(lines).encode()
     req = Request(DB + f"/api/v2/write?org=bft&bucket={bucket}&precision=ms", payload,
-                  {"Authorization": "Token " + os.environ["INFLUX_TOKEN"],
+                  {"Authorization": "Token " + os.environ["INFLUX_WRITE_TOKEN"],
                    "Content-Type": "text/plain"})
     with urlopen(req, timeout=10):
         pass
@@ -159,6 +160,11 @@ class Collector:
 
 
 def main():
+    if not os.getenv("INFLUX_WRITE_TOKEN"):
+        token = dotenv_values("influx-secrets/write/.env").get("INFLUX_WRITE_TOKEN")
+        if not token:
+            raise SystemExit("INFLUX_WRITE_TOKEN 없음. buckets 초기화 결과를 확인하세요.")
+        os.environ["INFLUX_WRITE_TOKEN"] = token
     state = Path("state")
     state.mkdir(exist_ok=True)
     keys = {f"{SITE}/{f}/{n}": key(f"{SITE}/{f}/{n}")
