@@ -26,6 +26,10 @@ class DashboardConfig:
     allow_unsigned_alarms: bool = False
     alarm_max_age_ms: int = 300_000
     alarm_state_path: str = ""
+    alarm_queue_path: str = ""
+    alarm_retry_base_s: float = 10.0
+    alarm_retry_max_s: float = 600.0
+    alarm_queue_max_age_s: float = 86_400.0
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     smtp_host: str = ""
@@ -86,6 +90,10 @@ def load_config(env: dict[str, str] | None = None) -> DashboardConfig:
         allow_unsigned_alarms=src.get("NOTIFY_ALLOW_UNSIGNED", "0").strip() == "1",
         alarm_max_age_ms=int(src.get("ALARM_MAX_AGE_MS", "300000")),
         alarm_state_path=src.get("ALARM_STATE_PATH", "").strip(),
+        alarm_queue_path=src.get("ALARM_QUEUE_PATH", "").strip(),
+        alarm_retry_base_s=max(0.1, float(src.get("ALARM_RETRY_BASE_S", "10"))),
+        alarm_retry_max_s=max(0.1, float(src.get("ALARM_RETRY_MAX_S", "600"))),
+        alarm_queue_max_age_s=max(1.0, float(src.get("ALARM_QUEUE_MAX_AGE_S", "86400"))),
         telegram_bot_token=src.get("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=src.get("TELEGRAM_CHAT_ID", "").strip(),
         smtp_host=src.get("SMTP_HOST", "").strip(),
