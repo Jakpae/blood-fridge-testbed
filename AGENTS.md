@@ -34,7 +34,7 @@
 | `firmware/` | **GPT** | ESP32 (PlatformIO) |
 | `gateway/` | **GPT** | 브로커, 수집기, DB, NTP, docker-compose |
 | `network/` (아래 두 폴더 제외) | **GPT** | 방어·성능 측정 도구, 실험 실행기 |
-| `network/attacks/`, `network/impair/` | **Claude** | 공격 주입, `tc netem` 손상 주입 (#32) |
+| `network/attacks/`, `network/impair/` | **Claude** | 공격 주입, `tc netem` 손상 주입 (#32). `network/README.md`는 GPT와 함께 쓰고 자기 절만 고친다 |
 | `hardware/` | **Gemini** | BOM, 핀맵, 배선도, 안전 수칙 |
 | `dashboard/` | **Gemini** | 대시보드와 알림 |
 | `docs/research/` | **Gemini** | 선행연구, 실험 설계, 논문 초안 |
