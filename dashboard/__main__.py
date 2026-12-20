@@ -13,6 +13,24 @@ from .exporter import StatusStore, make_metrics_server
 from .notifier import AlarmNotifier
 
 
+def dispatch_mqtt_message(
+    topic: str,
+    payload: bytes,
+    *,
+    status_store: StatusStore,
+    notifier: AlarmNotifier,
+    topic_prefix: str,
+) -> None:
+    """MQTT 수신 메시지를 처리하며, 예외가 paho loop_forever를 중단시키지 않도록 보호한다."""
+    try:
+        if topic.endswith("/status"):
+            status_store.update_from_mqtt(topic, payload, prefix=topic_prefix)
+        elif topic.endswith("/det/alarm"):
+            notifier.handle_mqtt(topic, payload)
+    except Exception as exc:
+        print(f"[dashboard] 메시지 처리 실패 ({topic}): {type(exc).__name__}", flush=True)
+
+
 def run_serve() -> None:
     cfg = load_config()
     status_store = StatusStore(cfg.site, cfg.fridges)
@@ -42,10 +60,16 @@ def run_serve() -> None:
         c.subscribe(topics)
 
     def on_message(c, userdata, msg):
-        if msg.topic.endswith("/status"):
-            status_store.update_from_mqtt(msg.topic, msg.payload, prefix=cfg.topic_prefix)
-        elif msg.topic.endswith("/det/alarm"):
-            notifier.handle_mqtt(msg.topic, msg.payload)
+        try:
+            dispatch_mqtt_message(
+                msg.topic,
+                msg.payload,
+                status_store=status_store,
+                notifier=notifier,
+                topic_prefix=cfg.topic_prefix,
+            )
+        except Exception as exc:
+            print(f"[dashboard] 콜백 예외 차단: {type(exc).__name__}", flush=True)
 
     client.on_connect = on_connect
     client.on_message = on_message

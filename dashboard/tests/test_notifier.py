@@ -3,7 +3,9 @@ import hashlib
 import hmac
 import json
 
+from dashboard.__main__ import dispatch_mqtt_message
 from dashboard.config import load_config
+from dashboard.exporter import StatusStore
 from dashboard.notifier import AlarmNotifier, format_alarm_message, verify_alarm_envelope
 
 SAMPLE_MAC_HEX = "00" * 32
@@ -239,3 +241,93 @@ def test_alarm_notifier_persists_counters_across_restart(tmp_path):
     reboot_msg = _signed_alarm(event="start", boot=2, seq=0, ts=NOW_MS + 120_000)
     assert notifier2.handle_mqtt(topic, reboot_msg, now_ms=NOW_MS + 120_000) == "sent"
     assert len(sent_after) == 2
+
+
+def test_telegram_failure_still_sends_email_and_logs_only_exception_type(capsys):
+    """텔레그램 전송이 실패해도 메일은 정상 발송('sent')되며 로그에 토큰이나 URL이 노출되지 않는다."""
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+
+    def failing_tg(tok, cid, txt):
+        raise OSError(f"https://api.telegram.org/bot{tok}/sendMessage connection refused")
+
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=failing_tg,
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    res = notifier.handle_mqtt(topic, _signed_alarm(event="start", seq=1), now_ms=NOW_MS)
+
+    assert res == "sent"
+    assert len(sent_mail) == 1
+    out = capsys.readouterr().out
+    assert "[alarm] 텔레그램 전송 실패: OSError" in out
+    assert "dummy-bot" not in out
+    assert "api.telegram.org" not in out
+
+
+def test_all_channels_fail_returns_send_failed_without_raising_and_protects_mqtt_loop(
+    capsys, tmp_path
+):
+    """모든 전송 채널이 실패하면 예외 전파 없이 'send_failed'를 반환하고, on_message도 루프를 보호한다."""
+    state_file = tmp_path / "alarm_state.json"
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+
+    def failing_tg(tok, cid, txt):
+        raise OSError(f"https://api.telegram.org/bot{tok}/sendMessage unreachable")
+
+    def failing_mail(c, subj, txt):
+        raise TimeoutError("smtp.local timed out")
+
+    notifier = AlarmNotifier(cfg, telegram_sender=failing_tg, email_sender=failing_mail)
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    msg = _signed_alarm(event="start", seq=1)
+
+    res = notifier.handle_mqtt(topic, msg, now_ms=NOW_MS)
+    assert res == "send_failed"
+    out = capsys.readouterr().out
+    assert "[alarm] 텔레그램 전송 실패: OSError" in out
+    assert "[alarm] 메일 전송 실패: TimeoutError" in out
+    assert "dummy-bot" not in out
+    assert "api.telegram.org" not in out
+
+    # 전송 전 상태를 저장하는 최대 1회 전달 정책: 재전달 시 replay로 거부됨
+    assert notifier.handle_mqtt(topic, msg, now_ms=NOW_MS + 1_000) == "replay"
+
+    # on_message 디스패처도 예기치 않은 예외를 밖으로 던지지 않아야 한다.
+    store = StatusStore(cfg.site, cfg.fridges)
+
+    class BrokenNotifier:
+        def handle_mqtt(self, t, p):
+            raise RuntimeError("unexpected crash")
+
+    dispatch_mqtt_message(
+        topic,
+        msg,
+        status_store=store,
+        notifier=BrokenNotifier(),  # type: ignore[arg-type]
+        topic_prefix=cfg.topic_prefix,
+    )
+    err_out = capsys.readouterr().out
+    assert "RuntimeError" in err_out
+    assert "unexpected crash" not in err_out

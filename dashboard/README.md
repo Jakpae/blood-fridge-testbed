@@ -90,7 +90,7 @@ python -m pytest dashboard/tests -q
 | --- | --- |
 | `tests/test_provisioning.py` | `datasources.yaml`의 `tele` 읽기 전용 토큰 사용, `dashboards.yaml`·`blood-fridge-overview.json` 필수 패널·1~6°C 임계값·`est`/`alarm` `+1m` 조회 경계 및 `timeShift(-1m)` 보정, **모든 쿼리에서 `gt` 버킷·토픽 완전 배제**, `compose.yaml`의 `collector-state` 읽기 전용 마운트 및 `bridge-state` 영속 볼륨 |
 | `tests/test_exporter.py` | `StatusStore`의 `pwr`/`env`/`det` 온라인·LWT 상태 갱신 및 `gt/status` 차단, SQLite `verdict` 읽기 전용 집계, `/metrics`·`/healthz` HTTP 응답 |
-| `tests/test_notifier.py` | `det/alarm` 규약 v1.1 순서 검증(`malformed`/`unknown_node` fail-closed/`id_mismatch`/`auth_fail`/`replay`/5분 `stale`/`future`), `NOTIFY_ALLOW_UNSIGNED=1` 시험 플래그·경고 로그, `ALARM_STATE_PATH` 재시작 간 `(boot, seq)` 디스크 영속화, `start` 이벤트 발송, 텔레그램·이메일 모킹 발송 |
+| `tests/test_notifier.py` | `det/alarm` 규약 v1.1 순서 검증(`malformed`/`unknown_node` fail-closed/`id_mismatch`/`auth_fail`/`replay`/5분 `stale`/`future`), `NOTIFY_ALLOW_UNSIGNED=1` 시험 플래그·경고 로그, `ALARM_STATE_PATH` 재시작 간 `(boot, seq)` 디스크 영속화, 채널별 전송 실패 격리(`sent`/`send_failed`·토큰 비노출 로그) 및 `on_message` 예외 보호 |
 
 ## 5. 스크린샷
 
@@ -100,3 +100,4 @@ PR #14(에뮬레이터), PR #17(실시간 탐지 엔진), PR #22(게이트웨이
 
 - **게이트웨이 MQTT ACL 계정 필요**: 현재 `gateway/broker/policy.py`에는 `dashboard` 전용 읽기 계정이 정의되어 있지 않습니다. 대시보드 측은 계정 이름 `dashboard`와 환경변수 `MQTT_DASHBOARD`를 가정해 `.env.example`에 반영해 두었으며, `gateway/` 담당자(GPT)가 `bft/v1/{site}/{fridge}/{pwr,env,det}/status`와 `det/alarm`만 구독 가능한 `dashboard` 계정(`gt/#` 제외)을 추가하면 바로 연동됩니다.
 - **알림 무결성 정책 (fail-closed + 5분 stale 제한 + 재시작 영속 카운터)**: `det/alarm` 알림기는 `gateway/collector/integrity.py`의 `verify()` 규칙(`docs/interfaces.md` v1.1 순서)을 따릅니다. `BFT_KEY_*_DET` 키가 없으면 기본적으로 `unknown_node`로 거부하며, 서명 없는 시험 수신은 `NOTIFY_ALLOW_UNSIGNED=1`을 명시적으로 켠 경우에만 허용(시작 시 경고 로그 출력)합니다. 발행 후 5분(`ALARM_MAX_AGE_MS=300000`)이 지난 오래된 경보는 `stale`로 거부하며, 마지막으로 통과한 `(boot, seq)`를 `ALARM_STATE_PATH`(Docker `bridge-state` 볼륨)에 원자적으로 저장해 브리지 재시작 직후 브로커 QoS 1 재전달이나 재전송으로 중복 알림이 나가지 않도록 막습니다.
+- **전송 실패 시 재시도하지 않음 (최대 한 번 전달, at-most-once)**: 중복 알림 방지를 우선하기 위해 검증 통과 직후(외부 전송 전) `(boot, seq)` 상태를 먼저 저장합니다. 텔레그램과 메일 전송은 각각 독립된 예외 처리로 격리되어 한 채널이 실패해도 다른 채널은 정상 발송되지만, 설정된 모든 채널이 네트워크·외부 서버 오류로 실패(`send_failed`)한 경우에도 재시도하지 않으며 이후 브로커 재전달 메시지도 `replay`로 거부됩니다.

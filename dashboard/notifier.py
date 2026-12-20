@@ -273,15 +273,26 @@ class AlarmNotifier:
             return "ignored_non_start"
 
         subject, text = format_alarm_message(body)
-        dispatched = False
+        attempted = 0
+        succeeded = 0
         if self.cfg.telegram_bot_token and self.cfg.telegram_chat_id:
-            self._telegram_sender(self.cfg.telegram_bot_token, self.cfg.telegram_chat_id, text)
-            dispatched = True
+            attempted += 1
+            try:
+                self._telegram_sender(self.cfg.telegram_bot_token, self.cfg.telegram_chat_id, text)
+                succeeded += 1
+            except Exception as exc:
+                print(f"[alarm] 텔레그램 전송 실패: {type(exc).__name__}", flush=True)
         if self.cfg.smtp_host and self.cfg.alert_email_from and self.cfg.alert_email_to:
-            self._email_sender(self.cfg, subject, text)
-            dispatched = True
-        if not dispatched:
+            attempted += 1
+            try:
+                self._email_sender(self.cfg, subject, text)
+                succeeded += 1
+            except Exception as exc:
+                print(f"[alarm] 메일 전송 실패: {type(exc).__name__}", flush=True)
+        if attempted == 0:
             print(f"[alarm] 전송 채널 미설정 (로그 출력):\n{text}", flush=True)
             return "logged"
+        if succeeded == 0:
+            return "send_failed"
         print(f"[alarm] 알림 전송 완료: {subject}", flush=True)
         return "sent"
