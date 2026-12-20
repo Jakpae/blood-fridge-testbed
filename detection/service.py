@@ -11,14 +11,16 @@ import threading
 import time
 from pathlib import Path
 
-from .binning import MinuteBinner
-from .engine import StreamingDetector
+from .binning import MIN_MS, MinuteBinner
+from .engine import H, StreamingDetector
 from .integrity import ACCEPTED
 from .integrity import SOURCE as VERIFY_SOURCE
 from .integrity import verify
 
 STATE_DIR = Path(__file__).resolve().parent / ".state"
 SCORE_DIGITS = 3
+RESUME_MAX_GAP_MIN = H    # 재시작 공백이 이 분 수 이하이면 저장한 엔진 상태를 이어 쓴다 (기본: 예열 시간 30분)
+RESUME_BACK_MIN = 2       # 첫 메시지가 마지막 처리 분보다 이만큼까지 앞이면 늦은 표본으로 보고 이어 쓴다
 
 
 # ---------------------------------------------------------------- 키, 계정, 서명
@@ -104,7 +106,8 @@ class DetectorService:
 
     def __init__(self, art, site, fridge, keys: dict, signer: Signer, publish, clock="wall",
                  grace_ms=15_000, log=sys.stderr, now_ms=None, stall_s=10.0, stall_ms=1_800_000, idle_close_s=30.0,
-                 monotonic=time.monotonic, last_path: Path | None = None):
+                 monotonic=time.monotonic, last_path: Path | None = None, engine_path: Path | None = None,
+                 resume=True, resume_max_gap_min=RESUME_MAX_GAP_MIN, state_every_min=1):
         self.site, self.fridge = site, fridge
         self.prefix = f"bft/v1/{site}/{fridge}"
         self.engine = StreamingDetector(art)
@@ -129,6 +132,18 @@ class DetectorService:
         self.log = log
         self._now = now_ms or (lambda: time.time_ns() // 1_000_000)
         self._lock = threading.Lock()
+        self.minutes = 0                    # 이번 실행에서 처리한 분 수 (engine.count는 복원한 분까지 센다)
+        # 엔진 상태 (#69): 재시작해도 예열 30분 동안 경보가 꺼지지 않도록 저장했다가 이어 쓴다
+        self.engine_path = Path(engine_path) if engine_path else None
+        self.resume_max_gap_min = resume_max_gap_min
+        self.state_every_min = max(1, int(state_every_min))
+        self._since_save = 0
+        self.resumed = False                # 저장한 엔진 상태를 이어 쓰는 중인지
+        self._resume_pending = False        # message 시계: 첫 tele를 보고 이어 쓸지 정한다
+        self.filler_min = None              # 이 분보다 앞선 구간은 탐지기가 꺼져 있던 공백을 메운 구간 (발행하지 않음)
+        self.filler = 0                     # 공백을 메운 빈 구간 수
+        if resume and self.engine_path:
+            self._load_engine()
 
     @property
     def topics(self):
@@ -146,6 +161,9 @@ class DetectorService:
                 # 이미 닫힌 1분 구간을 다시 열지 않기 위해서다. 사후 복원은 export → replay로 한다.
                 return
             node = topic.split("/")[-2]
+            if self._resume_pending:
+                self._resume_pending = False
+                self._resume_check(body["ts"])
             self.binner.add(node, body["ts"], body["v"])
             self.node_ts[node] = max(self.node_ts.get(node, 0), body["ts"])
             self._last_rx = self.node_rx[node] = self._mono()
@@ -209,6 +227,57 @@ class DetectorService:
             tmp.write_text(json.dumps(self.last), encoding="utf-8")
             tmp.replace(self.last_path)
 
+    # ---------------------------------------------------------------- 엔진 상태 저장·복원
+    def _say(self, msg):
+        if self.log:
+            print(f"[detector] {msg}", file=self.log, flush=True)
+
+    def _load_engine(self):
+        p = self.engine_path
+        if not p.exists():
+            return
+        try:
+            st = json.loads(p.read_text(encoding="utf-8"))
+            self.engine.load_state(st)
+        except (OSError, ValueError) as e:   # JSONDecodeError, StateMismatch 모두 ValueError
+            self.engine = StreamingDetector(self.engine.art)
+            self._say(f"저장한 엔진 상태를 쓰지 않는다 ({e}). 예열 {H}분부터 다시 시작한다")
+            return
+        if self.engine.last_bin_ts is None:
+            return
+        self.resumed = True
+        if self.clock == "wall":
+            self._resume_check(self._now())
+        else:
+            self._resume_pending = True       # message 시계는 첫 tele의 ts로 판단한다
+
+    def _resume_check(self, ts_ms: int):
+        """복원한 상태를 이어 쓸지 정한다. ts_ms: wall은 지금 시각, message는 재시작 뒤 첫 tele의 ts.
+        이어 쓰면 마지막 처리 분 다음 분부터 구간을 닫는다. 탐지기가 꺼져 있던 분은 빈 구간으로 메운다
+        (엔진은 연속된 분을 가정한다. 통신이 끊긴 분과 같은 처리다)."""
+        nxt = self.engine.last_bin_ts // MIN_MS + 1
+        now_min = ts_ms // MIN_MS
+        gap = now_min - nxt
+        if gap > self.resume_max_gap_min or gap < -RESUME_BACK_MIN:
+            why = f"공백 {gap}분 > {self.resume_max_gap_min}분" if gap > 0 else f"시각이 {-gap}분 거꾸로 갔다"
+            self.engine = StreamingDetector(self.engine.art)
+            self.resumed = False
+            self._say(f"저장한 엔진 상태를 쓰지 않는다 ({why}). 예열 {H}분부터 다시 시작한다")
+            return
+        self.binner.next_min = nxt
+        self.filler_min = now_min
+        self._say(f"엔진 상태를 이어 쓴다: {self.engine.count}분 처리한 상태, 경보 {'중' if self.engine.alarm else '없음'}, "
+                  f"공백 {max(gap, 0)}분은 빈 구간으로 메운다")
+
+    def save_engine(self):
+        if not self.engine_path or self.engine.last_bin_ts is None:
+            return
+        self.engine_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.engine_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.engine.state_dict(), separators=(",", ":")), encoding="utf-8")
+        tmp.replace(self.engine_path)
+        self._since_save = 0
+
     def _close(self, watermark):
         self._emit(self.binner.close(watermark))
 
@@ -219,6 +288,14 @@ class DetectorService:
             res = self.engine.process(bin_ts, v["T"], v["P"], v["W"], v["Ta"])
             if res is None:
                 continue
+            self.minutes += 1
+            self._since_save += 1
+            if self.filler_min is not None and bin_ts // MIN_MS < self.filler_min:
+                # 탐지기가 꺼져 있던 분: 엔진에는 넣지만 발행하지 않는다 (지난 시각이라 게이트웨이가 stale로 거부한다)
+                self.filler += 1
+                for ev in res.events:
+                    self._say(f"공백 구간의 경보 {ev['event']}: {ev['module']} (발행하지 않음)")
+                continue
             ts = bin_ts + 60_000   # 구간이 끝난 시각에 발행한 추정값
             self.publish(f"{self.prefix}/det/est", self.signer.seal(ts, est_values(res)), False)
             for ev in res.events:
@@ -226,6 +303,8 @@ class DetectorService:
                 if self.log:
                     print(f"[detector] 경보 {ev['event']}: {ev['module']} 원인={ev['sensors']} "
                           f"T_rep={ev['T_rep']:.2f} T_est={ev['T_est']:.2f}", file=self.log, flush=True)
+        if self._since_save >= self.state_every_min:
+            self.save_engine()
 
 
 def run_mqtt(art, args):
@@ -251,7 +330,10 @@ def run_mqtt(art, args):
                           publish=lambda t, p, r: c.publish(t, p, qos=1, retain=r),
                           clock=args.clock, grace_ms=args.grace_ms,
                           stall_s=args.stall_s, stall_ms=args.stall_ms, idle_close_s=args.idle_close_s,
-                          last_path=Path(args.state_dir) / f"last_{site}_{fridge}.json")
+                          last_path=Path(args.state_dir) / f"last_{site}_{fridge}.json",
+                          engine_path=Path(args.state_dir) / f"engine_{site}_{fridge}.json",
+                          resume=not args.no_resume, resume_max_gap_min=args.resume_max_gap_min,
+                          state_every_min=args.state_every_min)
     if args.clock == "wall" and args.grace_ms >= 25_000:
         print(f"[detector] 경고: --grace-ms {args.grace_ms}는 너무 크다. det/est는 구간 끝 시각으로 서명되므로 "
               "grace + 처리 지연이 30초를 넘으면 게이트웨이가 stale로 거부한다", file=sys.stderr)
@@ -274,7 +356,7 @@ def run_mqtt(art, args):
         while True:
             time.sleep(1)
             svc.tick()
-            if args.max_minutes and svc.engine.count >= args.max_minutes:
+            if args.max_minutes and svc.minutes >= args.max_minutes:
                 break
     except KeyboardInterrupt:
         pass
@@ -283,8 +365,9 @@ def run_mqtt(art, args):
             svc.finish()
         with svc._lock:
             svc._save_last()     # 남은 구간까지 처리하고 발행한 뒤 끝낸다
+            svc.save_engine()
         c.publish(status_topic, b'{"online":false}', qos=1, retain=True).wait_for_publish(5)
         c.disconnect()
         c.loop_stop()
-        print(f"[detector] 종료: 처리한 분 {svc.engine.count}, 판정 {svc.verdicts}, 구간 마감 뒤 도착해 버린 표본 {svc.binner.late}",
+        print(f"[detector] 종료: 처리한 분 {svc.minutes} (엔진 누적 {svc.engine.count}), 판정 {svc.verdicts}, 구간 마감 뒤 도착해 버린 표본 {svc.binner.late}",
               file=sys.stderr)
