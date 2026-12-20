@@ -37,8 +37,10 @@ jobs:
               - '.github/workflows/ci.yml'
             firmware:
               - 'firmware/**'
+              - '.github/workflows/ci.yml'
             gateway:
               - 'gateway/**'
+              - '.github/workflows/ci.yml'
 
   # ---------------------------------------------------------------- Python 폴더별 테스트
   python:
