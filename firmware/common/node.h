@@ -122,7 +122,7 @@ void loop() {
     delay(2);
     if (!synced.load()) return;
     if (converting) {
-        if (millis() - requested < 750) return;
+        if (millis() - requested < Window::conversionMs) return;
         sensors.sample();
         converting = false;
     }
@@ -131,21 +131,22 @@ void loop() {
     int64_t sec = now.tv_sec;
     if (sec <= window.last) return;
     // 시각 보정이나 지연으로 빠진 초를 가짜 표본으로 채우지 않는다.
-    if (window.complete() && sec == window.last + 1) {
+    if (window.ready(sec)) {
         Frame f{uint64_t(window.start) * 1000, seq++, {}};
         sensors.finish(f);
         xSemaphoreTake(lockHistory, portMAX_DELAY);
         history.push(f);
         xSemaphoreGive(lockHistory);
     }
-    if (now.tv_usec > 120000) {
-        window.start = -1;
-        window.last = sec;
-        return;
+    const uint32_t previous = window.finished + window.dropped;
+    if (window.begin(sec, now.tv_usec)) {
+        if (sec == window.start) sensors = Sensors{};
+        sensors.request();
+        requested = millis();
+        converting = true;
+        sensors.duringConversion();
     }
-    if (!window.begin(sec)) return;
-    if (sec == window.start) sensors = Sensors{};
-    sensors.request();
-    requested = millis();
-    converting = true;
+    const uint32_t total = window.finished + window.dropped;
+    if (total != previous && total % 60 == 0)
+        Serial.printf("windows=%lu dropped=%lu\n", (unsigned long)total, (unsigned long)window.dropped);
 }

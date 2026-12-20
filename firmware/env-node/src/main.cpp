@@ -17,6 +17,7 @@ struct Sensors {
     Mean t, te;
     void begin() { room.begin(); evaporator.begin(); }
     void request() { room.request(); evaporator.request(); }
+    void duringConversion() {}
     void sample() { t.add(room.read()); te.add(evaporator.read()); }
     void finish(Frame &f) {
         char a[16], b[16];
