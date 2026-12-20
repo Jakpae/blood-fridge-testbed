@@ -22,9 +22,11 @@ class Influx:
     def __init__(self, url=None, token=None, org="bft", env: dict | None = None):
         env = env or {}
         self.url = (url or env.get("INFLUX_URL") or os.environ.get("INFLUX_URL") or "http://127.0.0.1:8086").rstrip("/")
-        self.token = token or env.get("INFLUX_TOKEN") or os.environ.get("INFLUX_TOKEN")
+        # 조회만 하므로 읽기 전용 토큰(INFLUX_READ_TOKEN)을 먼저 쓴다. 없으면 예전처럼 INFLUX_TOKEN
+        self.token = token or next((x for k in ("INFLUX_READ_TOKEN", "INFLUX_TOKEN")
+                                    for x in (env.get(k), os.environ.get(k)) if x), None)
         if not self.token:
-            raise SystemExit("InfluxDB 토큰이 없다 (--env-file의 INFLUX_TOKEN 또는 환경변수)")
+            raise SystemExit("InfluxDB 토큰이 없다 (--env-file 또는 환경변수의 INFLUX_READ_TOKEN, 없으면 INFLUX_TOKEN)")
         self.org = org
 
     def query(self, flux: str) -> pd.DataFrame:
