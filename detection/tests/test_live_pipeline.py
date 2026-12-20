@@ -2,10 +2,9 @@
 
 Mosquitto가 없으면 건너뛴다 (환경변수 MOSQUITTO_BIN 또는 PATH의 mosquitto).
 """
+import contextlib
 import json
 import os
-import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -16,33 +15,20 @@ import paho.mqtt.client as mqtt
 import pytest
 
 from emulator.keys import keygen_lines
+from emulator.testing import mosquitto, mosquitto_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-MOSQUITTO = os.environ.get("MOSQUITTO_BIN") or shutil.which("mosquitto")
+MOSQUITTO = mosquitto_bin()
 pytestmark = pytest.mark.skipif(not MOSQUITTO, reason="mosquitto 실행 파일 없음 (MOSQUITTO_BIN 설정)")
 IDS = [f"lab01/fr01/{n}" for n in ("pwr", "env", "gt", "det")]
 MINUTES, ATTACK_AT = 330, 250
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def test_end_to_end(art_path, tmp_path):
-    port = free_port()
-    conf = tmp_path / "m.conf"
-    conf.write_text(f"listener {port} 127.0.0.1\nallow_anonymous true\nmax_queued_messages 100000\n")
-    broker = subprocess.Popen([MOSQUITTO, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    procs = [broker]
+    stack = contextlib.ExitStack()
+    procs = []
     try:
-        for _ in range(100):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
-                break
-            except OSError:
-                time.sleep(0.05)
+        port = stack.enter_context(mosquitto(tmp_path))   # 실패하면 브로커 로그를 담아 알려 준다 (emulator/testing.py)
         kf = tmp_path / "keys.env"
         kf.write_text("\n".join(keygen_lines(IDS)), encoding="utf-8")
 
@@ -79,6 +65,7 @@ def test_end_to_end(art_path, tmp_path):
         for p in procs:
             if p.poll() is None:
                 p.terminate()
+        stack.close()
 
     est = [t for t, _ in got if t.endswith("/det/est")]
     alarms = [json.loads(json.loads(p)["body"])["v"] for t, p in got if t.endswith("/det/alarm")]
