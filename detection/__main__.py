@@ -52,7 +52,7 @@ def build_parser():
     for name, hlp in (("export", "InfluxDB의 측정값을 1분 CSV로 내보낸다 (calibrate --csv 입력용)"),
                       ("evaluate", "InfluxDB의 정답(gt)과 탐지 결과(det)를 비교해 지표를 계산한다")):
         x = sub.add_parser(name, help=hlp)
-        x.add_argument("--env-file", help="INFLUX_URL, INFLUX_TOKEN이 담긴 .env (게이트웨이 .env)")
+        x.add_argument("--env-file", help="INFLUX_URL과 토큰이 담긴 .env (게이트웨이 .env). 토큰은 INFLUX_READ_TOKEN(읽기 전용)을 먼저 쓰고, 없으면 INFLUX_TOKEN")
         x.add_argument("--influx-url")
         x.add_argument("--site", default="lab01")
         x.add_argument("--fridge", default="fr01")

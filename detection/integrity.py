@@ -43,7 +43,8 @@ def _fallback_verify(topic, payload, keys, last, *, now_ms=None, clock="wall"):
     if topic.rpartition("/")[0] != "bft/v1/" + nid:
         return "id_mismatch", None
     good = hmac.new(keys[nid], raw.encode("utf-8"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(good, tag):
+    # compare_digest는 비ASCII 문자열에서 TypeError를 낸다. 게이트웨이 구현과 같게 auth_fail로 거부한다
+    if not tag.isascii() or not hmac.compare_digest(good, tag):
         return "auth_fail", None
     if (body["boot"], body["seq"]) <= last.get(nid, (-1, -1)):
         return "replay", None

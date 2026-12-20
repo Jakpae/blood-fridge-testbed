@@ -42,7 +42,7 @@ def sim_datasets(plant_index: int, quick: bool, start_min: int = 0):
     return tr, va, ca
 
 
-GAP_FILL_MIN = 10   # 이보다 짧은 T·P 결측은 선형 보간한다 (더 길면 데이터를 다시 받아야 한다)
+GAP_FILL_MIN = 10   # 이 분 수까지의 결측만 메운다: T·P는 선형 보간, W·Ta는 직전 값 (더 길면 데이터를 다시 받아야 한다)
 
 
 def csv_datasets(path):
@@ -62,7 +62,9 @@ def csv_datasets(path):
     for c in ("T_rep", "P_rep", "W", "Ta"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     df[["T_rep", "P_rep"]] = df[["T_rep", "P_rep"]].interpolate(limit=GAP_FILL_MIN, limit_area="inside")
-    df[["W", "Ta"]] = df[["W", "Ta"]].ffill().bfill()
+    # W·Ta도 T·P와 같은 한도까지만 메운다. 한도 없이 메우면 전력이 몇 시간 끊긴 구간이 평평한 값으로 학습된다.
+    # 앞쪽(전력 노드가 늦게 켜진 경우)만 뒤 값으로 채운다
+    df[["W", "Ta"]] = df[["W", "Ta"]].ffill(limit=GAP_FILL_MIN).bfill(limit=GAP_FILL_MIN, limit_area="outside")
     bad = df[["T_rep", "P_rep", "W", "Ta"]].isna().any(axis=1)
     if bad.any():
         raise SystemExit(f"{GAP_FILL_MIN}분 넘게 비었거나 처음·끝이 빈 행이 {int(bad.sum())}개 있다. "

@@ -117,6 +117,7 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # �
 | `test_service.py` | 에뮬레이터 메시지 3,960건이 모두 검증을 통과하고, det/est와 det/alarm이 규약대로 서명되며, 공격 시작 추정이 실제와 10분 안에 든다 |
 | `test_late.py` | 규약 v1.2 `late`: 30 s / 3600 s 경계, `det/*`는 30 s 초과면 `stale`, `late`보다 `replay`가 먼저다. 서비스는 `late`에서 `(boot, seq)`만 갱신한다. `export`는 `late`를 넣거나 뺄 수 있다. 게이트웨이 `verify()`와 같은지도 비교한다 (게이트웨이가 아직 v1.2 전이면 건너뜀) |
 | `test_resume.py` | 재시작 뒤 엔진 상태를 이어 쓰면 끊김 없는 처리와 결과가 같다 (공격 직전, 경보 중 재시작). 이어 쓰지 않으면 30분 동안 경보가 없다. 꺼져 있던 분은 메우고 발행하지 않는다. 공백이 길거나, 시각이 거꾸로 가거나, 파일이 깨졌거나 다른 아티팩트이면 새로 시작한다 |
+| `test_hardening.py` | 비ASCII 태그는 수신 루프를 멈추지 않고 `auth_fail`이다 (대체 구현과 게이트웨이 모두). 학습 CSV의 10분 넘는 전력 결측은 거부한다. 읽기 전용 토큰을 먼저 쓴다 |
 | `test_live_pipeline.py` | 에뮬레이터 프로세스 → Mosquitto → 탐지기 프로세스 → 경보 수신 (Mosquitto가 없으면 건너뜀) |
 
 ## 평가와 내보내기 (InfluxDB)
@@ -127,6 +128,10 @@ python -m detection evaluate --env-file gateway/.env --start 2026-12-20T00:00:00
 # 측정값을 1분 CSV로 내보낸다 (실측 보정 calibrate --csv의 입력)
 python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
 ```
+
+`export`와 `evaluate`는 조회만 합니다. 토큰은 읽기 전용 `INFLUX_READ_TOKEN`을 먼저 쓰고, 없으면 `INFLUX_TOKEN`(관리자 토큰)을 씁니다. 찾는 곳은 `--env-file`과 환경변수입니다. 관리자 토큰을 여러 도구가 함께 쓰지 않도록 읽기 전용 토큰을 권장합니다.
+
+`calibrate --csv`는 10분(`GAP_FILL_MIN`)까지의 결측만 메웁니다. `T`·`P`는 선형 보간하고 `W`·`Ta`는 직전 값을 씁니다. 그보다 긴 결측이 있으면 멈추고, 그 구간을 빼고 다시 내보내라고 알립니다. 전력이 몇 시간 끊긴 구간이 평평한 값으로 학습되지 않게 하기 위해서입니다.
 
 정답(gt/tele)은 `gt` bucket(게이트웨이 #22 이후)과 `--bucket`(기본 `tele`, 분리 전 데이터)을 합쳐 읽습니다. 조회 범위가 분리 시점을 걸쳐도 정답이 빠지지 않습니다.
 
