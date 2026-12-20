@@ -93,7 +93,42 @@ static void testSht31() {
     assert(!strcmp(value, "11.88"));
 }
 
+static void testSamplingDelays() {
+    // 매 구간의 다섯 번째 초만 늦춘다. 보드에서 관측한 분포가 아니다.
+    Window w;
+    unsigned oldDropped = 0, emitted = 0;
+    for (int period = 0; period < 100; ++period) {
+        const uint32_t delayUs = period < 75 ? 0 : period < 85 ? 120001 :
+                                 period < 95 ? 250000 : 250001;
+        if (delayUs > 120000) ++oldDropped;
+        for (int i = 0; i < 10; ++i) {
+            const int sec = period * 10 + i;
+            if (w.ready(sec)) ++emitted;
+            const bool active = w.begin(sec, i == 4 ? delayUs : 0);
+            assert(active == (i < 4 || delayUs <= 250000));
+        }
+    }
+    assert(oldDropped == 25 && w.dropped == 5 && w.finished == 95 && emitted == 95);
+    printf("synthetic windows=100 old_dropped=%u dropped=%u\n", oldDropped, unsigned(w.dropped));
+
+    Window edge;
+    assert(!edge.begin(9, 300000)); // 부팅 직후의 부분 구간 제외
+    assert(edge.begin(10, 120000));
+    assert(!edge.begin(10, 300000) && !edge.begin(9)); // 중복·역행
+    assert(!edge.begin(12)); // 빠진 초
+    assert(!edge.begin(13, 300000) && edge.dropped == 1);
+    for (int sec = 20; sec < 30; ++sec) assert(edge.begin(sec));
+    assert(edge.ready(30));
+    assert(!edge.begin(30, 250001)); // 직전 완성 구간에는 영향이 없다.
+    assert(edge.finished == 1 && edge.dropped == 2);
+    for (int sec = 40; sec < 50; ++sec) assert(edge.begin(sec));
+    assert(!edge.ready(51) && !edge.begin(51));
+    assert(edge.finished == 1 && edge.dropped == 3);
+    assert(edge.begin(60, 250000));
+}
+
 int main() {
+    testSamplingDelays();
     testSht31();
     assert(selfTest());
     Mean mean;

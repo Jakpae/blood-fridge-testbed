@@ -18,8 +18,9 @@ struct Sensors {
     double wh = NAN;
     void begin() { ambient.begin(); }
     void request() { ambient.request(); }
-    void sample() {
-        ta.add(ambient.read());
+    void sample() { ta.add(ambient.read()); }
+    // 외기 온도 변환을 기다리는 동안 Modbus 응답을 받는다.
+    void duringConversion() {
         const float voltage = meter.voltage();
         if (!isfinite(voltage)) return;
         v.add(voltage);
