@@ -11,10 +11,13 @@ import sys
 
 OWN = {
     "claude": ["docs/interfaces.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".github/", "emulator/", "detection/",
-               "docs/agent-assignments.md", "README.md"],
-    "gpt": ["firmware/", "gateway/", "network/"],
+               "docs/agent-assignments.md", "README.md", "network/attacks/", "network/impair/",
+               "network/README.md"],   # network/README.md는 GPT와 함께 쓰는 파일, 자기 절만 고친다
+    "gpt": ["firmware/", "gateway/", "network/"],    # network/attacks/, network/impair/는 제외 (EXCLUDE)
     "gemini": ["hardware/", "dashboard/", "docs/research/"],
 }
+# 상위 폴더 담당이지만 일부 하위 폴더는 다른 에이전트가 맡는 경우 (#32: network/attacks·impair는 Claude)
+EXCLUDE = {"gpt": ["network/attacks/", "network/impair/"]}
 SHARED = [".gitignore"]           # 여러 에이전트가 한 줄씩 추가할 수 있는 파일
 PROTECTED = ["docs/interfaces.md", "AGENTS.md"]
 
@@ -38,7 +41,7 @@ def main():
 
     if agent in OWN:
         for f in files:
-            if not owned(f, OWN[agent] + SHARED):
+            if owned(f, EXCLUDE.get(agent, [])) or not owned(f, OWN[agent] + SHARED):
                 print(f"::warning file={f}::{agent} 담당 폴더가 아닌 파일을 수정함 (AGENTS.md 3장)")
     for f in files:
         if f.startswith("simulation/"):
