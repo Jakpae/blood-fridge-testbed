@@ -2,3 +2,5 @@
 
 gateway/에서 `python -m pytest -q`로 단위 테스트를 실행한다.
 게이트웨이가 준비되면 `LIVE=1 python -m pytest -q`로 냉장고별 MQTT ACL, InfluxDB 적재와 chrony 응답도 검증한다.
+`python -m pytest -q tests/test_tokens.py`는 초기화·기존 설정 전환과 권한 재검사를 확인한다.
+LIVE에서는 조회 토큰의 쓰기와 수집기 토큰의 조회가 두 버킷에서 거부되는지도 확인한다.

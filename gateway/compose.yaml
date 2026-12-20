@@ -1,9 +1,18 @@
+# 이전 .env가 남아 있어도 관리자·조회 자격증명을 실행 서비스로 전달하지 않는다.
+x-no-influx-secrets: &no-influx-secrets
+  INFLUX_TOKEN: ""
+  INFLUX_PASSWORD: ""
+  INFLUX_ADMIN_TOKEN: ""
+  INFLUX_READ_TOKEN: ""
+  INFLUX_WRITE_TOKEN: ""
+
 services:
   broker:
     build:
       context: .
       dockerfile: broker/Dockerfile
     env_file: .env
+    environment: *no-influx-secrets
     ports:
       - "${BIND_IP:-127.0.0.1}:1883:1883"
       - "${BIND_IP:-127.0.0.1}:8883:8883"
@@ -14,11 +23,12 @@ services:
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
       DOCKER_INFLUXDB_INIT_USERNAME: gateway
-      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASSWORD:?}
+      DOCKER_INFLUXDB_INIT_PASSWORD_FILE: /run/init/password
       DOCKER_INFLUXDB_INIT_ORG: bft
       DOCKER_INFLUXDB_INIT_BUCKET: tele
-      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:?}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN_FILE: /run/init/token
     volumes:
+      - ./influx-secrets/admin:/run/init:ro
       - influx-data:/var/lib/influxdb2
     ports:
       - "127.0.0.1:8086:8086"
@@ -28,25 +38,24 @@ services:
       timeout: 3s
       retries: 20
   buckets:
-    image: influxdb:2.7.11
-    environment:
-      INFLUX_HOST: http://influx:8086
-      INFLUX_ORG: bft
-      INFLUX_TOKEN: ${INFLUX_TOKEN:?}
+    image: python:3.12-slim
+    command: ["python", "/init_influx.py"]
+    volumes:
+      - ./tools/init_influx.py:/init_influx.py:ro
+      - ./influx-secrets/admin:/run/init:ro
+      - ./influx-secrets/write:/run/write
+      - ./influx-secrets/read:/run/read
     depends_on:
       influx:
         condition: service_healthy
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        influx bucket list --name gt >/dev/null 2>&1 || influx bucket create --name gt
-    restart: on-failure
+    restart: "on-failure:3"
   collector:
     build:
       context: .
       dockerfile: collector/Dockerfile
     env_file: .env
     environment:
+      <<: *no-influx-secrets
       MQTT_HOST: broker
       INFLUX_URL: http://influx:8086
     depends_on:
@@ -56,6 +65,7 @@ services:
         condition: service_completed_successfully
     volumes:
       - collector-state:/app/state
+      - ./influx-secrets/write:/app/influx-secrets/write:ro
     restart: on-failure
   chrony:
     build: ./chrony

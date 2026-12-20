@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 
 import paho.mqtt.client as mqtt
 import pytest
+from dotenv import dotenv_values
 
 from collector.settings import DB, FRIDGES, HOST, MQTT_CA, SITE
 
@@ -57,7 +58,7 @@ def has_point(sample, bucket, field):
         |> filter(fn: (r) => r.id == "{node}" and r._field == "{field}")
         |> filter(fn: (r) => r._value == 4.12)'''
     req = Request(DB + "/api/v2/query?org=bft", query.encode(),
-                  {"Authorization": "Token " + os.environ["INFLUX_TOKEN"],
+                  {"Authorization": "Token " + dotenv_values("influx-secrets/read/.env")["INFLUX_READ_TOKEN"],
                    "Content-Type": "application/vnd.flux"})
     with urlopen(req, timeout=5) as response:
         return node in response.read().decode()

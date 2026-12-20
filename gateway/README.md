@@ -19,7 +19,54 @@ docker compose logs -f collector
 예를 들어 fr01-pwr 계정은 MQTT_FR01_PWR와 BFT_KEY_LAB01_FR01_PWR를 사용한다.
 기존 .env는 FRIDGE를 FRIDGES로 바꾸고 MQTT_PWR 등 노드 비밀번호 변수에
 냉장고 ID를 넣는다. collector, eval, dashboard는 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
-InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함께 보존한다.
+InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env, influx-secrets/와 볼륨을 함께 보존한다.
+
+## InfluxDB 초기화와 토큰 분리
+
+신규 환경에서는 위 시작 명령으로 필요한 파일이 만들어진다. `tools/init_env.py`가
+관리자 비밀번호와 토큰을 별도 파일로 생성한다. Compose의 influx가 이를 초기 설정에
+사용하고, 일회성 buckets가 bft 조직에 tele와 gt를 준비한 뒤
+[InfluxDB 권한 API](https://docs.influxdata.com/influxdb/v2/admin/tokens/create-token/)로
+두 버킷에 한정된 권한을 발급한다. 파일은 아래와 같이 분리한다.
+
+| gateway/ 아래 경로 | 사용처 | 권한 |
+| --- | --- | --- |
+| `influx-secrets/admin/password`, `influx-secrets/admin/token` | influx·buckets 초기화 | 관리자 |
+| `influx-secrets/write/.env` | collector의 `INFLUX_WRITE_TOKEN` | tele·gt 쓰기 |
+| `influx-secrets/read/.env` | export·evaluate의 `INFLUX_READ_TOKEN` | tele·gt 읽기 |
+
+수집기에는 write 디렉터리만 읽기 전용으로 연결한다. 관리자로 대체해 쓰지 않는다.
+조회 프로세스에는 read/.env만 전달한다. 탐지기의 변수명 지원은 별도 변경이다.
+그 전에는 조회 프로세스에 한해서 읽기 전용 값을 기존 변수명 `INFLUX_TOKEN`에 연결한다.
+gt에 접근하면 안 되는 대시보드는 별도의 tele 전용 읽기 토큰을 계속 사용한다.
+이 토큰을 처음 발급할 때 필요한 관리자 토큰 위치도 `influx-secrets/admin/token`으로 바뀐다.
+
+### 기존 DB 전환
+
+기존 .env와 DB를 안전하게 백업한 뒤 같은 Compose 프로젝트에서 다음을 실행한다.
+볼륨은 유지한다. 이미 새 방식으로 초기화한 환경에는 실행하지 않는다.
+
+```sh
+python -m pip install -r requirements.txt
+docker compose down
+python tools/init_env.py --migrate-influx
+docker compose up -d --build
+docker compose ps -a
+```
+
+전환 명령은 기존 .env의 `INFLUX_PASSWORD`, `INFLUX_TOKEN` 값을 관리자 파일로
+옮기고 두 항목만 .env에서 제거한다. 기존 관리자 권한 자체를 폐기하거나 교체하지는 않는다.
+기존 프로그램과 백업에 남은 사본을 점검한다. `influx-secrets/`가 이미 있으면 덮어쓰지 않는다.
+이 디렉터리는 버전 관리에서 제외하며 호스트에서도 초기화 담당자만 접근하도록 권한을 제한한다.
+
+buckets는 재실행 시 저장한 권한 ID, 활성 상태, 값, 버킷별 권한을 InfluxDB 2.7.11에서
+대조한다. 불일치 시 시작을 중단한다. DB 볼륨과 파일을 같은 백업에서 복원한다.
+권한 교체 시 기존 권한을 관리자 화면에서 폐기하고 해당 역할의 .env만 안전하게 옮긴 뒤
+`docker compose run --rm buckets`로 다시 발급한다. 쓰기 토큰을 바꾸면
+`docker compose up -d --force-recreate collector`로 수집기를 재생성한다.
+읽기 토큰을 바꾸면 평가 프로세스의 사본도 갱신한다.
+
+## 네트워크 설정
 
 기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
 격리망 IPv4 주소로 지정하고 NTP_NET과 방화벽 허용 범위를 확인한다.
