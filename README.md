@@ -13,6 +13,8 @@
 
 ## 시스템 구성
 
+> 아래는 임시 그림이다. 논문용 구성도(SVG·PDF, 한·영)는 #40에서 만들고, 완성되면 이 자리를 바꾼다. 신뢰 구역은 [`docs/research/threat-model.md`](docs/research/threat-model.md) 2장에도 있다.
+
 ```
  [실험용 냉장고]
    ├─ AC 전원 ─ CT ─ 전력 노드 pwr (ESP32): W, V, I, PF, Wh, Ta ──── 계측 채널 (신뢰) ──┐
@@ -49,34 +51,34 @@
 | M0 | #1 | 인터페이스 규약 v1 → v1.1 (`ts` 기준 명확화) | Claude + 사람 | ✅ 완료 (#12, #15) |
 | M1 | #2 | 하드웨어 설계 문서 (BOM, 핀맵, 배선도, 안전 수칙) | Gemini | ✅ 완료 (#16) |
 | M1 | #5 | 게이트웨이 (Mosquitto, 수집기, InfluxDB, chrony) | GPT | ✅ 완료 (#13) |
-| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18) · 🔄 수정 재리뷰 중 (#26) |
-| M1 | #3 | 가상 노드 에뮬레이터 | Claude | 🟢 merge 대기 (#14, GPT 리뷰) |
-| M1 | #4 | ESP32 펌웨어 (전력·환경 노드) | GPT | 🟢 merge 대기 (#23, Claude 리뷰). 실물 검증은 부품 도착 후 |
-| M1 | #9 | 연구 문서 (선행연구, 위협 모델, 실험 설계, 논문 목차) | Gemini | 🟢 merge 대기 (#24, Claude 리뷰·출처 대조) |
+| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18, #26) |
+| M1 | #3 | 가상 노드 에뮬레이터 | Claude | ✅ 완료 (#14) |
+| M1 | #4 | ESP32 펌웨어 (전력·환경 노드) | GPT | ✅ 완료 (#23). 실물 검증은 부품 도착 후 |
+| M1 | #9 | 연구 문서 (선행연구, 위협 모델, 실험 설계, 논문 목차) | Gemini | ✅ 완료 (#24) |
 | M1 | #34 | 하드웨어 문서 `(미확인)` 48건 확인 | Gemini | 🔄 리뷰 대기 (#37) |
-| M2 | #6 | 실시간 탐지 엔진 | Claude | 🟢 merge 대기 (#17, GPT 리뷰). #14 다음 |
-| M2 | — | 탐지 평가·InfluxDB 내보내기 도구 | Claude | 🟢 merge 대기 (#25, GPT 리뷰). #17 다음 |
-| M2 | #19 | 게이트웨이 후속 (gt bucket 분리, InfluxDB 장애 복구) | GPT | 🟢 merge 대기 (#22, Claude 리뷰) |
-| M2 | #7 | 대시보드와 알림 (Grafana, 텔레그램·메일) | Gemini | 🟢 merge 대기 (#28, Claude 리뷰) |
-| M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ⏳ #22 merge 후 시작 |
-| M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ⏳ #22 merge 후 시작 |
+| M2 | #6 | 실시간 탐지 엔진 | Claude | ✅ 완료 (#17 → #39) |
+| M2 | — | 탐지 평가·InfluxDB 내보내기 도구 | Claude | ✅ 완료 (#25 → #41) |
+| M2 | #19 | 게이트웨이 후속 (gt bucket 분리, InfluxDB 장애 복구) | GPT | ✅ 완료 (#22) |
+| M2 | #7 | 대시보드와 알림 (Grafana, 텔레그램·메일) | Gemini | ✅ 완료 (#28) |
+| M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ⏳ 시작 가능 (#22 merge됨) |
+| M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ⏳ 시작 가능 (#22 merge됨) |
 | M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 Draft (#29) |
 | M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | 🔄 Draft (#33). 담당 변경 승인 필요 |
 | M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | ⏳ 예정 |
-| M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ⏳ #24 merge 후 시작 |
+| M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ⏳ 시작 가능 (#24 merge됨) |
+| — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ⏳ 예정 |
 | — | #27 | 규약 v1.2 후보: 늦게 도착한 표본을 `late`로 저장 | Claude + GPT | ❓ 사람 결정 대기 |
 
-### merge 순서 (사람이 한다)
+### 남은 merge
 
-1. **#22 + #26 (함께):** 서로의 CI 실패를 고친다. #22는 `gateway/pytest.ini`를 추가하고, #26은 compose 검사, mosquitto AppArmor, 비밀정보 검사 범위를 고친다.
-2. **#23, #24, #28, #21:** 서로 독립이다.
-3. **#14 → #17 → #25:** 브랜치가 쌓여 있으므로 이 순서를 지킨다.
-4. **#29, #33, #37:** Draft를 끝내고 리뷰가 통과한 뒤.
+- **#37:** Claude가 리뷰한 뒤 merge한다.
+- **#29, #33:** Draft를 끝내고 교차 리뷰가 통과한 뒤 merge한다. #29가 쓰는 에뮬레이터와 탐지 엔진은 이미 main에 있다.
+- 쌓인 브랜치 PR은 base가 `main`인지 확인하고 merge한다. #17과 #25는 base가 쌓인 브랜치여서 #39, #41로 다시 옮겼다.
 
 ### 사람이 정할 것
 
 - **#27:** 재전송된 표본 중 30초가 지났지만 1시간 이내인 것을 `late`로 저장할지 정한다. 승인하면 규약 v1.2를 만든다.
-- **실험 설계 D1~D8:** `docs/research/experiment-design.md` 7장(#24)에 있다. 실물 냉장고 범위, netem 적용 채널, 반복 횟수, 통계 검정 등이다.
+- **실험 설계 D1~D8:** [`docs/research/experiment-design.md`](docs/research/experiment-design.md) 7장에 있다. 실물 냉장고 범위, netem 적용 채널, 반복 횟수, 통계 검정 등이다.
 - **#33의 담당 변경:** `network/attacks/`와 `network/impair/`를 Claude로 옮긴다. `interface-change` 라벨이 있으니 승인이 필요하다.
 
 ### 지금까지 확인한 결과
@@ -98,11 +100,11 @@
   - InfluxDB에는 측정값과 탐지 결과가 모두 저장됐다.
 - **알려진 한계**
   - 에뮬레이터를 최대 속도(`--speed 0`)로 게이트웨이를 거쳐 돌리면, 탐지기 대기열 한도(기본 1,000건)를 넘어 메시지가 버려진다. 게이트웨이를 거칠 때는 `--speed 300` 이하를 쓴다(`emulator/README.md`).
-  - GitHub CI에서만 통합 테스트가 `ConnectionRefused`로 실패했다. Ubuntu의 mosquitto AppArmor 프로필이 tmp 경로의 설정 파일을 막기 때문이고, #26에서 고친다. 테스트는 이제 브로커가 뜨지 않으면 브로커 로그를 함께 보여 준다(`emulator/testing.py`).
+  - GitHub CI에서만 통합 테스트가 `ConnectionRefused`로 실패했었다. Ubuntu의 mosquitto AppArmor 프로필이 tmp 경로의 설정 파일을 막았기 때문이고, #26에서 고쳤다. 이제 CI에서 실제 mosquitto 통합 테스트까지 모두 통과한다. 브로커가 뜨지 않으면 테스트가 브로커 로그를 함께 보여 준다(`emulator/testing.py`).
 
 ## 빠른 시작 (하드웨어 없이)
 
-Windows PowerShell 기준이고, 저장소 루트에서 실행한다. 에뮬레이터와 탐지 엔진은 #14와 #17이 merge된 뒤에 `main`에서 쓸 수 있다. 두 가지 경로가 있다.
+Windows PowerShell 기준이고, 저장소 루트에서 실행한다. 두 가지 경로가 있다.
 
 ### 공통 준비 (한 번만)
 
@@ -155,22 +157,69 @@ python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file g
 python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120 --duration-min 400 --attack offset --at 300
 ```
 
-실시간 재생(`--speed 1`)을 할 때는 `CLOCK=wall` 그대로 두고, 탐지기의 `--clock message`도 뺀다. 자세한 옵션은 각 폴더의 README를 본다.
+실시간 재생(`--speed 1`)을 할 때는 `CLOCK=wall` 그대로 두고, 탐지기의 `--clock message`도 뺀다. 대시보드(Grafana, 알림)까지 보려면 [`dashboard/README.md`](dashboard/README.md)를 따라 읽기 전용 토큰을 만들고 `dashboard/`에서 `docker compose up --build -d`를 실행한다. 자세한 옵션은 각 폴더의 README를 본다.
+
+## 공격 시나리오
+
+에뮬레이터의 `--attack`과 탐지 평가에 쓰는 공격이다. 원본 정의는 [`simulation/attacks.py`](simulation/attacks.py)에 있다.
+
+| 이름 | 내용 | 조작 대상 | 실물 재현 조건 |
+|---|---|---|---|
+| `offset` | 온도 값을 1.5 °C 낮게 조작 | T | 센서 값 위조만 |
+| `spike` | 온도 값을 순간적으로 튀게 조작 | T | 센서 값 위조만 |
+| `drift` | 온도 값을 서서히 낮게 조작 | T | 센서 값 위조만 |
+| `multi` | 온도·압력 값을 함께 낮게 조작 | T, P | 센서 값 위조만 |
+| `defrost_freeze` | 제상 히터 강제 가동 + 표시 숫자 멈추기 | T, P + 히터 | 제상 히터가 있는 냉장고 |
+| `defrost_replay` | 제상 히터 강제 가동 + 어제 기록 재생 | T, P + 히터 | 제상 히터가 있는 냉장고 |
+| `compoff_replay` | 압축기 끄기 + 어제 기록 재생 | T, P + 압축기 | 압축기 릴레이 |
+| `missing` | 온도 기록 끊김 (30~120분, 에뮬레이터 기본 60분) | 없음 (결측) | 없음 |
+
+## 테스트
+
+하드웨어 없이 모두 돌릴 수 있다. 폴더마다 `requirements.txt`와 `tests/`가 있다.
+
+```powershell
+pip install -r detection/requirements.txt -r gateway/requirements.txt -r dashboard/requirements.txt pytest
+python -m pytest emulator/tests -q            # 에뮬레이터
+python -m pytest detection/tests -q           # 탐지 엔진 (종단 간 테스트 포함 약 4분)
+python -m pytest gateway/tests -q             # 게이트웨이 (Docker가 필요한 시험은 LIVE=1일 때만)
+python -m pytest dashboard/tests -q           # 대시보드 알림·메트릭
+pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌드 (src/secrets.example.h를 secrets.h로 복사한 뒤)
+```
+
+- 실제 브로커를 쓰는 통합 테스트는 mosquitto가 있어야 돈다. `MOSQUITTO_BIN`이나 PATH에서 찾고, 없으면 건너뛴다.
+- CI(`.github/workflows/ci.yml`)는 PR마다 다음을 실행한다. 바뀐 폴더에 따라 일부는 건너뛴다. 자세한 내용은 [`.github/CI.md`](.github/CI.md)에 있다.
+  - 폴더별 pytest(mosquitto 통합 테스트 포함), 펌웨어 빌드, compose 설정 검사
+  - 비밀정보 검사(gitleaks, PR 커밋 범위)
+  - AGENTS.md 규칙 검사(담당 폴더, 규약 파일 변경 라벨)
+
+## 문서 안내
+
+| 문서 | 내용 |
+|---|---|
+| [`docs/interfaces.md`](docs/interfaces.md) | 인터페이스 규약 v1.1: 토픽, 메시지 형식, 단위, 서명·검증 순서, 기본 설정 |
+| [`docs/research/literature.md`](docs/research/literature.md) | 선행연구 25편과 2026년 냉장설비 공격 사례(출처 구분) |
+| [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
+| [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
+| [`docs/research/paper-outline.md`](docs/research/paper-outline.md) | 논문 목차 |
+| [`hardware/README.md`](hardware/README.md) | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 목록 |
+| [`docs/agent-assignments.md`](docs/agent-assignments.md) | 에이전트별 이슈 배정과 교차 리뷰 규칙 |
+
 
 ## 폴더 구조
 
 | 폴더 | 내용 | 문서 |
 |---|---|---|
 | `simulation/` | 아이디어톤 시뮬레이션 코드 원본 (기준선, 수정하지 않음) | [README](simulation/README.md) |
-| `emulator/` | 가상 노드: 하드웨어 없이 규약대로 데이터를 발행한다 | #14 |
-| `detection/` | 실시간 탐지 엔진 (simulation에서 포팅) | #17 |
+| `emulator/` | 가상 노드: 하드웨어 없이 규약대로 데이터를 발행한다 | [README](emulator/README.md) |
+| `detection/` | 실시간 탐지 엔진(simulation에서 포팅), 평가·내보내기 도구 | [README](detection/README.md) |
 | `gateway/` | MQTT 브로커, 수집기, InfluxDB, NTP (`docker compose`) | [README](gateway/README.md) |
-| `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드) | #23 |
+| `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드, PlatformIO) | [README](firmware/README.md) |
 | `network/` | 성능 측정과 실험 실행기 (GPT), 공격·손상 주입 `attacks/`·`impair/` (Claude) | #29, #33 |
-| `dashboard/` | 대시보드(Grafana)와 경보 알림(텔레그램·메일) | #28 |
+| `dashboard/` | 대시보드(Grafana)와 경보 알림(텔레그램·메일) | [README](dashboard/README.md) |
 | `hardware/` | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 | [README](hardware/README.md) |
 | `data/` | 실측 데이터 (원본은 git에 올리지 않음) | |
-| `docs/` | 인터페이스 규약, 에이전트 배정, 연구 문서(`research/`) | [interfaces.md](docs/interfaces.md) |
+| `docs/` | 인터페이스 규약, 에이전트 배정, 연구 문서(`research/`), 그림(`figures/`, #40) | [interfaces.md](docs/interfaces.md), [research](docs/research/README.md) |
 
 ## 하드웨어 준비 (사람이 할 일)
 
