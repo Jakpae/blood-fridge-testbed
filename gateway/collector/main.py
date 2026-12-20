@@ -2,7 +2,10 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
+from http.client import HTTPException
+from urllib.error import HTTPError
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -26,17 +29,58 @@ def write(topic, body):
         fields.append(f"v_{name}={json.dumps(value, ensure_ascii=False, allow_nan=False)}")
     kind = topic.rsplit("/", 1)[1]
     line = f"{kind},id={body['id']} {','.join(fields)} {body['ts']}"
-    req = Request(DB + "/api/v2/write?org=bft&bucket=tele&precision=ms", line.encode(),
+    bucket = "gt" if topic.endswith("/gt/tele") else "tele"
+    req = Request(DB + f"/api/v2/write?org=bft&bucket={bucket}&precision=ms", line.encode(),
                   {"Authorization": "Token " + os.environ["INFLUX_TOKEN"],
                    "Content-Type": "text/plain"})
     with urlopen(req, timeout=10):
         pass
 
 
+def deliver(db):
+    row = db.execute("SELECT rowid, topic, body FROM pending WHERE failed IS NULL ORDER BY rowid LIMIT 1").fetchone()
+    if not row:
+        return False
+    index, topic, body = row
+    try:
+        write(topic, json.loads(body))
+    except (ValueError, OverflowError):
+        with db:
+            db.execute("UPDATE pending SET failed=-1 WHERE rowid=?", (index,))
+        print("InfluxDB 변환 불가", index, flush=True)
+    except HTTPError as exc:
+        # 한 점의 형식 오류로 이후 표본까지 막지 않는다.
+        if exc.code not in (400, 413, 422):
+            raise
+        with db:
+            db.execute("UPDATE pending SET failed=? WHERE rowid=?", (exc.code, index))
+        print("InfluxDB 전송 보류", index, exc.code, flush=True)
+    else:
+        with db:
+            db.execute("DELETE FROM pending WHERE rowid=?", (index,))
+    return True
+
+
+def drain(path):
+    db = sqlite3.connect(path)
+    delay = 1
+    while True:
+        try:
+            if not deliver(db):
+                time.sleep(0.1)
+            delay = 1
+        except (OSError, HTTPException, sqlite3.OperationalError) as exc:
+            print(f"InfluxDB 전송 대기 ({type(exc).__name__}), {delay}초 뒤 재시도", flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, 10)
+
+
 class Collector:
     def __init__(self, path, keys, clock="wall"):
         self.db = sqlite3.connect(path)
         self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS pending (topic TEXT, body TEXT, failed INTEGER);
             CREATE TABLE IF NOT EXISTS verdict (received INTEGER, topic TEXT, code TEXT);
             CREATE TABLE IF NOT EXISTS counters (id TEXT PRIMARY KEY, boot INTEGER, seq INTEGER);
         """)
@@ -60,7 +104,7 @@ class Collector:
             """, dict(received=now, topic=topic, code=code, **evidence,
                       payload_sha256=hashlib.sha256(payload).hexdigest()))
             if code == "ok":
-                write(topic, body)
+                self.db.execute("INSERT INTO pending(topic,body) VALUES (?,?)", (topic, json.dumps(body)))
                 self.db.execute("INSERT OR REPLACE INTO counters VALUES (:id,:boot,:seq)", body)
         if code == "ok":
             self.last[body["id"]] = body["boot"], body["seq"]
@@ -74,6 +118,7 @@ def main():
     keys = {f"{SITE}/{f}/{n}": key(f"{SITE}/{f}/{n}")
             for f in FRIDGES for n in ("pwr", "env", "gt", "det")}
     collector = Collector(state / "gateway.db", keys, os.getenv("CLOCK", "wall"))
+    threading.Thread(target=drain, args=(state / "gateway.db",), daemon=True).start()
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, "gateway", clean_session=False)
     client.username_pw_set("collector", os.environ["MQTT_COLLECTOR"])
 
