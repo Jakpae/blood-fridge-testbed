@@ -20,7 +20,7 @@
 - 게이트웨이 compose의 서비스는 `broker`, `collector`, `influx`, `chrony`다(#22에서 bucket 초기화 `buckets` 추가). 탐지 엔진과 대시보드는 따로 실행한다.
 - 측정값(`tele`)과 탐지 결과(`det/est`, `det/alarm`)는 노드별 HMAC-SHA256으로 서명한다. 온라인 상태(`status`, 접속이 끊길 때의 LWT 포함)는 서명하지 않는 참고용이다.
 - 수신 측은 서명, 재전송(`boot`·`seq`), 신선도를 검사한다.
-- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.1)에 있다.
+- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.2)에 있다.
 
 ## 진행 현황
 
@@ -50,7 +50,7 @@
 | M3 | #49 | 전력 노드 `Ta` 센서로 SHT31(I2C) 지원 | GPT (문서 Gemini) | ✅ 완료 (#52, 하드웨어 문서 #54). 실물 검증은 부품 도착 후 |
 | M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ✅ 완료 (#46) |
 | — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ✅ 완료 (#48) |
-| — | #27 | 규약 v1.2 후보: 늦게 도착한 표본을 `late`로 저장 | Claude + GPT | ❓ 사람 결정 대기 |
+| — | #27 | 규약 v1.2: 늦게 도착한 `tele`(30초~1시간)를 `late`로 저장 | Claude + GPT | 🔄 승인됨. 규약 PR 리뷰 중, 이어서 게이트웨이(GPT)와 평가 도구(Claude) |
 
 ### 남은 merge
 
@@ -59,9 +59,7 @@
 
 ### 사람이 정할 것
 
-- **#27:** 재전송된 표본 중 30초가 지났지만 1시간 이내인 것을 `late`로 저장할지 정한다. 승인하면 규약 v1.2를 만든다.
 - **실험 설계 D1~D8:** [`docs/research/experiment-design.md`](docs/research/experiment-design.md) 7장에 있다. 실물 냉장고 범위, netem 적용 채널, 반복 횟수, 통계 검정 등이다.
-- **#33의 담당 변경:** `network/attacks/`와 `network/impair/`를 Claude로 옮긴다. `interface-change` 라벨이 있으니 승인이 필요하다.
 
 ### 지금까지 확인한 결과
 
@@ -181,7 +179,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 
 | 문서 | 내용 |
 |---|---|
-| [`docs/interfaces.md`](docs/interfaces.md) | 인터페이스 규약 v1.1: 토픽, 메시지 형식, 단위, 서명·검증 순서, 기본 설정 |
+| [`docs/interfaces.md`](docs/interfaces.md) | 인터페이스 규약 v1.2: 토픽, 메시지 형식, 단위, 서명·검증 순서, 기본 설정 |
 | [`docs/research/literature.md`](docs/research/literature.md) | 선행연구 25편과 2026년 냉장설비 공격 사례(출처 구분) |
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
