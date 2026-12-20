@@ -136,12 +136,12 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # �
 
 ```powershell
 # 정답(gt)과 탐지 결과(det)를 비교한다. 에뮬레이터 시각이 미래면 --stop을 직접 지정한다.
-python -m detection evaluate --env-file gateway/.env --start 2026-12-20T00:00:00Z --stop 2026-12-22T00:00:00Z --out eval.csv
+python -m detection evaluate --env-file gateway/influx-secrets/read/.env --start 2026-12-20T00:00:00Z --stop 2026-12-22T00:00:00Z --out eval.csv
 # 측정값을 1분 CSV로 내보낸다 (실측 보정 calibrate --csv의 입력)
-python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
+python -m detection export --env-file gateway/influx-secrets/read/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
 ```
 
-`export`와 `evaluate`는 조회만 합니다. 토큰은 읽기 전용 `INFLUX_READ_TOKEN`을 먼저 쓰고, 없으면 `INFLUX_TOKEN`(관리자 토큰)을 씁니다. 찾는 곳은 `--env-file`과 환경변수입니다. 관리자 토큰을 여러 도구가 함께 쓰지 않도록 읽기 전용 토큰을 권장합니다.
+`export`와 `evaluate`는 조회만 합니다. 토큰은 읽기 전용 `INFLUX_READ_TOKEN`을 먼저 쓰고, 없으면 `INFLUX_TOKEN`(관리자 토큰)을 씁니다. 찾는 곳은 `--env-file`과 환경변수입니다. 게이트웨이 #85 이후에는 `gateway/.env`에 토큰이 없고, 읽기 전용 토큰은 `gateway/influx-secrets/read/.env`에 있습니다. InfluxDB 주소가 기본값(`http://127.0.0.1:8086`)과 다르면 `--influx-url`이나 `INFLUX_URL`로 지정합니다.
 
 `calibrate --csv`는 10분(`GAP_FILL_MIN`)까지의 결측만 메웁니다. `T`·`P`는 선형 보간하고 `W`·`Ta`는 직전 값을 씁니다. 그보다 긴 결측이 있으면 멈추고, 그 구간을 빼고 다시 내보내라고 알립니다. 전력이 몇 시간 끊긴 구간이 평평한 값으로 학습되지 않게 하기 위해서입니다.
 
@@ -157,8 +157,8 @@ python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --o
 - 두 경우 모두 `late_n` 열에 그 분의 `late` 표본 수(pwr + env)를 남깁니다. 두 결과를 비교하면 저장 후 전달이 복원 오차를 얼마나 줄이는지 볼 수 있습니다 (실험 B-06).
 
 ```powershell
-python -m detection export --env-file gateway/.env --start -1d --out with_late.csv
-python -m detection export --env-file gateway/.env --start -1d --exclude-late --out realtime.csv
+python -m detection export --env-file gateway/influx-secrets/read/.env --start -1d --out with_late.csv
+python -m detection export --env-file gateway/influx-secrets/read/.env --start -1d --exclude-late --out realtime.csv
 python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with_late.csv --out restored.csv
 ```
 
