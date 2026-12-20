@@ -60,8 +60,17 @@ v_ 접두사가 붙은 값이다. null은 생략하고 scores 객체는 JSON 문
 received(ms), topic, code 외에 id, boot, seq, ts와 MQTT 원본 바이트의 SHA-256
 (payload_sha256)을 기록한다. 해석할 수 없는 필드는 NULL이며 거부된 메시지의
 필드는 인증되지 않았을 수 있다. 기존 로그는 유지하고 새 열만 NULL로 추가한다. ok만 InfluxDB로 전송하고
-성공한 노드의 마지막 (boot, seq)를 counters에 기록한다. 두 DB는 독립적이다.
-DB 장애 시 수집기는 실패 후 재시작하며 재전달 시점에 신선도 검사를 다시 수행한다.
+판정, counters의 마지막 (boot, seq), pending의 전송 대기 표본을 한 트랜잭션으로
+저장한 뒤 MQTT 수신을 완료한다. 별도 스레드가 순서대로 쓰고 성공하면 대기열에서 지운다.
+DB 중단 중에도 수신은 계속하며 1, 2, 4, 8초 이후 최대 10초 간격으로 재시도한다.
+재시작해도 수신 시점의 판정을 유지한다. 쓰기 직후 중단되면 같은 점을 다시 쓸 수 있다.
+디스크 여유와 `SELECT failed,count(*) FROM pending GROUP BY failed`를 확인한다.
+NULL은 대기 중, -1은 값 변환 실패, 400·413·422는 DB의 형식·크기 오류로 보류된 행이다.
+원인을 해결한 뒤 해당 행의 failed를 NULL로 바꾸면 재시도한다.
+
+Compose의 buckets 서비스가 기존 볼륨에서도 gt 버킷을 확인하고 없으면 생성한다.
+새 gt/tele은 gt 버킷의 tele measurement에만 쓴다. 과거 tele 데이터는 자동 이전하지 않는다.
+평가용 계정에만 gt 읽기를 허용하고 대시보드에는 tele 전용 읽기 토큰을 부여한다.
 
 ```sh
 docker compose exec collector python -c "import sqlite3; print(sqlite3.connect('state/gateway.db').execute('select code,count(*) from verdict group by code').fetchall())"
@@ -85,3 +94,7 @@ MQTT_HOST도 같은 값으로 설정한다. 발행기는 10초 간격으로 env 
 통합 테스트는 양쪽 포트에서 det의 구독·발행 권한을 확인하고 새 env 표본을
 발행해 같은 밀리초의 온도를 DB에서 조회한다. UDP 123의 NTP 응답과 시각도 검사한다. 테스트용 boot는 state/test_boot_{fridge}에
 보존된다. 동일 ID의 에뮬레이터와 카운터가 충돌하지 않도록 별도 실험 환경에서 실행한다.
+
+전용 테스트 프로젝트에서만 LIVE와 LIVE_OUTAGE를 모두 1로 설정하고 같은 Compose
+프로젝트 이름으로 `python -m pytest -q`를 실행한다. gt 표본을 두 버킷에서 대조하고
+InfluxDB를 실제로 중지한 동안 보낸 네 표본을 31초 이상 지난 뒤 재기동해 모두 조회한다.

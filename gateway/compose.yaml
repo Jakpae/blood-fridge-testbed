@@ -27,6 +27,20 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  buckets:
+    image: influxdb:2.7.11
+    environment:
+      INFLUX_HOST: http://influx:8086
+      INFLUX_ORG: bft
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?}
+    depends_on:
+      influx:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        influx bucket list --name gt >/dev/null 2>&1 || influx bucket create --name gt
+    restart: on-failure
   collector:
     build:
       context: .
@@ -38,8 +52,8 @@ services:
     depends_on:
       broker:
         condition: service_started
-      influx:
-        condition: service_healthy
+      buckets:
+        condition: service_completed_successfully
     volumes:
       - collector-state:/app/state
     restart: on-failure

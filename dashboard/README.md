@@ -1,0 +1,103 @@
+# `dashboard/` — 실시간 모니터링 대시보드 및 경보 알림
+
+혈액 냉장고 센서 위변조 탐지·복원 테스트베드(이슈 #7)의 실시간 시각화 대시보드와 경보 알림 브리지이다.
+기준 규약은 [`docs/interfaces.md`](../docs/interfaces.md)(v1.1)을 따르며, **정답 데이터(`gt` 버킷 및 `gt/#` 토픽)는 일절 조회·표시하지 않는다.**
+
+## 1. 구현 방식 선택: Grafana 프로비저닝 + 경량 브리지
+
+직접 웹 앱을 새로 작성하는 대신 **Grafana 코드형 프로비저닝(`datasources.yaml` + `blood-fridge-overview.json`) + Python 경량 브리지(`exporter.py`, `notifier.py`)**를 선택했다.
+
+- **코드로 재현 가능한 대시보드**: 데이터소스와 대시보드 JSON을 git으로 버전 관리해 `docker compose up`만으로 동일 화면을 즉시 복원한다.
+- **InfluxDB 2(Flux) 네이티브 연동**: 게이트웨이 수집기(`gateway/collector/main.py`)가 `tele` 버킷에 적재하는 `tele`, `est`, `alarm` 측정값을 별도 API 서버 없이 바로 질의한다.
+- **역할 분리**: InfluxDB에 저장되지 않는 **MQTT `status`(retain/LWT)**와 **게이트웨이 SQLite `verdict` 테이블**만 경량 Python 브리지(`bridge`, 읽기 전용)가 Prometheus `/metrics`로 노출하고, `det/alarm` `start` 이벤트 알림(텔레그램·이메일)을 함께 담당한다.
+
+```mermaid
+flowchart LR
+    INFLUX["InfluxDB 2 (gateway)<br/>bucket: tele (읽기 전용 토큰)<br/>※ gt 버킷 접근 불가"] -->|Flux| GRAFANA["Grafana (:3000)<br/>프로비저닝 대시보드"]
+    SQLITE["collector-state 볼륨<br/>gateway.db (verdict, :ro)"] -->|읽기 전용| BRIDGE["dashboard bridge (:9108)<br/>exporter.py + notifier.py"]
+    BROKER["Mosquitto (gateway)<br/>pwr/env/det status · det/alarm<br/>※ gt/# 구독 금지"] --> BRIDGE
+    BRIDGE -->|/metrics| PROM["Prometheus"] --> GRAFANA
+    BRIDGE -->|det/alarm start| ALERT["Telegram Bot / Email SMTP"]
+```
+
+## 2. 대시보드 패널 구성 (`blood-fridge-overview.json`)
+
+아이디어톤 데모(`기존 모니터 vs 제안 시스템`) 콘셉트를 이어받아 상단에 비교 카드를 두고, 냉장고 변수(`$site`, `$fridge`)로 설비를 전환한다.
+
+| 패널 | 데이터소스 | 조회 대상 (`docs/interfaces.md`) | 설명 |
+| --- | --- | --- | --- |
+| **기존 모니터 · 표시 온도 (`T_rep`)** | InfluxDB (`tele`) | `_measurement="est"`, `v_T_rep` | 냉장고 화면 표시 온도(조작 가능) |
+| **제안 시스템 · 복원 온도 (`T_est`)** | InfluxDB (`tele`) | `_measurement="est"`, `v_T_est` | 전력 열모델·가상센서 복원 온도 |
+| **위변조 경보 상태 / 운전 상태** | InfluxDB (`tele`) | `_measurement="est"`, `v_alarm`, `v_state` | 현재 경보 여부 및 `idle`/`cool`/`defrost` |
+| **표시 온도(`T_rep`) vs 복원 온도(`T_est`) 겹쳐 보기** | InfluxDB (`tele`) | `v_T_rep`, `v_T_est` (`+1m range` + `timeShift -1m`) + `alarm` 주석 | 1~6°C 안전 범위 띠 + `ts = bin_ts + 60s` 시각·조회 경계 보정 + 경보 주석 |
+| **경보 구간 및 운전 상태 타임라인** | InfluxDB (`tele`) | `v_alarm`, `v_state` (`+1m range` + `timeShift -1m`) | 경보 활성 구간과 운전 상태 전환 시각화 |
+| **독립 계측 전력 (`W`) 및 외기 온도 (`Ta`)** | InfluxDB (`tele`) | `_measurement="tele"`, `id=".../pwr"`, `v_W`, `v_Ta` | 대역 외 신뢰 채널의 소비 전력과 외기 온도 |
+| **경보 이벤트 목록 (`det/alarm`)** | InfluxDB (`tele`) | `_measurement="alarm"`, `v_event`, `v_module`, `v_sensors`, `v_onset_ts`, `v_T_rep`, `v_T_est` (`timeShift -1m`) | 경보 시작·종료(구간 시각 기준), 원인 센서, 추정 시작 시각 |
+| **노드 `online` 상태** | Prometheus | `bft_node_online{node=~"pwr|env|det"}` | MQTT retain + LWT 기반 온라인 상태(`gt` 제외) |
+| **게이트웨이 판정 (`verdict`) 개수 및 거부 추이** | Prometheus | `bft_verdict_total` | `ok`, `replay`, `auth_fail`, `id_mismatch`, `stale`, `future`, `malformed`, `unknown_node` 누적·추이 |
+
+## 3. 실행 방법
+
+### 3.1 사전 조건: `gateway/` 기동 및 `tele` 읽기 전용 토큰 발급
+
+`gateway/`가 먼저 실행되어 있어야 한다(`gateway/README.md` 참고). 그다음 **관리자 토큰 대신 `tele` 버킷 읽기 전용 토큰**을 발급한다.
+
+```sh
+# gateway/.env의 INFLUX_TOKEN을 사용해 tele 전용 읽기 토큰 생성 (gt 버킷 권한 없음)
+INFLUX_TOKEN=<gateway_admin_token> sh dashboard/tools/create_tele_ro_token.sh
+```
+
+### 3.2 환경변수 설정 및 대시보드 기동
+
+```sh
+cd dashboard
+cp .env.example .env
+# .env에 GF_ADMIN_PASSWORD, INFLUX_TELE_READ_TOKEN(위에서 발급한 읽기 전용 토큰),
+# MQTT 접속 정보, (선택) TELEGRAM_* 또는 SMTP_* 값을 채운다.
+docker compose up --build -d
+```
+
+- Grafana 접속: `http://127.0.0.1:3000` → 폴더 **Blood Fridge Testbed** → **혈액 냉장고 위변조 탐지·복원 실시간 대시보드**
+- 브리지 메트릭 확인: `docker compose exec bridge python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9108/metrics').read().decode())"`
+
+### 3.3 에뮬레이터(#14) + 탐지기(#17)로 데이터 생성
+
+하드웨어 없이 전체 파이프라인을 확인할 때는 각 폴더의 README에 따라 에뮬레이터와 탐지기를 실행한다.
+
+- 에뮬레이터: `emulator/README.md` (PR #14)
+- 실시간 탐지 엔진: `detection/README.md` (PR #17)
+
+### 3.4 알림 단독 점검 (하드웨어·브로커 없이 실행)
+
+```powershell
+# 저장소 루트에서 실행 (서명 키 없이 시험할 때는 NOTIFY_ALLOW_UNSIGNED=1 명시 필요)
+pip install -r dashboard/requirements.txt
+$env:NOTIFY_ALLOW_UNSIGNED = "1"
+python -m dashboard test-alert
+```
+
+`TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` 또는 `SMTP_*`가 설정되어 있으면 실제 경보 메시지를 전송하고, 비어 있으면 표준 출력으로 경보 본문을 출력한다.
+
+## 4. 테스트
+
+```powershell
+pip install -r dashboard/requirements.txt pytest ruff
+ruff check --select E9,F63,F7,F82 dashboard
+python -m pytest dashboard/tests -q
+```
+
+| 테스트 파일 | 검증 내용 |
+| --- | --- |
+| `tests/test_provisioning.py` | `datasources.yaml`의 `tele` 읽기 전용 토큰 사용, `dashboards.yaml`·`blood-fridge-overview.json` 필수 패널·1~6°C 임계값·`est`/`alarm` `+1m` 조회 경계 및 `timeShift(-1m)` 보정, **모든 쿼리에서 `gt` 버킷·토픽 완전 배제**, `compose.yaml`의 `collector-state` 읽기 전용 마운트 및 `bridge-state` 영속 볼륨 |
+| `tests/test_exporter.py` | `StatusStore`의 `pwr`/`env`/`det` 온라인·LWT 상태 갱신 및 `gt/status` 차단, SQLite `verdict` 읽기 전용 집계, `/metrics`·`/healthz` HTTP 응답 |
+| `tests/test_notifier.py` | `det/alarm` 규약 v1.1 순서 검증(`malformed`/`unknown_node` fail-closed/`id_mismatch`/`auth_fail`/`replay`/5분 `stale`/`future`), `NOTIFY_ALLOW_UNSIGNED=1` 시험 플래그·경고 로그, `ALARM_STATE_PATH` 재시작 간 `(boot, seq)` 디스크 영속화, 채널별 전송 실패 격리(`sent`/`send_failed`·토큰 비노출 로그) 및 `on_message` 예외 보호 |
+
+## 5. 스크린샷
+
+PR #14(에뮬레이터), PR #17(실시간 탐지 엔진), PR #22(게이트웨이 `gt` 버킷 분리)가 `main`에 병합된 뒤 전체 파이프라인을 연동 실행한 실시간 화면 스크린샷을 이 절에 추가한다.
+
+## 6. 알려진 한계 및 후속 요청
+
+- **게이트웨이 MQTT ACL 계정 필요**: 현재 `gateway/broker/policy.py`에는 `dashboard` 전용 읽기 계정이 정의되어 있지 않습니다. 대시보드 측은 계정 이름 `dashboard`와 환경변수 `MQTT_DASHBOARD`를 가정해 `.env.example`에 반영해 두었으며, `gateway/` 담당자(GPT)가 `bft/v1/{site}/{fridge}/{pwr,env,det}/status`와 `det/alarm`만 구독 가능한 `dashboard` 계정(`gt/#` 제외)을 추가하면 바로 연동됩니다.
+- **알림 무결성 정책 (fail-closed + 5분 stale 제한 + 재시작 영속 카운터)**: `det/alarm` 알림기는 `gateway/collector/integrity.py`의 `verify()` 규칙(`docs/interfaces.md` v1.1 순서)을 따릅니다. `BFT_KEY_*_DET` 키가 없으면 기본적으로 `unknown_node`로 거부하며, 서명 없는 시험 수신은 `NOTIFY_ALLOW_UNSIGNED=1`을 명시적으로 켠 경우에만 허용(시작 시 경고 로그 출력)합니다. 발행 후 5분(`ALARM_MAX_AGE_MS=300000`)이 지난 오래된 경보는 `stale`로 거부하며, 마지막으로 통과한 `(boot, seq)`를 `ALARM_STATE_PATH`(Docker `bridge-state` 볼륨)에 원자적으로 저장해 브리지 재시작 직후 브로커 QoS 1 재전달이나 재전송으로 중복 알림이 나가지 않도록 막습니다.
+- **전송 실패 시 재시도하지 않음 (최대 한 번 전달, at-most-once)**: 중복 알림 방지를 우선하기 위해 검증 통과 직후(외부 전송 전) `(boot, seq)` 상태를 먼저 저장합니다. 텔레그램과 메일 전송은 각각 독립된 예외 처리로 격리되어 한 채널이 실패해도 다른 채널은 정상 발송되지만, 설정된 모든 채널이 네트워크·외부 서버 오류로 실패(`send_failed`)한 경우에도 재시도하지 않으며 이후 브로커 재전달 메시지도 `replay`로 거부됩니다.
