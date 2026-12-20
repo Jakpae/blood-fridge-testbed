@@ -360,10 +360,12 @@ class AlarmNotifier:
         subject: str,
         text: str,
         now_ms: int,
-    ) -> None:
+        attempts: int = 1,
+        next_retry_ms: int | None = None,
+    ) -> tuple[str, int, int, str]:
         key = (str(body["id"]), int(body["boot"]), int(body["seq"]), channel)
         if any(_item_key(existing) == key for existing in self._queue):
-            return
+            return key
         created_ms = int(body.get("ts", now_ms))
         item = {
             "id": key[0],
@@ -373,9 +375,9 @@ class AlarmNotifier:
             "channel": channel,
             "subject": subject,
             "text": text,
-            "attempts": 1,
+            "attempts": attempts,
             "created_ms": created_ms,
-            "next_retry_ms": now_ms + self._backoff_ms(1),
+            "next_retry_ms": now_ms + self._backoff_ms(attempts) if next_retry_ms is None else next_retry_ms,
         }
         self._queue.append(item)
         if len(self._queue) > MAX_QUEUE_ITEMS:
@@ -386,6 +388,7 @@ class AlarmNotifier:
                 f"boot={dropped['boot']} seq={dropped['seq']}",
                 flush=True,
             )
+        return key
 
     def pending_retries(self) -> int:
         with self._lock:
@@ -394,6 +397,11 @@ class AlarmNotifier:
     def handle_mqtt(self, topic: str, payload: bytes, *, now_ms: int | None = None) -> str:
         now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
         verifiers = self.cfg.det_verifiers
+        channels = [ch for ch in ("telegram", "email") if self._channel_configured(ch)]
+        subject = ""
+        text = ""
+        channel_keys: dict[str, tuple[str, int, int, str]] = {}
+
         with self._lock:
             code, body = verify_alarm_envelope(
                 topic,
@@ -409,37 +417,64 @@ class AlarmNotifier:
                 print(f"[alarm] 거부 ({code}): {topic}", flush=True)
                 return code
 
+            if body["v"].get("event") != "start":
+                self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
+                _save_alarm_state(self.cfg.alarm_state_path, self._last)
+                return "ignored_non_start"
+
+            subject, text = format_alarm_message(body)
+            if not channels:
+                self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
+                _save_alarm_state(self.cfg.alarm_state_path, self._last)
+                print(f"[alarm] 전송 채널 미설정 (로그 출력):\n{text}", flush=True)
+                return "logged"
+
+            # (a) Write-ahead: 전송 전에 설정된 모든 채널을 먼저 대기열에 기록(next_retry_ms = now)한다.
+            for ch in channels:
+                key = self._enqueue_failure_unlocked(
+                    body=body,
+                    channel=ch,
+                    subject=subject,
+                    text=text,
+                    now_ms=now,
+                    attempts=0,
+                    next_retry_ms=now,
+                )
+                channel_keys[ch] = key
+                self._in_flight.add(key)
+            _save_retry_queue(self._queue_path, self._queue)
+
+            # (b) 대기열 저장이 끝난 뒤에만 재전송 방지 카운터(_last)를 저장한다.
             self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
             _save_alarm_state(self.cfg.alarm_state_path, self._last)
 
-        if body["v"].get("event") != "start":
-            return "ignored_non_start"
-
-        subject, text = format_alarm_message(body)
-        channels = [ch for ch in ("telegram", "email") if self._channel_configured(ch)]
-        if not channels:
-            print(f"[alarm] 전송 채널 미설정 (로그 출력):\n{text}", flush=True)
-            return "logged"
-
+        # 잠금 밖에서 채널별 전송 수행 (in_flight 보호로 재시도 스레드와 중복 전송 방지)
         succeeded = 0
-        failed_channels: list[str] = []
+        outcomes: dict[tuple[str, int, int, str], bool] = {}
         for ch in channels:
-            if self._send_channel(ch, subject, text):
+            ok = self._send_channel(ch, subject, text)
+            outcomes[channel_keys[ch]] = ok
+            if ok:
                 succeeded += 1
-            else:
-                failed_channels.append(ch)
 
-        if failed_channels:
-            with self._lock:
-                for ch in failed_channels:
-                    self._enqueue_failure_unlocked(
-                        body=body,
-                        channel=ch,
-                        subject=subject,
-                        text=text,
-                        now_ms=now,
-                    )
-                _save_retry_queue(self._queue_path, self._queue)
+        # (c) 전송 성공 채널의 대기열 항목은 제거하고, 실패 채널은 백오프를 갱신한다.
+        with self._lock:
+            next_queue: list[dict] = []
+            for item in self._queue:
+                key = _item_key(item)
+                if key not in outcomes:
+                    next_queue.append(item)
+                    continue
+                if not outcomes[key]:
+                    updated = dict(item)
+                    new_attempts = max(1, item["attempts"] + 1)
+                    updated["attempts"] = new_attempts
+                    updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
+                    next_queue.append(updated)
+            self._queue = next_queue
+            for key in outcomes:
+                self._in_flight.discard(key)
+            _save_retry_queue(self._queue_path, self._queue)
 
         if succeeded == 0:
             return "send_failed"

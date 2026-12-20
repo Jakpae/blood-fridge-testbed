@@ -576,3 +576,80 @@ def test_corrupted_retry_queue_recovers_cleanly(tmp_path):
     })
     notifier = AlarmNotifier(cfg)
     assert notifier.pending_retries() == 0
+
+
+def test_write_ahead_survives_crash_during_send_and_resends_on_restart(tmp_path, monkeypatch):
+    """write-ahead 순서(대기열→_last→성공 채널 삭제)를 지키며, 전송 도중 종료 후 재시작 시 재전송된다."""
+    import dashboard.notifier as notifier_mod
+
+    state_file = tmp_path / "state" / "alarm_state.json"
+    queue_file = tmp_path / "state" / "alarm_retry_queue.json"
+    env = {
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_RETRY_BASE_S": "10",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    }
+    write_order = []
+    orig_save_queue = notifier_mod._save_retry_queue
+    orig_save_state = notifier_mod._save_alarm_state
+
+    def spy_save_queue(path, queue):
+        write_order.append(("queue", len(queue)))
+        return orig_save_queue(path, queue)
+
+    def spy_save_state(path, state):
+        write_order.append(("state", len(state)))
+        return orig_save_state(path, state)
+
+    monkeypatch.setattr(notifier_mod, "_save_retry_queue", spy_save_queue)
+    monkeypatch.setattr(notifier_mod, "_save_alarm_state", spy_save_state)
+
+    class SimulatedCrash(BaseException):
+        pass
+
+    def crash_during_tg(tok, cid, txt):
+        # 전송 시점에 이미 대기열과 _last가 모두 디스크에 기록되어 있어야 한다.
+        assert queue_file.exists() and state_file.exists()
+        raise SimulatedCrash("killed mid-send")
+
+    notifier1 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=crash_during_tg,
+        email_sender=lambda c, subj, txt: None,
+    )
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    msg = _signed_alarm(event="start", boot=1, seq=9, ts=NOW_MS)
+
+    try:
+        notifier1.handle_mqtt(topic, msg, now_ms=NOW_MS)
+        raise AssertionError("SimulatedCrash가 발생해야 합니다.")
+    except SimulatedCrash:
+        pass
+
+    # 저장 순서 확인: (a) 대기열 선저장(2채널) → (b) _last 저장
+    assert write_order[:2] == [("queue", 2), ("state", 1)]
+    persisted = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert {item["channel"] for item in persisted} == {"telegram", "email"}
+    assert all(item["next_retry_ms"] == NOW_MS for item in persisted)
+
+    # 재시작 모사: 브로커 재전달은 replay로 차단되고, 대기열에 남은 2채널이 즉시 재전송된다.
+    sent_tg = []
+    sent_mail = []
+    notifier2 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    assert notifier2.pending_retries() == 2
+    assert notifier2.handle_mqtt(topic, msg, now_ms=NOW_MS + 1_000) == "replay"
+    assert notifier2.process_retry_queue(now_ms=NOW_MS + 1_000) == {"sent": 2, "retried": 0, "dropped": 0}
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+    assert notifier2.pending_retries() == 0
