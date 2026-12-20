@@ -50,7 +50,7 @@ python -m emulator --keys-file .env --speed 0 --duration-min 400 --attack offset
 | `--grace-ms` | 15000 | 구간을 닫기 전에 늦은 메시지를 기다리는 시간. wall 모드에서 25000 이상이면 det/est가 stale이 될 수 있어 경고한다 |
 | `--stall-s` | 10 | message 모드: 노드별 진행 시각 중 **가장 늦은 노드**를 기준으로 구간을 닫는다. 한 노드의 메시지가 이만큼(초) 안 오면 멈춘 것으로 보고 빼고 닫는다 (그 노드 값은 결측) |
 | `--stall-ms` | 1800000 | message 모드: 노드 간 메시지 시각 차이가 이만큼 벌어지면 무조건 닫는다 (메모리 상한) |
-| `--idle-close-s` | 30 | message 모드: 메시지가 이만큼 끊기면 남은 구간을 닫는다 (유한 재생의 마지막 분). 종료할 때도 남은 구간을 닫는다 |
+| `--idle-close-s` | 30 | message 모드: 메시지가 이만큼 끊기면 남은 구간을 닫는다 (유한 재생의 마지막 분). 종료할 때도 남은 구간을 닫는다. wall 모드는 종료할 때 이미 끝나고 grace가 지난 구간만 닫고, 진행 중인 분은 버린다 (미래 시각 발행 방지) |
 | `--keys-file` | — | `BFT_KEY_*` (pwr, env는 검증용, det는 서명용) |
 | `--auth-file` | — | MQTT 계정. `MQTT_FR01_DET`(계정 `fr01-det`)를 먼저 찾고, 없으면 `MQTT_DET`(계정 `det`) |
 | `--max-minutes` | — | 이 분 수를 처리하면 끝낸다 (테스트용) |

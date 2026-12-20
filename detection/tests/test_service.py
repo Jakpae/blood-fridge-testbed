@@ -175,3 +175,63 @@ def test_counters_survive_restart(art, tmp_path):
     for m in tele[24:]:
         again.on_message(*m)
     assert again.verdicts["ok"] == len(tele) - 24
+
+
+# ---------------------------------------------------------------- wall 모드 종료 (#17 재리뷰)
+def _ts(payload) -> int:
+    return json.loads(json.loads(payload)["body"])["ts"]
+
+
+def _wall_service(art, ks, out, clock):
+    keys = {i: ks.get(i) for i in IDS[:2]}
+    return DetectorService(art, "lab01", "fr01", keys, Signer(IDS[3], ks.get(IDS[3]), 1),
+                           publish=lambda t, p, r: out.append((t, p)), clock="wall", log=None,
+                           now_ms=lambda: clock["now"])
+
+
+def _det_verdicts(ks, out, now_ms):
+    det_keys = {IDS[3]: ks.get(IDS[3])}
+    last, codes = {}, []
+    for t, p in out:
+        code, body = verify(t, p, det_keys, last, now_ms=now_ms, clock="wall")
+        codes.append(code)
+        if body:
+            last[body["id"]] = (body["boot"], body["seq"])
+    return codes
+
+
+def test_wall_finish_does_not_publish_unfinished_minute(art, tmp_path):
+    """분 시작 후 0·10·20초 표본을 25초에 받고 끝내면, 그 분은 발행하지 않는다 (미래 시각 future 방지)."""
+    ks, tele = _messages(tmp_path, n_min=2)
+    clock = {"now": T0}
+    out = []
+    svc = _wall_service(art, ks, out, clock)
+    for m in tele:
+        if _ts(m[1]) < T0 + 60_000 + 30_000:        # 0분 전체 + 1분의 0·10·20초
+            clock["now"] = _ts(m[1]) + 1_000
+            svc.on_message(*m)
+    clock["now"] = T0 + 60_000 + 25_000
+    svc.tick()
+    svc.finish()
+    est = [p for t, p in out if t.endswith("/det/est")]
+    assert [_ts(p) for p in est] == [T0 + 60_000]     # 0분만 (구간 끝 = 1분 00초)
+    assert all(_ts(p) <= clock["now"] for _, p in out)
+    assert set(_det_verdicts(ks, out, clock["now"])) == {"ok"}
+
+
+def test_wall_finish_after_grace_publishes_minute(art, tmp_path):
+    """같은 표본이라도 다음 분 15초(grace)가 지난 뒤에 끝내면 그 분을 정상 마감한다."""
+    ks, tele = _messages(tmp_path, n_min=2)
+    clock = {"now": T0}
+    out = []
+    svc = _wall_service(art, ks, out, clock)
+    for m in tele:
+        if _ts(m[1]) < T0 + 60_000 + 30_000:
+            clock["now"] = _ts(m[1]) + 1_000
+            svc.on_message(*m)
+    clock["now"] = T0 + 120_000 + 15_000
+    svc.finish()
+    est = [p for t, p in out if t.endswith("/det/est")]
+    assert [_ts(p) for p in est] == [T0 + 60_000, T0 + 120_000]
+    assert set(_det_verdicts(ks, out, clock["now"])) <= {"ok", "stale"}   # 0분 est는 늦게 검증하면 stale일 수 있음
+    assert "future" not in _det_verdicts(ks, out, clock["now"])

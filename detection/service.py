@@ -181,9 +181,16 @@ class DetectorService:
                 self._close(self.watermark())   # 멈춘 노드를 빼고 닫을 수 있게 되었는지
 
     def finish(self):
-        """종료 시 남은 구간을 모두 닫는다."""
+        """종료 시 남은 구간을 닫는다.
+
+        message 시계(유한 재생)는 남은 구간을 모두 닫는다.
+        wall 시계는 지금 닫을 수 있는 구간(분이 끝나고 grace가 지난 구간)만 닫는다. 아직 끝나지 않은 분까지 닫으면
+        구간 끝 시각(ts = bin_ts + 60초)이 미래가 되어 게이트웨이가 future로 거부하고, 일부 표본만으로 추정하게 된다 (#17 리뷰)."""
         with self._lock:
-            self._emit(self.binner.flush())
+            if self.clock == "wall":
+                self._close(self._now())
+            else:
+                self._emit(self.binner.flush())
 
     def _load_last(self) -> dict:
         if self.last_path and self.last_path.exists():
