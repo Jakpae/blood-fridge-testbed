@@ -1,0 +1,193 @@
+"""가상 냉장고 재생기: 1분 단위 시나리오를 10초마다 규약대로 발행한다.
+
+- 한 분(minute) 안의 10초 메시지 6개는 그 분의 시뮬레이션 값을 그대로 쓴다.
+  그래서 탐지기가 UTC 1분 단위로 평균을 내면 simulation/의 1분 값과 같아진다(반올림 오차만 남는다).
+- ts는 10초 평균 구간의 **시작 시각**이다. 그래야 각 메시지가 자기 분(minute) 구간에 들어간다.
+- V, I, PF, Wh는 simulation/에 없는 값이라 W에서 만든 합성값이다 (탐지에는 W만 쓴다).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from ._simlib import tsat_r134a
+from .envelope import clean_values, node_id, seal, topic
+from .keys import KeyStore
+from .state import BootCounter
+
+FW_VERSION = "emu-0.1.0"
+TELE_PERIOD_S = 10
+TICKS_PER_MIN = 60 // TELE_PERIOD_S
+NODES = ("pwr", "env", "gt")
+
+
+@dataclass
+class Outgoing:
+    topic: str
+    payload: bytes
+    qos: int = 1
+    retain: bool = False
+
+
+@dataclass
+class NodeState:
+    nid: str
+    key: bytes
+    boot: int
+    seq: int = 0
+
+    def seal(self, ts_ms: int, values: dict) -> bytes:
+        payload = seal(self.key, self.nid, self.boot, self.seq, ts_ms, values)
+        self.seq += 1
+        return payload
+
+
+@dataclass
+class VirtualFridge:
+    site: str
+    fridge: str
+    df: pd.DataFrame           # build_scenario() 결과
+    keys: KeyStore
+    boots: BootCounter
+    publish_gt: bool = True
+    seed: int = 0
+    nodes: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        names = NODES if self.publish_gt else NODES[:2]
+        for n in names:
+            nid = node_id(self.site, self.fridge, n)
+            self.nodes[n] = NodeState(nid, self.keys.get(nid), self.boots.next(nid))
+        self._wh = 0.0
+        self._rng = np.random.default_rng(self.seed + 99)
+        # 열 단위 배열로 미리 꺼내 둔다 (매 틱 DataFrame 접근을 피함)
+        d = self.df
+        self._T_rep = d["T_rep"].to_numpy(float)
+        self._P_rep = d["P_rep"].to_numpy(float)
+        self._W = d["W"].to_numpy(float)
+        self._Ta = d["Ta"].to_numpy(float)
+        self._u = d["u"].to_numpy(int)
+        self._d = d["d"].to_numpy(int)
+        self._T_true = d["T_true"].to_numpy(float)
+        self._door = d["door"].to_numpy(float)
+        self._attack = d["attack"].to_numpy(object)
+
+    @property
+    def n_ticks(self) -> int:
+        return len(self.df) * TICKS_PER_MIN
+
+    def status_topic(self, n: str) -> str:
+        return topic(self.site, self.fridge, n, "status")
+
+    def status_payload(self, online: bool, speed: float) -> bytes:
+        msg = {"online": online}
+        if online:
+            msg.update({"fw": FW_VERSION, "sync": True, "speed": speed})
+        return json.dumps(msg, separators=(",", ":")).encode()
+
+    def _electrical(self, i: int) -> dict:
+        W = self._W[i]
+        if self._d[i]:
+            pf = 0.98          # 제상 히터(저항 부하)
+        elif self._u[i]:
+            pf = 0.85          # 컴프레서(유도 부하)
+        else:
+            pf = 0.60          # 대기(팬·제어기)
+        V = 220.0 + self._rng.normal(0, 0.8)
+        self._wh += W * TELE_PERIOD_S / 3600.0
+        return {"W": round(float(W), 1), "V": round(float(V), 1), "I": round(float(W / (V * pf)), 3),
+                "PF": pf, "Wh": round(self._wh, 1), "Ta": round(float(self._Ta[i]), 2)}
+
+    def tick(self, k: int, ts_ms: int) -> list[Outgoing]:
+        """k번째 10초 틱의 메시지들."""
+        i = k // TICKS_PER_MIN
+        out = []
+        pwr = self.nodes["pwr"]
+        out.append(Outgoing(topic(self.site, self.fridge, "pwr", "tele"), pwr.seal(ts_ms, self._electrical(i))))
+
+        P = self._P_rep[i]
+        env_v = clean_values({
+            "T": round(float(self._T_rep[i]), 2) if not np.isnan(self._T_rep[i]) else None,
+            "Te": round(float(tsat_r134a(P)), 2) if not np.isnan(P) else None,
+            "P": round(float(P) * 100.0, 1) if not np.isnan(P) else None,   # bar → kPa
+        })
+        env = self.nodes["env"]
+        out.append(Outgoing(topic(self.site, self.fridge, "env", "tele"), env.seal(ts_ms, env_v)))
+
+        if "gt" in self.nodes:
+            gt_v = {"T_true": round(float(self._T_true[i]), 2), "door": int(self._door[i] > 0),
+                    "attack": self._attack[i]}
+            out.append(Outgoing(topic(self.site, self.fridge, "gt", "tele"), self.nodes["gt"].seal(ts_ms, gt_v)))
+        return out
+
+
+class Clock:
+    """시뮬레이션 시각 → 벽시계 대기. speed=0이면 기다리지 않는다.
+
+    wall=True(실시간 재생)면 실행 시작 시각이 아니라 실제 UTC 시각에 맞춘다. 표본의 ts(구간 시작)가
+    벽시계와 같아야 게이트웨이의 stale/future 검사를 통과하기 때문이다. 이미 late_s초 넘게 지난 표본은
+    늦게 보내지 않고 건너뛴다 (wait_until이 False). 실물 센서도 늦게 켜지면 그 구간은 비어 있다.
+    """
+
+    def __init__(self, t0_ms: int, speed: float, sleep=time.sleep, now=time.monotonic,
+                 wall: bool = False, epoch=time.time, late_s: float = 5.0):
+        self.t0_ms, self.speed = t0_ms, speed
+        self._sleep, self._now = sleep, now
+        self._wall0 = now()
+        self.wall, self._epoch, self.late_s = wall, epoch, late_s
+        self.skipped = 0
+
+    def wait_until(self, sim_ms: int) -> bool:
+        if self.wall:
+            dt = sim_ms / 1000.0 - self._epoch()
+            if dt < -self.late_s:
+                self.skipped += 1
+                return False
+            if dt > 0:
+                self._sleep(dt)
+            return True
+        if self.speed <= 0:
+            return True
+        target = self._wall0 + (sim_ms - self.t0_ms) / 1000.0 / self.speed
+        dt = target - self._now()
+        if dt > 0:
+            self._sleep(dt)
+        return True
+
+
+def run(fridges: list[VirtualFridge], publisher, t0_ms: int, speed: float, log=sys.stderr,
+        clock: Clock | None = None) -> int:
+    """모든 냉장고를 같은 시계로 재생한다. 보낸 메시지 수를 돌려준다."""
+    clock = clock or Clock(t0_ms, speed)
+    for f in fridges:
+        for n in f.nodes:
+            publisher.publish(Outgoing(f.status_topic(n), f.status_payload(True, speed), retain=True))
+    n_ticks = min(f.n_ticks for f in fridges)
+    sent = 0
+    try:
+        for k in range(n_ticks):
+            ts_ms = t0_ms + k * TELE_PERIOD_S * 1000
+            if not clock.wait_until(ts_ms):
+                continue
+            for f in fridges:
+                for msg in f.tick(k, ts_ms):
+                    publisher.publish(msg)
+                    sent += 1
+            if speed <= 0 and k % TICKS_PER_MIN == TICKS_PER_MIN - 1 and hasattr(publisher, "sync"):
+                # 최대 속도: 시뮬레이션 1분마다 브로커 수신 확인을 기다린다. 노드별 연결이 서로 몇 분씩
+                # 앞서 나가지 않게 하고(수신 측 1분 집계), 브로커 대기열이 넘치지 않게 한다.
+                publisher.sync()
+            if log and k % (TICKS_PER_MIN * 60) == 0:
+                minute = k // TICKS_PER_MIN
+                print(f"[emulator] {minute // 60:>4d}시간째, 보낸 메시지 {sent}", file=log, flush=True)
+    finally:
+        for f in fridges:
+            for n in f.nodes:
+                publisher.publish(Outgoing(f.status_topic(n), f.status_payload(False, speed), retain=True))
+        publisher.flush()
+    return sent

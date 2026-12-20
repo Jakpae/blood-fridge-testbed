@@ -27,3 +27,6 @@ data/raw/
 Thumbs.db
 desktop.ini
 ~$*
+
+# Emulator local state
+emulator/.state/
