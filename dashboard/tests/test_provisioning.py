@@ -114,6 +114,23 @@ def test_overview_dashboard_required_panels_and_no_gt_references():
     for expr in prom_exprs:
         assert "gt" not in expr
 
+    # verdict 패널(id 10, 11)이 late를 거부(빨강)가 아닌 수용 계열 별도 색(blue)으로 구분하는지 확인
+    verdict_bar = next(p for p in panels if p["id"] == 10)
+    bar_colors = {
+        ov["matcher"]["options"]: ov["properties"][0]["value"]["fixedColor"]
+        for ov in verdict_bar["fieldConfig"]["overrides"]
+    }
+    assert bar_colors["ok"] == "green"
+    assert bar_colors["late"] == "blue"
+    assert bar_colors["late"] not in {"red", "dark-red"}
+
+    verdict_trend = next(p for p in panels if p["id"] == 11)
+    trend_colors = {
+        ov["matcher"]["options"]: ov["properties"][0]["value"]["fixedColor"]
+        for ov in verdict_trend["fieldConfig"]["overrides"]
+    }
+    assert trend_colors["late"] == "blue"
+
 
 def test_compose_mounts_collector_state_readonly_and_uses_tele_token():
     data = yaml.safe_load(COMPOSE_YAML.read_text(encoding="utf-8"))
