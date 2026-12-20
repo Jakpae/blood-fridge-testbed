@@ -1,0 +1,95 @@
+"""공격 봉투가 게이트웨이 verify()에서 기대한 verdict로 막히는지 확인한다 (#32 완료 조건)."""
+import secrets
+
+import pytest
+
+from emulator.envelope import seal
+from network.attacks.craft import (
+    injection_attacks,
+    replay_attacks,
+    stale_replay_attack,
+)
+from network.attacks.safety import guard_target
+
+SITE, FRIDGE = "lab01", "fr01"
+NODES = [f"{SITE}/{FRIDGE}/{n}" for n in ("pwr", "env")]
+NOW = 1_797_724_800_000
+
+
+@pytest.fixture
+def keys():
+    # 게이트웨이가 아는 실제 노드 키. 공격자는 이 값을 모른다.
+    return {nid: secrets.token_bytes(32) for nid in NODES}
+
+
+def test_injection_attacks_blocked(gateway_verify, keys):
+    attacks = injection_attacks(SITE, FRIDGE, NOW)
+    assert {a.name for a in attacks} == {"no_signature", "forged_signature", "unknown_node", "id_spoof"}
+    for a in attacks:
+        code, body = gateway_verify(a.topic, a.payload, keys, {}, now_ms=NOW, clock="wall")
+        assert code == a.expected, f"{a.name}: {code} != {a.expected}"
+        assert body is None
+
+
+def test_replay_and_boot_rewind_blocked(gateway_verify, keys):
+    nid = NODES[0]
+    captured = seal(keys[nid], nid, boot=1, seq=5, ts_ms=NOW, values={"W": 300.0, "Ta": 22.0})
+    last = {nid: (1, 5)}        # 게이트웨이가 이미 이 (boot, seq)를 받았다
+    for a in replay_attacks({nid: captured}, NOW):
+        code, _ = gateway_verify(a.topic, a.payload, keys, dict(last), now_ms=NOW, clock="wall")
+        assert code == "replay", f"{a.name}: {code}"
+
+
+def test_boot_rewind_after_reboot_blocked(gateway_verify, keys):
+    """재부팅 뒤 과거 프레임 재전송: 마지막이 (2,0)인데 (1,9)를 보내면 replay."""
+    nid = NODES[0]
+    old = seal(keys[nid], nid, boot=1, seq=9, ts_ms=NOW, values={"W": 300.0, "Ta": 22.0})
+    code, _ = gateway_verify(f"bft/v1/{nid}/tele", old, keys, {nid: (2, 0)}, now_ms=NOW, clock="wall")
+    assert code == "replay"
+
+
+def test_stale_replay_blocked(gateway_verify, keys):
+    nid = NODES[1]
+    old_ts = NOW - 3_600_001        # 3600초를 넘긴 프레임
+    frame = seal(keys[nid], nid, boot=1, seq=0, ts_ms=old_ts, values={"T": 4.0})
+    a = stale_replay_attack(nid, frame)
+    code, body = gateway_verify(a.topic, a.payload, keys, {}, now_ms=NOW, clock="wall")
+    assert code == "stale" and body is None
+
+
+def test_delayed_replay_within_hour_is_late_not_blocked(gateway_verify, keys):
+    """30초~1시간 지연은 거부가 아니라 late 수용이다 (규약 v1.2). 경계 확인."""
+    nid = NODES[1]
+    frame = seal(keys[nid], nid, boot=1, seq=0, ts_ms=NOW - 600_000, values={"T": 4.0})
+    code, _ = gateway_verify(f"bft/v1/{nid}/tele", frame, keys, {}, now_ms=NOW, clock="wall")
+    assert code == "late"
+
+
+# ---------------------------------------------------------------- 안전장치
+@pytest.mark.parametrize("host,expect", [
+    ("localhost", "127.0.0.1"), ("127.0.0.1", "127.0.0.1"),
+    ("10.42.0.1", "10.42.0.1"), ("10.42.0.255", "10.42.0.255"),
+])
+def test_guard_allows_local_and_isolated(host, expect):
+    assert guard_target(host) == expect
+
+
+@pytest.mark.parametrize("host", [
+    "8.8.8.8", "10.43.0.1", "192.168.0.5", "broker.example.com", "169.254.0.1", "0.0.0.0",
+])
+def test_guard_rejects_external(host):
+    with pytest.raises(ValueError):
+        guard_target(host)
+
+
+def test_cli_dry_run_lists_attacks(capsys):
+    from network.attacks.__main__ import main
+    assert main(["--dry-run", "--host", "localhost"]) == 0
+    out = capsys.readouterr()
+    assert "forged_signature" in out.out and "auth_fail" in out.out
+
+
+def test_cli_dry_run_rejects_external_target():
+    from network.attacks.__main__ import main
+    with pytest.raises(ValueError):
+        main(["--dry-run", "--host", "8.8.8.8"])

@@ -89,6 +89,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r ${{ matrix.dir }}/requirements.txt ruff pytest
+          # 하위 도구 폴더(network/attacks, network/impair 등)의 requirements.txt도 설치한다
+          for extra in ${{ matrix.dir }}/*/requirements.txt; do
+            [ -f "$extra" ] && [ "$extra" != "${{ matrix.dir }}/requirements.txt" ] && pip install -r "$extra"
+          done
+          true
       - name: ruff (문법 오류와 정의되지 않은 이름만 검사)
         if: steps.has.outputs.run == 'true'
         run: ruff check --select E9,F63,F7,F82 ${{ matrix.dir }}
@@ -96,7 +101,14 @@ jobs:
         if: steps.has.outputs.run == 'true'
         env:
           MOSQUITTO_BIN: /usr/sbin/mosquitto
-        run: python -m pytest ${{ matrix.dir }}/tests -q
+        run: |
+          # 폴더의 tests/와 하위 도구의 tests/(network/attacks/tests 등)를 함께 돈다.
+          # network/experiments/tests는 별도 의존성이 있어 여기서 수집하지 않는다.
+          paths="${{ matrix.dir }}/tests"
+          for extra in attacks impair; do
+            [ -d "${{ matrix.dir }}/$extra/tests" ] && paths="$paths ${{ matrix.dir }}/$extra/tests"
+          done
+          python -m pytest $paths -q
 
   # ---------------------------------------------------------------- 펌웨어 빌드
   firmware:

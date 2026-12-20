@@ -1,0 +1,7 @@
+# 신선도 경계(grace 15초, stale 30초) 부근 지연 시험 (실험 설계 B-06, #8).
+# 큰 지연으로 late·stale 판정 비율 변화를 관찰한다. 격리망 전용 인터페이스에만 적용한다.
+interface: bft0
+allow: [bft0]
+loss_pct: 0
+delay_ms: 20000
+jitter_ms: 5000

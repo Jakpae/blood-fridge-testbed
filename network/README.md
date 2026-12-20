@@ -57,3 +57,52 @@ python -m pytest network/tests -q
 ```
 
 실제 브로커 통합 시험은 에뮬레이터와 그 의존성, Mosquitto 2.x를 설치한 뒤 환경변수 `BFT_NETWORK_LIVE=1`을 설정하고 같은 테스트를 실행한다. 실행 파일이 PATH에 없으면 `MOSQUITTO_BIN`도 설정한다. 임시 포트와 임시 키로 로컬에서 24건을 확인한다. 외부 대상 차단 시험은 MQTT 클라이언트 생성을 모의 처리하므로 외부 접속이 발생하지 않는다.
+
+---
+
+# 공격·손상 주입 (Claude 담당: `attacks/`, `impair/`)
+
+이 두 폴더는 **방어 검증용**이다. 게이트웨이 수집기가 조작된 메시지를 올바른 verdict로 막는지, 통신 손상이 탐지·복원에 어떤 영향을 주는지 확인한다. 실제 혈액 보관 장비 프로토콜은 다루지 않고, 이 테스트베드의 MQTT 규약(`docs/interfaces.md`)만 대상으로 한다 (AGENTS.md 2-6).
+
+## `attacks/` — MQTT 공격 주입
+
+격리망 브로커에 조작된 봉투를 발행해 게이트웨이의 무결성 검사(규약 6장)를 시험한다. 공격자는 실제 HMAC 키를 모른다고 가정한다.
+
+```sh
+python -m network.attacks --host localhost --port 1883 --site lab01 --fridge fr01
+python -m network.attacks --dry-run          # 보낼 공격 목록만 출력(연결·발행 없음)
+```
+
+| 공격 | 기대 verdict | 방법 |
+| --- | --- | --- |
+| `no_signature` | `auth_fail` | 서명 자리를 빈 문자열로 둔다 |
+| `forged_signature` | `auth_fail` | 가짜 키로 서명한다 |
+| `unknown_node` | `unknown_node` | 키 목록에 없는 노드 ID로 보낸다 |
+| `id_spoof` | `id_mismatch` | 한 노드 본문을 다른 노드 토픽으로 발행한다 |
+| `replay`, `boot_rewind` | `replay` | 가로챈 정상 표본을 다시 보낸다 (`--capture-seconds`로 먼저 수집) |
+| `stale_replay` | `stale` | `ts`가 3600초를 넘긴 프레임을 재전송한다 |
+
+- **안전장치**: 대상은 `network/attacks/safety.py`의 `guard_target`이 `localhost`와 `10.42.0.0/24`로만 제한한다. 외부 주소와 호스트 이름은 MQTT 클라이언트를 만들기 전에 거부한다. 재전송 계열은 선에서 가로챈 봉투를 그대로 보낼 뿐, 키 없이 본문을 바꾸지 않는다.
+- 발행 뒤 실제 판정은 `python -m network verdict <gateway.db>`로 확인한다. 30초~1시간 지연은 거부가 아니라 `late` 수용임에 유의한다(규약 v1.2).
+
+## `impair/` — `tc netem` 손상 주입
+
+격리망 인터페이스에 손실·지연·지터를 준다. 시나리오는 YAML로 정의한다(`network/impair/scenarios/`).
+
+```sh
+python -m network.impair network/impair/scenarios/loss_05.yaml --interface bft0 --duration 60
+python -m network.impair network/impair/scenarios/loss_05.yaml --dry-run   # 루트 없이 명령만 검사
+```
+
+- `scenarios/loss_00.yaml`~`loss_20.yaml`: 손실률 0·1·5·10·20% (실험 설계 B-09). `delay_freshness_edge.yaml`: 신선도 경계 부근 큰 지연 (B-06).
+- **안전장치**: `network/impair/safety.py`의 `guard_interface`가 ① 시나리오의 `allow` 목록에 있는 이름만 받고, ② 물리·기본 인터페이스 이름(`eth0`, `wlan0` 등)과 ③ 기본 경로(인터넷) 인터페이스는 거부한다. 셸 특수문자가 든 이름도 막는다.
+- 적용은 Linux에서 root(또는 `CAP_NET_ADMIN`)가 필요하다. 블록을 벗어나거나 `Ctrl+C`로 중단하면 원래 qdisc로 되돌린다. `--dry-run`은 루트 없이 적용·복원 명령을 검사한다.
+
+## 테스트
+
+```sh
+python -m pip install -r network/requirements.txt -r network/impair/requirements.txt
+python -m pytest network/attacks/tests network/impair/tests -q
+```
+
+공격 테스트는 게이트웨이의 `verify()`를 불러와 각 공격이 기대한 verdict로 막히는지 확인한다(없으면 건너뜀). 손상 테스트는 `tc`를 실행하지 않고 명령 생성·안전장치·적용/복원을 모의 실행(dry-run)으로 확인하므로 루트 권한이 필요 없다.
