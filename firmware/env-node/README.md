@@ -8,8 +8,8 @@ VDD는 3V3, GND는 공통 GND로 연결한다. 기생 전원은 사용하지 않
 해당하는 값을 설정한다. 이 폴더에서 PlatformIO로 빌드하고 USB로 업로드한다.
 
 ```sh
-pio run
-pio run -e tls
+pio run             # 기본 tls (8883)
+pio run -e esp32    # EXP-C 평문 비교 (1883)
 pio run -e tls -t upload
 pio device monitor -b 115200
 ```

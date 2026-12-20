@@ -1,0 +1,24 @@
+# compose.yaml 위에 적용한다. 1883의 호스트 매핑과 브로커 리스너를 함께 제거한다.
+services:
+  broker:
+    environment:
+      MQTT_TLS_ONLY: "1"
+    ports: !override
+      - "${BIND_IP:-127.0.0.1}:8883:8883"
+    volumes:
+      - public-ca:/public
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /public/ca.crt && grep -qx mosquitto /proc/1/comm"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  collector:
+    environment:
+      MQTT_CA: /public/ca.crt
+    volumes:
+      - public-ca:/public:ro
+    depends_on:
+      broker:
+        condition: service_healthy
+volumes:
+  public-ca:

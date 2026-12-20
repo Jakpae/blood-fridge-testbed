@@ -28,6 +28,30 @@ InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함�
 서버 인증서를 만든다. IP를 변경하면 브로커를 중지하고 새 BIND_IP를 환경에 넣어
 `sh certs/make_certs.sh`를 실행한 뒤 다시 기동한다. 개인키는 공유하지 않는다.
 
+### 격리망에서 8883만 열기
+
+기본 Compose는 두 포트를 유지한다. 운영 시에는 [`!override`를 지원하는 Compose](https://docs.docker.com/reference/compose-file/merge/#replace-value)
+에서 다음 환경을 지정한 뒤 시작한다. 이후 재생성할 때도 같은 설정을 유지한다.
+
+```sh
+export COMPOSE_FILE=compose.yaml:compose.tls.yaml
+export MQTT_CA=certs/generated/ca.crt
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps broker
+LIVE=1 python -m pytest -q tests
+```
+
+Windows PowerShell에서는 `$env:COMPOSE_FILE='compose.yaml;compose.tls.yaml'`과
+`$env:MQTT_CA='certs/generated/ca.crt'`를 설정한다. 새 셸에서도 설정하거나 두 값을
+gateway/.env에 기록한다. 호스트 도구의 MQTT_CA는 공개 CA 경로다. 별도 클라이언트도
+8883과 이 CA를 사용하고 인증서에 포함된 이름 또는 IP로 접속해야 한다.
+
+추가 설정은 1883 호스트 매핑을 제거하고 브로커 내부에서도 1883을 열지 않는다.
+수집기는 전용 볼륨에 복사된 공개 CA로 broker를 검증한다. TLS 연결에 실패하면 평문으로
+재시도하지 않는다. LIVE 검사는 내부·외부 1883 연결 거부와 8883 ACL, 표본 저장을 확인한다.
+EXP-C에서 평문을 비교할 때는 두 환경 설정을 해제하고 기본 Compose로 다시 기동한다.
+
 chrony는 UDP 123에서 호스트 시계를 로컬 기준(stratum 10)으로 제공한다.
 -x 옵션으로 호스트 시계를 수정하지 않는다. 호스트 시각을 먼저 확인한 다음
 격리망 클라이언트에서 `chronyd -Q -t 10 'server 10.42.0.1 iburst'`로 확인한다.

@@ -10,6 +10,7 @@ Wi-Fi 정보와 해당 노드의 MQTT 비밀번호, 32바이트 HMAC 키의 64�
 common/config.h에서 사이트, 냉장고, 게이트웨이와 NTP 주소를 실험망에 맞춘다.
 기본 계정은 fr01-pwr 또는 fr01-env이고 클라이언트 ID에 사이트도 포함한다.
 사이트와 냉장고 ID에는 영숫자, 밑줄, 하이픈만 쓴다.
+두 노드 모두 `pio run` 기본 환경은 `tls`(8883)다. 평문은 격리된 EXP-C 비교에서만 명시적으로 선택한다.
 TLS 빌드에는 게이트웨이의 공개 CA 인증서 PEM 전체를 BFT_CA_PEM에 넣는다.
 여러 줄이면 줄바꿈을 \n으로 표기한 C 문자열을 쓴다. 인증서에 등록된 게이트웨이 주소를 사용한다.
 
@@ -19,7 +20,7 @@ TLS 빌드에는 게이트웨이의 공개 CA 인증서 PEM 전체를 BFT_CA_PEM
 
 | 센서 | 1883 빌드 | TLS 빌드 | 배선 |
 | --- | --- | --- | --- |
-| DS18B20 (기본) | `pio run -d power-node` | `pio run -d power-node -e tls` | 3V3, GND, GPIO25 DATA와 3V3 사이 4.7 kΩ 풀업 |
+| DS18B20 (기본) | `pio run -d power-node -e esp32` | `pio run -d power-node` | 3V3, GND, GPIO25 DATA와 3V3 사이 4.7 kΩ 풀업 |
 | SHT31 (SEN0331) | `pio run -d power-node -e sht31` | `pio run -d power-node -e sht31-tls` | 3V3, GND, GPIO21 SDA, GPIO22 SCL |
 
 SEN0331은 [제조사 예제](https://wiki.dfrobot.com/sen0331/docs/21259)에 따라 기본 주소 `0x45`를 쓴다.

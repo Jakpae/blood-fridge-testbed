@@ -7,7 +7,7 @@ import paho.mqtt.client as mqtt
 import pytest
 
 from broker.policy import policy
-from collector.settings import FRIDGES, HOST, SITE
+from collector.settings import FRIDGES, HOST, MQTT_CA, SITE
 
 FILTERS = {"bft/v1/+/+/+/status", "bft/v1/+/+/det/alarm"}
 PATHS = ("pwr/status", "env/status", "det/status", "det/alarm")
@@ -38,7 +38,7 @@ def connection(name, port):
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
     client.username_pw_set(name, os.environ["MQTT_" + name.upper().replace("-", "_")])
     if port == 8883:
-        client.tls_set("certs/generated/ca.crt")
+        client.tls_set(MQTT_CA or "certs/generated/ca.crt")
     client.on_subscribe = lambda c, u, mid, codes, p: replies.put([r.value for r in codes])
     client.on_publish = lambda c, u, mid, code, p: replies.put(code.value)
     client.on_message = lambda c, u, m: None if m.retain else messages.put(m.topic)
@@ -52,7 +52,7 @@ def connection(name, port):
 
 
 @pytest.mark.skipif(os.getenv("LIVE") != "1", reason="격리된 게이트웨이 필요")
-@pytest.mark.parametrize("port", [1883, 8883])
+@pytest.mark.parametrize("port", [8883] if MQTT_CA else [1883, 8883])
 def test_dashboard_broker(port):
     fridge = FRIDGES[0]
     root = f"bft/v1/{SITE}/{fridge}/"

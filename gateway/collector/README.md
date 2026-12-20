@@ -2,6 +2,7 @@
 
 gateway/에서 `python -m pip install -r requirements.txt` 후 브로커와 DB를 실행하고
 `python -m collector.main`으로 시작한다. Compose 수집기와 동시에 실행하지 않는다.
+TLS 전용 실행 시 `MQTT_CA=certs/generated/ca.crt`를 설정하면 서버 인증서를 검증하고 8883을 사용한다.
 `python -m pytest -q tests/test_integrity.py`로 검증한다.
 
 탐지기는 저장소 루트에서 `from gateway.collector.integrity import verify`로 가져온다.

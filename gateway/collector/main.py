@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 import paho.mqtt.client as mqtt
 
 from .integrity import verify
-from .settings import DB, FRIDGES, HOST, SITE, key
+from .settings import DB, FRIDGES, HOST, MQTT_CA, MQTT_PORT, SITE, key
 from .topology import collector_topics
 
 BATCH_SIZE = int(os.getenv("INFLUX_BATCH_SIZE", "500"))
@@ -175,7 +175,9 @@ def main():
 
     client.on_connect = subscribe
     client.on_message = lambda c, u, msg: collector.receive(msg.topic, msg.payload)
-    client.connect_async(HOST, 1883)
+    if MQTT_CA:
+        client.tls_set(ca_certs=MQTT_CA)
+    client.connect_async(HOST, MQTT_PORT)
     client.loop_forever(retry_first_connection=True)
 
 

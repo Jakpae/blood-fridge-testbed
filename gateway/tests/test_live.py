@@ -9,19 +9,19 @@ from urllib.request import Request, urlopen
 import paho.mqtt.client as mqtt
 import pytest
 
-from collector.settings import DB, FRIDGES, HOST, SITE
+from collector.settings import DB, FRIDGES, HOST, MQTT_CA, SITE
 
 pytestmark = pytest.mark.skipif(os.getenv("LIVE") != "1", reason="실행 중인 게이트웨이 필요")
 
 
-@pytest.mark.parametrize("port", [1883, 8883])
+@pytest.mark.parametrize("port", [8883] if MQTT_CA else [1883, 8883])
 @pytest.mark.parametrize("fridge", FRIDGES)
 def test_acl(port, fridge):
     replies = Queue()
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
     client.username_pw_set(f"{fridge}-det", os.environ[f"MQTT_{fridge.upper()}_DET"])
     if port == 8883:
-        client.tls_set("certs/generated/ca.crt")
+        client.tls_set(MQTT_CA or "certs/generated/ca.crt")
     client.on_subscribe = lambda c, u, mid, codes, p: replies.put([r.value for r in codes])
     client.on_publish = lambda c, u, mid, code, p: replies.put(code.value)
     client.connect(HOST, port)
@@ -98,6 +98,17 @@ def test_outage():
         subprocess.run(["docker", "compose", "up", "-d", "--wait", "influx"], check=True)
     for sample in samples:
         wait_point(sample, "tele", "v_T")
+
+
+@pytest.mark.skipif(not MQTT_CA, reason="TLS 전용 구성에서만 확인")
+def test_no_plaintext_listener():
+    # 호스트 포트만 숨기고 내부 리스너가 남는 경우도 검사한다.
+    subprocess.run(["docker", "compose", "exec", "-T", "collector", "python", "-c",
+                    "import socket; s = socket.create_connection(('broker', 8883), 3); s.close(); "
+                    "s = socket.socket(); s.settimeout(3); assert s.connect_ex(('broker', 1883)) != 0"],
+                   check=True)
+    with pytest.raises(OSError):
+        socket.create_connection((HOST, 1883), timeout=3)
 
 
 def test_chrony():
