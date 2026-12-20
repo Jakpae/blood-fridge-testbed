@@ -155,9 +155,17 @@ jobs:
         with:
           fetch-depth: 0
       - name: gitleaks
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz | tar xz gitleaks
-          ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml .
+          # 기본값(git log --all)은 checkout이 받아온 다른 브랜치 이력까지 검사해서,
+          # 한 PR 브랜치의 발견 항목이 관계없는 모든 PR을 실패시킨다.
+          # PR은 그 PR에 들어간 커밋 전부, main push는 main 이력 전부를 검사한다. 규칙은 그대로다.
+          if [ "$EVENT" = pull_request ]; then range="$BASE..HEAD"; else range="HEAD"; fi
+          echo "검사 범위: $range ($(git rev-list --count $range) 커밋)"
+          ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml --log-opts="$range" .
 
   # ---------------------------------------------------------------- AGENTS.md 규칙 검사 (PR만)
   agents-rules:
