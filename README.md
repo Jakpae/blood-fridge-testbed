@@ -44,8 +44,8 @@
 | M2 | #7 | 대시보드와 알림 (Grafana, 텔레그램·메일) | Gemini | ✅ 완료 (#28) |
 | M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ✅ 완료 (#44) |
 | M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ✅ 완료 (#45) |
-| M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 측정·실행기 완료 (#29). 손실률별 실험은 #32 이후 |
-| M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | 🔄 담당 변경 완료 (#58). 도구 구현은 Draft #33에서 진행 예정 |
+| M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 측정·실행기 완료 (#29). 손실·지연 주입(#66) 준비됨, 손실률별 실험 남음 |
+| M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | ✅ 완료 (담당 변경 #58, 도구 #66). 실물 격리망 end-to-end는 하드웨어 후 |
 | M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | ✅ 완료 (#38) |
 | M3 | #49 | 전력 노드 `Ta` 센서로 SHT31(I2C) 지원 | GPT (문서 Gemini) | ✅ 완료 (#52, 하드웨어 문서 #54). 실물 검증은 부품 도착 후 |
 | M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ✅ 완료 (#46) |
@@ -54,7 +54,6 @@
 
 ### 남은 merge
 
-- **#33:** Draft를 끝내고 교차 리뷰가 통과한 뒤 merge한다. merge되면 #8의 손실률별 실험을 이어서 한다.
 - 쌓인 브랜치 PR은 base가 `main`인지 확인하고 merge한다. #17과 #25는 base가 쌓인 브랜치여서 #39, #41로 다시 옮겼다.
 
 ### 사람이 정할 것
@@ -63,6 +62,7 @@
 
 ### 지금까지 확인한 결과
 
+- **네트워크 공격 차단 (#32)**: 조작 공격 6종(`no_signature`·`forged_signature`→`auth_fail`, `unknown_node`, `id_spoof`→`id_mismatch`, `replay`·`boot_rewind`→`replay`, `stale_replay`→`stale`)이 게이트웨이 `verify()`에서 모두 기대한 verdict로 막혔다. `localhost`·`10.42.0.0/24` 밖 대상과 물리·기본 인터페이스는 도구가 거부한다. `tc netem` 손상 주입은 적용 후 원래 qdisc로 되돌린다(#66).
 - **에뮬레이터 → 게이트웨이 검증**: 에뮬레이터 메시지 54,000건이 게이트웨이 검증을 모두 통과했다. 같은 메시지를 다시 보내면 `replay`로 차단된다.
 - **실시간 탐지 = 원본 시뮬레이션**: 공격 5종의 첫 경보 시각이 원본 배치 탐지와 같았다. 원신호는 "그 시점까지의 데이터만 넣은 배치"와 소수점까지 같았다.
 - **복원 오차**:
@@ -200,7 +200,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | `detection/` | 실시간 탐지 엔진(simulation에서 포팅), 평가·내보내기 도구 | [README](detection/README.md) |
 | `gateway/` | MQTT 브로커, 수집기, InfluxDB, NTP (`docker compose`) | [README](gateway/README.md) |
 | `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드, PlatformIO) | [README](firmware/README.md) |
-| `network/` | 성능 측정과 실험 실행기 (GPT), 공격·손상 주입 `attacks/`·`impair/` (Claude, #33) | [README](network/README.md), [실행기](network/experiments/README.md) |
+| `network/` | 성능 측정과 실험 실행기 (GPT), 공격·손상 주입 `attacks/`·`impair/` (Claude, #32) | [README](network/README.md), [실행기](network/experiments/README.md) |
 | `dashboard/` | 대시보드(Grafana)와 경보 알림(텔레그램·메일) | [README](dashboard/README.md) |
 | `hardware/` | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 | [README](hardware/README.md) |
 | `data/` | 실측 데이터 (원본은 git에 올리지 않음) | |
