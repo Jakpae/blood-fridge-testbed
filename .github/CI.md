@@ -5,7 +5,7 @@
 | 작업 | 언제 | 내용 |
 |---|---|---|
 | `python (폴더)` | `simulation/`, `emulator/`, `detection/`, `gateway/`, `network/`, `dashboard/`가 바뀌었을 때 | 폴더마다 `requirements.txt`를 설치하고 `ruff`(문법 오류와 정의되지 않은 이름만)와 `pytest <폴더>/tests`를 돌린다. Mosquitto를 설치해서 통합 테스트도 돌린다 (`MOSQUITTO_BIN`). `requirements.txt`나 `tests/`가 없는 폴더는 건너뛴다 |
-| `firmware` | `firmware/`가 바뀌었을 때 | `firmware/*/platformio.ini`마다 `pio run`. `secrets.h`가 없으면 `secrets.example.h`를 복사해서 빌드한다 |
+| `firmware` | `firmware/`가 바뀌었을 때 | 호스트 테스트(`firmware/tests/host.cpp`, mbedTLS로 빌드해 실행)와 `firmware/*/platformio.ini`마다 정의된 모든 `[env:*]`의 `pio run`(tls, sht31 등 선택 빌드 포함). `secrets.h`가 없으면 `secrets.example.h`를 복사해서 빌드한다 |
 | `compose` | `gateway/`가 바뀌었을 때 | `docker compose config -q`. `.env.example`의 빈 값은 임시 값으로 채운다 |
 | `secrets` | 항상 | gitleaks로 커밋 이력 전체에서 비밀정보를 찾는다 |
 | `agents-rules` | PR | 브랜치 접두사(`claude/`, `gpt/`, `gemini/`)와 수정한 폴더가 `AGENTS.md` 3장과 맞지 않으면 **경고**를 남긴다. `docs/interfaces.md`나 `AGENTS.md`를 바꾸면서 `interface-change` 라벨이 없으면 **실패**한다 |
