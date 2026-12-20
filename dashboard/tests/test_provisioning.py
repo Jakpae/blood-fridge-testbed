@@ -1,0 +1,130 @@
+"""Grafana 프로비저닝(데이터소스·대시보드 JSON)과 compose 설정을 검증한다."""
+import json
+from pathlib import Path
+import re
+
+import yaml
+
+DASHBOARD_DIR = Path(__file__).resolve().parents[1]
+DATASOURCES_YAML = DASHBOARD_DIR / "grafana" / "provisioning" / "datasources" / "datasources.yaml"
+DASHBOARDS_YAML = DASHBOARD_DIR / "grafana" / "provisioning" / "dashboards" / "dashboards.yaml"
+OVERVIEW_JSON = (
+    DASHBOARD_DIR / "grafana" / "provisioning" / "dashboards" / "blood-fridge-overview.json"
+)
+COMPOSE_YAML = DASHBOARD_DIR / "compose.yaml"
+
+
+def test_datasources_yaml_uses_tele_readonly_token_only():
+    data = yaml.safe_load(DATASOURCES_YAML.read_text(encoding="utf-8"))
+    assert data["apiVersion"] == 1
+    by_uid = {ds["uid"]: ds for ds in data["datasources"]}
+    assert "bft-influx-tele" in by_uid
+    assert "bft-prom-gateway" in by_uid
+
+    influx = by_uid["bft-influx-tele"]
+    assert influx["type"] == "influxdb"
+    assert influx["jsonData"]["version"] == "Flux"
+    assert influx["jsonData"]["defaultBucket"] == "tele"
+    assert influx["secureJsonData"]["token"] == "${INFLUX_TELE_READ_TOKEN}"
+
+    raw = DATASOURCES_YAML.read_text(encoding="utf-8")
+    assert 'defaultBucket: gt' not in raw
+    assert "${INFLUX_TOKEN}" not in raw
+
+
+def test_dashboards_provider_yaml_valid():
+    data = yaml.safe_load(DASHBOARDS_YAML.read_text(encoding="utf-8"))
+    assert data["apiVersion"] == 1
+    assert len(data["providers"]) >= 1
+    provider = data["providers"][0]
+    assert provider["type"] == "file"
+    assert provider["options"]["path"] == "/etc/grafana/provisioning/dashboards"
+
+
+def test_overview_dashboard_required_panels_and_no_gt_references():
+    raw = OVERVIEW_JSON.read_text(encoding="utf-8")
+    doc = json.loads(raw)
+
+    assert doc["uid"] == "bft-overview"
+    panels = doc["panels"]
+    assert len(panels) >= 8
+
+    # 모든 Flux 쿼리와 PromQL을 수집한다.
+    flux_queries = []
+    prom_exprs = []
+    for panel in panels:
+        for target in panel.get("targets", []):
+            if "query" in target:
+                flux_queries.append(target["query"])
+            if "expr" in target:
+                prom_exprs.append(target["expr"])
+    for ann in doc.get("annotations", {}).get("list", []):
+        if "target" in ann and "query" in ann["target"]:
+            flux_queries.append(ann["target"]["query"])
+
+    joined_flux = "\n".join(flux_queries)
+    joined_prom = "\n".join(prom_exprs)
+
+    # 필수 항목: T_rep, T_est 겹쳐 보기, 전력 W, 경보 구간/이벤트, 노드 online, verdict 개수
+    assert "v_T_rep" in joined_flux
+    assert "v_T_est" in joined_flux
+    assert "v_W" in joined_flux
+    assert "v_alarm" in joined_flux
+    assert "v_state" in joined_flux
+    assert 'r._measurement == "alarm"' in joined_flux
+    assert "bft_node_online" in joined_prom
+    assert "bft_verdict_total" in joined_prom
+
+    # T_rep과 T_est가 같은 시계열 패널에 겹쳐 그려지고, bin_ts+60s 보정을 위해 timeShift(-1m)가 적용되는지 확인
+    overlay_panels = [
+        p for p in panels
+        if p.get("type") == "timeseries"
+        and any("v_T_rep" in t.get("query", "") for t in p.get("targets", []))
+        and any("v_T_est" in t.get("query", "") for t in p.get("targets", []))
+    ]
+    assert len(overlay_panels) == 1
+    for target in overlay_panels[0]["targets"]:
+        assert "date.add(d: 1m, to: v.timeRangeStart)" in target["query"]
+        assert "date.add(d: 1m, to: v.timeRangeStop)" in target["query"]
+        assert "timeShift(duration: -1m)" in target["query"]
+    steps = overlay_panels[0]["fieldConfig"]["defaults"]["thresholds"]["steps"]
+    threshold_vals = {s["value"] for s in steps if s["value"] is not None}
+    assert {1, 6}.issubset(threshold_vals)
+
+    # 경보·운전상태 타임라인 및 det/alarm 주석에도 +1m 조회 경계와 timeShift(-1m)가 일관 적용되는지 확인
+    timeline_panels = [p for p in panels if p.get("type") == "state-timeline"]
+    assert len(timeline_panels) == 1
+    for target in timeline_panels[0]["targets"]:
+        assert "date.add(d: 1m, to: v.timeRangeStop)" in target["query"]
+        assert "timeShift(duration: -1m)" in target["query"]
+
+    alarm_annotations = [
+        ann for ann in doc.get("annotations", {}).get("list", [])
+        if "target" in ann and 'r._measurement == "alarm"' in ann["target"].get("query", "")
+    ]
+    assert len(alarm_annotations) == 1
+    assert "date.add(d: 1m, to: v.timeRangeStop)" in alarm_annotations[0]["target"]["query"]
+    assert "timeShift(duration: -1m)" in alarm_annotations[0]["target"]["query"]
+
+    # 정답(gt) 버킷 및 gt 토픽/노드 완전 배제 검증
+    for q in flux_queries:
+        assert 'from(bucket: "tele")' in q
+        assert not re.search(r'bucket:\s*"gt"', q)
+        assert "/gt/" not in q
+    for expr in prom_exprs:
+        assert "gt" not in expr
+
+
+def test_compose_mounts_collector_state_readonly_and_uses_tele_token():
+    data = yaml.safe_load(COMPOSE_YAML.read_text(encoding="utf-8"))
+    services = data["services"]
+    assert {"bridge", "prometheus", "grafana"}.issubset(services.keys())
+
+    bridge_vols = services["bridge"]["volumes"]
+    assert any(v.endswith(":ro") and "collector-state" in v for v in bridge_vols)
+    assert any("bridge-state:" in v for v in bridge_vols)
+    assert "ALARM_STATE_PATH" in services["bridge"]["environment"]
+
+    grafana_env = services["grafana"]["environment"]
+    assert "INFLUX_TELE_READ_TOKEN" in grafana_env
+    assert "INFLUX_TOKEN" not in grafana_env

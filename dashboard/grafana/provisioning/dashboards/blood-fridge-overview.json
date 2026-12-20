@@ -1,0 +1,518 @@
+{
+  "uid": "bft-overview",
+  "title": "혈액 냉장고 위변조 탐지·복원 실시간 대시보드",
+  "description": "표시 온도(T_rep) vs 전력 기반 복원 온도(T_est), 전력 W, 운전 상태, 경보 구간, 노드 online 상태, 게이트웨이 verdict 판정 통계 (tele 읽기 전용, gt 미포함)",
+  "tags": ["blood-fridge", "ics", "tamper-detection", "tele-only"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "editable": true,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-3h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "site",
+        "label": "사이트",
+        "type": "custom",
+        "query": "lab01",
+        "current": {
+          "selected": true,
+          "text": "lab01",
+          "value": "lab01"
+        },
+        "options": [
+          { "selected": true, "text": "lab01", "value": "lab01" }
+        ]
+      },
+      {
+        "name": "fridge",
+        "label": "냉장고",
+        "type": "custom",
+        "query": "fr01,fr02",
+        "current": {
+          "selected": true,
+          "text": "fr01",
+          "value": "fr01"
+        },
+        "options": [
+          { "selected": true, "text": "fr01", "value": "fr01" },
+          { "selected": false, "text": "fr02", "value": "fr02" }
+        ]
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#F2495C",
+        "name": "위변조 경보 (det/alarm)",
+        "target": {
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, text: \"[\" + string(v: r.v_event) + \"] \" + string(v: r.v_module) + \" (원인: \" + string(v: r.v_sensors) + \")\", tags: string(v: r.v_event) }))"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "기존 모니터 · 표시 온도 (T_rep)",
+      "description": "냉장고 온도 센서가 보고하는 값 (조작될 수 있음)",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> last()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "green", "value": 1 },
+              { "color": "red", "value": 6 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "제안 시스템 · 복원 온도 (T_est)",
+      "description": "독립 전력 계측과 열모델·가상센서로 역산한 실제 온도 추정값",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> last()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "green", "value": 1 },
+              { "color": "red", "value": 6 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "위변조 경보 상태 (det/est)",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_alarm\")\n  |> map(fn: (r) => ({ r with _value: if r._value then 1 else 0 }))\n  |> last()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "정상", "color": "green" }, "1": { "text": "위변조 경보", "color": "red" } } }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "전력 판별 운전 상태 (state)",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_state\")\n  |> last()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "idle": { "text": "대기 (idle)", "color": "semi-dark-blue" },
+                "cool": { "text": "냉각 (cool)", "color": "green" },
+                "defrost": { "text": "제상 (defrost)", "color": "orange" }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "표시 온도(T_rep) vs 복원 온도(T_est) 및 안전 범위(1~6°C)",
+      "description": "안전 보관 상한(6°C) 및 하한(1°C) 기준선과 경보 구간 표시",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 9, "w": 16, "x": 0, "y": 4 },
+      "targets": [
+        {
+          "refId": "T_rep",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+        },
+        {
+          "refId": "T_est",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "thresholdsStyle": { "mode": "line+area" }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "rgba(50, 116, 217, 0.25)", "value": null },
+              { "color": "rgba(115, 191, 105, 0.12)", "value": 1 },
+              { "color": "rgba(242, 73, 92, 0.25)", "value": 6 }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "T_rep" },
+            "properties": [
+              { "id": "displayName", "value": "표시 온도 T_rep (기존 모니터)" },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }
+            ]
+          },
+          {
+            "matcher": { "id": "byFrameRefID", "options": "T_est" },
+            "properties": [
+              { "id": "displayName", "value": "복원 온도 T_est (전력 열모델)" },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "blue" } },
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [8, 4] } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      }
+    },
+    {
+      "id": 6,
+      "type": "state-timeline",
+      "title": "경보 구간 및 운전 상태 타임라인",
+      "description": "위변조 경보 활성 구간(alarm)과 전력 기반 운전 상태(idle/cool/defrost)",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 9, "w": 8, "x": 16, "y": 4 },
+      "targets": [
+        {
+          "refId": "alarm",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_alarm\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, _value: if r._value then \"ALARM\" else \"OK\" }))"
+        },
+        {
+          "refId": "state",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_state\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "OK": { "text": "정상", "color": "green" },
+                "ALARM": { "text": "경보 구간", "color": "red" },
+                "idle": { "text": "대기", "color": "light-blue" },
+                "cool": { "text": "냉각", "color": "blue" },
+                "defrost": { "text": "제상", "color": "orange" }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "alarm" },
+            "properties": [{ "id": "displayName", "value": "경보 구간" }]
+          },
+          {
+            "matcher": { "id": "byFrameRefID", "options": "state" },
+            "properties": [{ "id": "displayName", "value": "운전 상태" }]
+          }
+        ]
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "독립 계측 전력 (W) 및 외기 온도 (Ta)",
+      "description": "제어망과 분리된 pwr 노드의 유효전력 W와 외기 온도 Ta",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "targets": [
+        {
+          "refId": "W",
+          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"tele\" and r.id == \"${site}/${fridge}/pwr\" and r._field == \"v_W\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\"])"
+        },
+        {
+          "refId": "Ta",
+          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"tele\" and r.id == \"${site}/${fridge}/pwr\" and r._field == \"v_Ta\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "W" },
+            "properties": [
+              { "id": "displayName", "value": "유효전력 W" },
+              { "id": "unit", "value": "watt" },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } },
+              { "id": "custom.axisPlacement", "value": "left" }
+            ]
+          },
+          {
+            "matcher": { "id": "byFrameRefID", "options": "Ta" },
+            "properties": [
+              { "id": "displayName", "value": "외기 온도 Ta" },
+              { "id": "unit", "value": "celsius" },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "purple" } },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "경보 이벤트 목록 (det/alarm)",
+      "description": "경보 시작·종료, 탐지 모듈, 원인 센서(T/T+P/?), 추정 시작 시각, 보고·복원 온도",
+      "datasource": { "type": "influxdb", "uid": "bft-influx-tele" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\" or r._field == \"v_onset_ts\" or r._field == \"v_T_rep\" or r._field == \"v_T_est\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"v_event\", \"v_module\", \"v_sensors\", \"v_onset_ts\", \"v_T_rep\", \"v_T_est\"])\n  |> sort(columns: [\"_time\"], desc: true)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "_time" }, "properties": [{ "id": "displayName", "value": "구간 시각" }] },
+          { "matcher": { "id": "byName", "options": "v_event" }, "properties": [{ "id": "displayName", "value": "이벤트" }] },
+          { "matcher": { "id": "byName", "options": "v_module" }, "properties": [{ "id": "displayName", "value": "모듈" }] },
+          { "matcher": { "id": "byName", "options": "v_sensors" }, "properties": [{ "id": "displayName", "value": "원인 센서" }] },
+          { "matcher": { "id": "byName", "options": "v_onset_ts" }, "properties": [{ "id": "displayName", "value": "추정 시작(ms)" }] },
+          { "matcher": { "id": "byName", "options": "v_T_rep" }, "properties": [{ "id": "displayName", "value": "보고 온도(°C)" }, { "id": "decimals", "value": 2 }] },
+          { "matcher": { "id": "byName", "options": "v_T_est" }, "properties": [{ "id": "displayName", "value": "복원 온도(°C)" }, { "id": "decimals", "value": 2 }] }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [{ "displayName": "구간 시각", "desc": true }]
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "노드 online 상태 (status / LWT)",
+      "description": "MQTT retain + LWT 기반 pwr, env, det 노드 온라인 여부 (gt 제외)",
+      "datasource": { "type": "prometheus", "uid": "bft-prom-gateway" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 21 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bft_node_online{site=\"$site\", fridge=\"$fridge\", node=~\"pwr|env|det\"}",
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "OFFLINE", "color": "red" }, "1": { "text": "ONLINE", "color": "green" } } }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"] }
+      }
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "게이트웨이 판정 (verdict) 코드별 누적 개수",
+      "description": "수집기 SQLite verdict 테이블의 코드별(ok, replay, auth_fail, id_mismatch, stale, future, malformed, unknown_node) 누적 건수",
+      "datasource": { "type": "prometheus", "uid": "bft-prom-gateway" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 21 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "bft_verdict_total",
+          "legendFormat": "{{code}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null },
+              { "color": "orange", "value": 1 }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "ok" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "auth_fail" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "replay" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "id_mismatch" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "dark-red" } }]
+          }
+        ]
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "showUnfilled": true
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "게이트웨이 거부 판정 추이 (최근 5분 증가분)",
+      "description": "ok를 제외한 무결성 검증 거부(replay, auth_fail, stale 등) 발생 추이",
+      "datasource": { "type": "prometheus", "uid": "bft-prom-gateway" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 21 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(bft_verdict_total{code!=\"ok\"}[5m])",
+          "legendFormat": "{{code}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 65
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi" }
+      }
+    }
+  ]
+}
