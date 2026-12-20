@@ -165,7 +165,10 @@ jobs:
           # PR은 그 PR에 들어간 커밋 전부, main push는 main 이력 전부를 검사한다. 규칙은 그대로다.
           if [ "$EVENT" = pull_request ]; then range="$BASE..HEAD"; else range="HEAD"; fi
           echo "검사 범위: $range ($(git rev-list --count $range) 커밋)"
-          ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml --log-opts="$range" .
+          # git log -p는 병합 커밋의 패치를 내지 않아, 충돌을 해결하며 새로 넣은 줄이 검사에서 빠진다.
+          # --diff-merges=first-parent로 병합 커밋도 첫 부모 대비 변경분을 검사한다 (#26 GPT 리뷰).
+          # (이력 탐색을 줄이는 --first-parent와 다르다. 일반 커밋은 그대로 모두 검사한다.)
+          ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml --log-opts="--diff-merges=first-parent $range" .
 
   # ---------------------------------------------------------------- AGENTS.md 규칙 검사 (PR만)
   agents-rules:
