@@ -18,7 +18,7 @@ docker compose logs -f collector
 각 냉장고에 대해 pwr, env, det, gt의 MQTT 비밀번호와 HMAC 키를 각각 설정한다.
 예를 들어 fr01-pwr 계정은 MQTT_FR01_PWR와 BFT_KEY_LAB01_FR01_PWR를 사용한다.
 기존 .env는 FRIDGE를 FRIDGES로 바꾸고 MQTT_PWR 등 노드 비밀번호 변수에
-냉장고 ID를 넣는다. collector와 eval은 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
+냉장고 ID를 넣는다. collector, eval, dashboard는 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
 InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함께 보존한다.
 
 기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
@@ -45,6 +45,17 @@ Mosquitto Dynamic Security의 기본 정책은 거부다. 실제 토픽 앞에�
 | {fridge}-det | det/est, det/alarm, det/status | pwr 및 env의 tele, status |
 | collector | 없음 | pwr, env, gt의 tele 및 det/est, det/alarm |
 | eval | 없음 | gt/tele, det/est, det/alarm |
+| dashboard | 없음 | pwr/status, env/status, det/status, det/alarm |
+
+dashboard는 위 개별 토픽 외에 `bft/v1/+/+/+/status`와 `bft/v1/+/+/det/alarm`도 구독할 수 있다.
+실제 수신은 SITE와 FRIDGES에 등록한 냉장고의 네 토픽으로 제한한다. gt/status도 전달하지 않는다.
+gt 개별 토픽, tele, det/est 구독과 모든 발행은 거부한다.
+
+새 환경은 초기화 도구가 MQTT_DASHBOARD를 생성한다. 기존 환경은 gateway/.env에
+독립적으로 생성한 난수 비밀번호를 MQTT_DASHBOARD로 추가한 뒤
+`docker compose up -d --build --force-recreate broker`로 적용한다. 대시보드에는
+`MQTT_USERNAME=dashboard`와 같은 MQTT_DASHBOARD 값만 MQTT 인증 정보로 전달한다.
+브로커 기동 시 값이 없거나 비어 있으면 계정 설정을 중단한다.
 
 collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 해당 냉장고의 {fridge}-det 계정만 준다.
 서명 없는 status는 수집하지 않는다. CLOCK=wall은 과거 30초와 미래 5초를 허용한다.
