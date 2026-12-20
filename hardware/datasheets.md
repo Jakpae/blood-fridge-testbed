@@ -17,7 +17,7 @@
 | **Raspberry Pi 5 & Active Cooler** | Raspberry Pi Ltd. | [Raspberry Pi 5 Product Brief (PDF)](https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf) / [Active Cooler Brief (PDF)](https://datasheets.raspberrypi.com/cooling/raspberry-pi-active-cooler-product-brief.pdf) | 2026-12-20 | HTTP 200 확인, 게이트웨이 SBC 및 공식 쿨러 |
 | **유리관 퓨즈 `50F` (`5×20mm` 2A)** | ORISEL | [ORISEL 50F/52F Datasheet (PDF)](https://www.devicemart.co.kr/goods/download?id=13165782&rank=1) / [제조사 제품 페이지](https://orisel.com/kr/bbs/board.php?bo_table=Cartridge_Axial&wr_id=20) | 2026-12-20 | HTTP 200 전 1쪽 직접 열람 확인 (`DataSheet<Aug.2020>`) |
 | **퓨즈홀더 `R3-11` (`5×20mm`)** | 디바이스마트 유통 (`R3-11`) | [상품 규격 페이지 (`10A 250VAC`)](https://www.devicemart.co.kr/goods/view?no=35331) / [첨부 SGS 재질 성적서 (PDF)](https://www.devicemart.co.kr/goods/download?id=35331&rank=1) | 2026-12-20 | HTTP 200 확인 (`10A 250VAC`, 페놀 성형재 `PMC` 성적서 p. 16) |
-| **소형 PCB 릴레이 `SRD-05VDC-SL-C` *(참고·직결 금지 근거)*** | Songle Relay | [Songle SRD Series Datasheet (PDF)](https://www.handsontec.com/dataspecs/relay/SRD-05VDC-SL-C.pdf) | 2026-12-20 | HTTP 200 전 4쪽 직접 열람 확인 — **본 BOM 미사용**(AC 컴프레서 유도부하 직결 위험 근거용) |
+| **소형 PCB 릴레이 `SRD-05VDC-SL-C` *(참고·직결 금지 근거)*** | Songle Relay | [Songle SRD Series Datasheet (유통사 Handsontec 사본 PDF)](https://www.handsontec.com/dataspecs/relay/SRD-05VDC-SL-C.pdf) | 2026-12-20 | 유통사(Handsontec) 배포 사본, HTTP 200 전 4쪽 직접 열람 확인 — **본 BOM 미사용**(AC 컴프레서 유도부하 직결 위험 근거용) |
 
 ---
 
@@ -78,7 +78,7 @@
 | **갈바닉 절연** | `PZEM-004T v3.0` 내부 옵토커플러 | AC 계측부(`MEASUREMENT SYSTEM`)와 5V 수동 TTL 인터페이스(`TTL INTERFACE`) 간 **옵토커플러 절연(`OPTOCOUPLER ISOLATION`)** | `PZEM-004T v3.0 User Manual` **p. 6 `Section 3, Picture 3.2 (PZEM-004T-100A Functional block diagram)`**, 외부 5V 급전 구조 **p. 7 `Section 5.1`** | **절연 내전압(`kV rms`) 수치는 매뉴얼 전 7쪽에 미기재 `(미확인 — 제조사 비공개)`** → 절연 하이박스 밀폐 및 AC 통전 중 PC USB 직결 금지 필수 |
 | **과전류 퓨즈** | `ORISEL 50F` (`5×20mm` 2A 유리관 퓨즈) | 정격 **250 V AC / 2.0 A**, 차단용량(`I.R AC`) **35 A**, 속단(`Fast-Acting`, `IEC STD. 60127-2`: `2.1 In` ≤30분, `2.75 In` 50 ms~2 s, `4 In` 10~300 ms, `10 In` ≤20 ms), 인증 `VDE / cURus(E126056) / KC(SH05005-6035A) / PSE / CCC` | `ORISEL 50F / 52F Type Datasheet (Aug. 2020)` **p. 1 좌측 하단 `Ordering Information` 표 (`2.0A` 행)**, **p. 1 좌측 중단 `Electrical Characteristics` 표**, **p. 1 좌측 중단 `Approvals`**, **p. 1 우측 상단 `Mechanical Dimension` 도면** | `PZEM-004T` 매뉴얼(`Picture 3.2`, `Picture 4.2`)에는 전압 분기선 내장 퓨즈가 없으므로 외부 L선 직렬 2A 퓨즈 장착이 필수 |
 | **퓨즈홀더 정격** | 패널형 유리관 퓨즈홀더 `R3-11` | 정격 **250 V AC / 10 A** (`5×20mm` 유리관 퓨즈 전용), 본체 페놀 성형 수지(`PMC`) | 디바이스마트 [`R3-11` 공식 상품 규격](https://www.devicemart.co.kr/goods/view?no=35331) (`10A 250VAC / 20mm 퓨즈용`), 재질 시험성적서 `퓨즈홀더 R3-11 RoHS.pdf` **p. 16 (`PMC PHENOLIC MOLDING COMPOUND`)** | 제조사 별도 내전압(`kV`) 전기 규격표 PDF 미제공 `(미확인 — RoHS 성적서만 공개)` → 절연 하이박스 내부에 장착 |
-| **릴레이 정격 *(본 BOM 미사용 · 주의 근거)*** | 아두이노용 보급형 릴레이 `Songle SRD-05VDC-SL-C` | `FORM C` 저항부하(`cosΦ=1`): `7A 240VAC / 10A 125VAC`, **유도부하(`cosΦ=0.4, L/R=7ms`): `3A 120VAC`만 규정(220~240VAC 모터 유도부하 정격 없음)**; 내전압: 코일-접점 `1500VAC 1분`, 접점 간 `1000VAC 1분` | `Songle SRD Relay Datasheet` **p. 1 `Section 4 RATING`**, **p. 2 `Section 7 CONTACT RATING` 표 (`FORM C` 열)**, **p. 2 `Section 8 PERFORMANCE` 표 (`Dielectric Strength` 행)** | **본 테스트베드 BOM은 비침습 안전을 위해 AC 릴레이를 사용하지 않음.** 향후 `comp_off` 실물 실험 시 저가 `SRD` PCB 릴레이 직결은 접점 용착·화재 위험이 있으므로 금지(`safety.md` 3장) |
+| **릴레이 정격 *(본 BOM 미사용 · 주의 근거)*** | 아두이노용 보급형 릴레이 `Songle SRD-05VDC-SL-C` | **인증 표기(p. 1 4장)**: `TUV R9933789: 10A/240VAC 28VDC`, `UL/cUL E167996: 10A/125VAC 28VDC`, `CCC: 7A/240VDC · 10A/250VDC` *(표기 그대로 기재)*. **접점 정격표(p. 2 7장 `FORM C`)**: 저항부하(`cosΦ=1`) `7A 240VAC / 10A 125VAC`, **유도부하(`cosΦ=0.4, L/R=7ms`) `3A 120VAC`만 규정(220~240VAC 모터 유도부하 정격 없음)**; 내전압: 코일-접점 `1500VAC 1분`, 접점 간 `1000VAC 1분` | `Songle SRD Relay Datasheet` *(유통사 Handsontec 사본)* **p. 1 `Section 4 RATING`**, **p. 2 `Section 7 CONTACT RATING` 표 (`FORM C` 열)**, **p. 2 `Section 8 PERFORMANCE` 표 (`Dielectric Strength` 행)** | **본 테스트베드 BOM은 비침습 안전을 위해 AC 릴레이를 사용하지 않음.** 향후 `comp_off` 실물 실험 시 저가 `SRD` PCB 릴레이 직결은 접점 용착·화재 위험이 있으므로 금지(`safety.md` 3장) |
 
 ---
 
@@ -95,7 +95,7 @@
 ### 3.2 PZEM-004T v3.0 정확도 검증: **컴프레서 가동 시 적합, 유휴 대기전력 주의**
 
 - **규약 소수점 정합성**: `docs/interfaces.md` 4장의 전력 `W` 소수점 1자리 규격이 매뉴얼 p. 1 `Section 1.3.3` 분해능 **0.1 W**와 일치합니다.
-- **유휴 상태(`idle`) 하한 주의**: 매뉴얼 p. 1 `Section 1.2.2` 및 `1.3.2`에 따라 100A CT 모델의 시동 전류는 **0.02 A**, 시동 유효전력은 **0.4 W**입니다. 소형 냉장고의 대기전력이 수 W 이하일 때 저전류 구간 감도를 높이려면 상용 플러그형 전력계와 대조하거나, 사람이 안전 수칙(`safety.md`)을 준수해 CT 관통 권선 수(`N`회)를 조정할 수 있습니다.
+- **유휴 상태(`idle`) 하한 주의**: 매뉴얼 p. 1 `Section 1.2.2` 및 `1.3.2`에 따라 100A CT 모델의 시동 전류는 **0.02 A**, 시동 유효전력은 **0.4 W**입니다. 소형 냉장고의 대기전력이 수 W 이하일 때 저전류 구간 감도를 높이려면 상용 플러그형 전력계와 대조하거나, CT 코어에 `L`선을 **`N`회 관통 감기**로 감도를 높일 수 있습니다. 단, **① 펌웨어에서 `I`, `W`, `Wh` 측정값을 반드시 `N`으로 나누어 보정**해야 하며, **② AC 220V 측 작업이므로 반드시 사람이 전원 플러그를 완전히 뽑은 상태에서 안전 수칙([`safety.md`](safety.md))에 따라 직접 수행**해야 합니다.
 
 ### 3.3 DS18B20 타이밍 검증: **비동기 변환 필수**
 
