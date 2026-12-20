@@ -11,7 +11,8 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
      경보가 이어지는 동안 매분 다시 계산한다.
 2. 버퍼: 최근 buffer_min분(기본 1440)만 보관한다. since(상태 지속 시간)는 600분에서 잘리므로
    버퍼가 600 + WINDOW_H분보다 길면 결과에 영향이 없다.
-3. 결측 입력: W, Ta가 빠진 분은 직전 값을 이어 쓴다 (전력 채널 패킷 손실 대비). T, P가 빠지면 NaN으로 둔다
+3. 예열: 처음 WINDOW_H(30)분은 점수만 계산하고 경보는 내지 않는다 (배치 임계값·평가와 같은 기준).
+4. 결측 입력: W, Ta가 빠진 분은 직전 값을 이어 쓴다 (전력 채널 패킷 손실 대비). T, P가 빠지면 NaN으로 둔다
    (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
 """
 from __future__ import annotations
@@ -140,6 +141,10 @@ class StreamingDetector:
         for m in self.modules:
             self.score_hist[m].append(scores[m])
         fired = [m for m in self.modules if scores[m] > art["thr"][m]]
+        # 예열: 처음 WINDOW_H분은 열모델 창이 차지 않아 경보를 내지 않는다.
+        # (simulation의 임계값은 [WINDOW_H:] 구간으로 정했고, step3 평가도 처음 WINDOW_H분을 제외한다)
+        if self.count < H:
+            fired = []
         alarm = bool(fired)
 
         res = MinuteResult(index=self.count, bin_ts=int(a["ts"][t]), T_rep=float(T[t]), T_est=float(T[t]),

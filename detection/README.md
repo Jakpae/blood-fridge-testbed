@@ -66,7 +66,8 @@ python -m emulator --keys-file .env --speed 0 --duration-min 400 --attack offset
 3. **입력이 빠졌을 때**
    - 전력(`W`, `Ta`)이 빠진 분은 직전 값을 이어 쓴다.
    - 온도(`T`)가 빠진 분은 마지막 보고값에서 열모델로 굴린 값을 `T_est`로 낸다. 원본 누락 복원의 "열 모델(전력)" 방식과 같다.
-4. **압력 입력**
+4. **예열 30분**: 탐지기를 켠 뒤 처음 30분(`WINDOW_H`)은 경보를 내지 않는다. 원본의 임계값과 평가도 이 구간을 제외한다.
+5. **압력 입력**
    - 실물에서는 압력 대신 증발기 온도 `Te`를 쓴다. 엔진에는 `psat_r134a(Te)`로 바꿔서 넣는다.
    - 가상 센서는 `tsat_r134a(P)`, 즉 증발 온도를 입력으로 쓰므로, 냉매 종류와 상관없이 `Te`를 그대로 쓰는 것과 같다.
 
@@ -102,7 +103,39 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # �
 | `test_service.py` | 에뮬레이터 메시지 3,960건이 모두 검증을 통과하고, det/est와 det/alarm이 규약대로 서명되며, 공격 시작 추정이 실제와 10분 안에 든다 |
 | `test_live_pipeline.py` | 에뮬레이터 프로세스 → Mosquitto → 탐지기 프로세스 → 경보 수신 (Mosquitto가 없으면 건너뜀) |
 
+## 평가와 내보내기 (InfluxDB)
+
+```powershell
+# 정답(gt)과 탐지 결과(det)를 비교한다. 에뮬레이터 시각이 미래면 --stop을 직접 지정한다.
+python -m detection evaluate --env-file gateway/.env --start 2026-12-20T00:00:00Z --stop 2026-12-22T00:00:00Z --out eval.csv
+# 측정값을 1분 CSV로 내보낸다 (실측 보정 calibrate --csv의 입력)
+python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
+```
+
+정답(gt/tele)은 `gt` bucket(게이트웨이 #22 이후)과 `--bucket`(기본 `tele`, 분리 전 데이터)을 합쳐 읽습니다. 조회 범위가 분리 시점을 걸쳐도 정답이 빠지지 않습니다.
+
+시각 기준이 다른 점에 주의합니다. gt는 10초 구간 **시작** 시각이고, det/est·det/alarm은 1분 구간 **끝** 시각(`bin_ts + 60초`)으로 저장됩니다. `evaluate`는 det를 1분 늦춘 범위로 읽은 뒤 구간 시작이 `[--start, --stop)` 안인 것만 씁니다. `--start`와 `--stop`은 UTC 분 단위로 내려서 세 종류 모두 같은 분을 고릅니다 (예: 12:00:30 → 12:00). 마지막 분의 det는 탐지기가 분이 끝나고 grace(기본 15초) 뒤에 발행하므로, `--stop now()`로 조회할 때는 분이 바뀌고 15초 넘게 지난 뒤에 실행합니다.
+
+`export`의 압력(`P`, bar)은 실시간 탐지기와 같은 규칙으로 만듭니다. 10초 표본마다 P(kPa)가 있으면 P, 없으면 Te를 포화압력으로 바꾼 뒤 1분 평균을 냅니다.
+
+`evaluate`가 내는 지표 (`detection/evaluate.py`):
+
+| 지표 | 정의 |
+|---|---|
+| `detected`, `delay_min` | 공격 구간 안에서 처음 시작된 경보, 공격 시작부터의 지연 [분] |
+| `onset_err_min` | 추정한 조작 시작 − 실제 공격 시작 [분] |
+| `MAE_reported` / `MAE_restored` | 공격 구간 중 경보가 켜진 분의 보고 온도 오차와 복원 온도 오차 |
+| `false_alarms`, `false_alarms_per_day` | 공격 구간 밖에서 시작된 경보 |
+| `aftermath_alarms` | 공격이 끝난 뒤 60분 안에 시작된 경보 (오경보와 따로 센다) |
+| `margin_6c_min` | 실제 온도가 처음 6°C를 넘은 분 - 첫 경보 분. 양수면 넘기 전에 경보 (공격 구간별) |
+| `exceeded_6c`, `alarm_before_6c` | 6°C를 넘은 공격 수, 그중 넘기 전에 경보가 울린 수 |
+| `missing_MAE` | `missing` 구간에서 보고값이 없을 때 복원 온도 오차 |
+
+게이트웨이 전체 구성(TLS, ACL)에서 확인한 결과: `drift` 공격(150분)을 넣었을 때 37분 만에 탐지했다. 복원 오차는 보고값 0.94 °C → 복원값 0.06 °C였다.
+
 ## 아직 남은 것
+
+- **경보가 풀리지 않을 수 있다.** 공격이 끝나도 `switch` 같은 CUSUM 점수는 다음 전환 시점까지 값을 유지해서 경보가 계속 켜져 있을 수 있다. 원본 평가에는 공격 종료가 없어서 다루지 않은 부분이다. 운영에서는 운영자가 확인하고 초기화하는 절차가 필요하다 (후속 과제).
 
 - 게이트웨이(#13)가 merge되면 `integrity.py`가 자동으로 게이트웨이 구현을 쓴다. 지금은 대체 구현을 쓴다.
 - 탐지기가 받은 노드별 마지막 `(boot, seq)`는 `--state-dir`의 `last_{site}_{fridge}.json`에 1분마다 저장한다. 재시작해도 이미 받은 메시지는 replay로 거부한다.

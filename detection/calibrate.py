@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from ._simlib import sim_config, sim_core
+from .binning import fill_pressure_from_te
 
 DAY = sim_config.DAY
 
@@ -53,9 +54,7 @@ def csv_datasets(path):
     - 검증과 보정은 서로 겹치지 않는 날로 나눈다.
     """
     df = pd.read_csv(path)
-    if "Te" in df:
-        te_p = pd.Series(sim_core.psat_r134a(pd.to_numeric(df["Te"], errors="coerce").to_numpy(float)), index=df.index)
-        df["P"] = pd.to_numeric(df["P"], errors="coerce").fillna(te_p) if "P" in df else te_p
+    fill_pressure_from_te(df)
     need = {"T", "P", "W", "Ta"}
     if not need <= set(df.columns):
         raise SystemExit(f"CSV에 {sorted(need - set(df.columns))} 열이 없다 (P 대신 Te도 가능)")
