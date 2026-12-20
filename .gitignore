@@ -27,3 +27,8 @@ data/raw/
 Thumbs.db
 desktop.ini
 ~$*
+
+# Emulator local state
+emulator/.state/
+detection/.state/
+detection/artifacts/

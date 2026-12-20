@@ -1,0 +1,29 @@
+apiVersion: 1
+
+datasources:
+  - name: InfluxDB-Tele
+    uid: bft-influx-tele
+    type: influxdb
+    access: proxy
+    url: ${INFLUX_URL}
+    isDefault: true
+    editable: false
+    jsonData:
+      version: Flux
+      organization: ${INFLUX_ORG}
+      defaultBucket: tele
+      tlsSkipVerify: false
+    secureJsonData:
+      # 반드시 tele 버킷 읽기 전용 토큰만 사용한다. gt 버킷 접근 권한을 주지 않는다.
+      token: ${INFLUX_TELE_READ_TOKEN}
+
+  - name: Prometheus-Gateway
+    uid: bft-prom-gateway
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 5s

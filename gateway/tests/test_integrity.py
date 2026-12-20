@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from collector.integrity import verify
-from collector.main import Collector
+from collector.main import Collector, deliver
 
 NODE = "lab01/fr01/env"
 TOPIC = f"bft/v1/{NODE}/tele"
@@ -41,7 +41,7 @@ def test_priority():
 
 def test_restart(tmp_path, monkeypatch):
     writes = []
-    monkeypatch.setattr("collector.main.write", lambda t, b: writes.append(b))
+    monkeypatch.setattr("collector.main.write", lambda bucket, lines: writes.extend(lines))
     path = tmp_path / "test.db"
     first = Collector(path, KEYS, "message")
     assert first.receive(TOPIC, packet(seq=100)) == "ok"
@@ -51,6 +51,8 @@ def test_restart(tmp_path, monkeypatch):
     assert second.receive(TOPIC, packet(boot=2)) == "ok"
     assert second.receive(TOPIC, packet(seq=101)) == "replay"
     assert second.receive(TOPIC, b"bad") == "malformed"
+    assert deliver(second.db)
+    assert not deliver(second.db)
     assert len(writes) == 2
     assert second.db.execute("SELECT count(*) FROM verdict").fetchone() == (5,)
     second.db.close()
@@ -83,3 +85,25 @@ def test_verdict_migration_and_evidence(tmp_path, monkeypatch):
     assert collector.db.execute("SELECT * FROM verdict WHERE received=0").fetchone() == (
         0, "old", "ok", None, None, None, None, None)
     collector.db.close()
+
+
+def test_retry_after_restart(tmp_path, monkeypatch):
+    path = tmp_path / "retry.db"
+    first = Collector(path, KEYS, "message")
+    first.receive(TOPIC, packet())
+
+    def unavailable(bucket, lines):
+        raise ConnectionRefusedError()
+
+    monkeypatch.setattr("collector.main.write", unavailable)
+    with pytest.raises(ConnectionRefusedError):
+        deliver(first.db)
+    first.db.close()
+    second = Collector(path, KEYS)
+    writes = []
+    monkeypatch.setattr("collector.main.write", lambda bucket, lines: writes.extend(lines))
+    assert deliver(second.db)
+    assert writes[0].endswith(f" {NOW}")
+    assert second.receive(TOPIC, packet()) == "replay"
+    assert not deliver(second.db)
+    second.db.close()

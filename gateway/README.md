@@ -18,7 +18,7 @@ docker compose logs -f collector
 각 냉장고에 대해 pwr, env, det, gt의 MQTT 비밀번호와 HMAC 키를 각각 설정한다.
 예를 들어 fr01-pwr 계정은 MQTT_FR01_PWR와 BFT_KEY_LAB01_FR01_PWR를 사용한다.
 기존 .env는 FRIDGE를 FRIDGES로 바꾸고 MQTT_PWR 등 노드 비밀번호 변수에
-냉장고 ID를 넣는다. collector와 eval은 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
+냉장고 ID를 넣는다. collector, eval, dashboard는 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
 InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env와 볼륨을 함께 보존한다.
 
 기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
@@ -45,6 +45,17 @@ Mosquitto Dynamic Security의 기본 정책은 거부다. 실제 토픽 앞에�
 | {fridge}-det | det/est, det/alarm, det/status | pwr 및 env의 tele, status |
 | collector | 없음 | pwr, env, gt의 tele 및 det/est, det/alarm |
 | eval | 없음 | gt/tele, det/est, det/alarm |
+| dashboard | 없음 | pwr/status, env/status, det/status, det/alarm |
+
+dashboard는 위 개별 토픽 외에 `bft/v1/+/+/+/status`와 `bft/v1/+/+/det/alarm`도 구독할 수 있다.
+실제 수신은 SITE와 FRIDGES에 등록한 냉장고의 네 토픽으로 제한한다. gt/status도 전달하지 않는다.
+gt 개별 토픽, tele, det/est 구독과 모든 발행은 거부한다.
+
+새 환경은 초기화 도구가 MQTT_DASHBOARD를 생성한다. 기존 환경은 gateway/.env에
+독립적으로 생성한 난수 비밀번호를 MQTT_DASHBOARD로 추가한 뒤
+`docker compose up -d --build --force-recreate broker`로 적용한다. 대시보드에는
+`MQTT_USERNAME=dashboard`와 같은 MQTT_DASHBOARD 값만 MQTT 인증 정보로 전달한다.
+브로커 기동 시 값이 없거나 비어 있으면 계정 설정을 중단한다.
 
 collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 해당 냉장고의 {fridge}-det 계정만 준다.
 서명 없는 status는 수집하지 않는다. CLOCK=wall은 과거 30초와 미래 5초를 허용한다.
@@ -60,8 +71,26 @@ v_ 접두사가 붙은 값이다. null은 생략하고 scores 객체는 JSON 문
 received(ms), topic, code 외에 id, boot, seq, ts와 MQTT 원본 바이트의 SHA-256
 (payload_sha256)을 기록한다. 해석할 수 없는 필드는 NULL이며 거부된 메시지의
 필드는 인증되지 않았을 수 있다. 기존 로그는 유지하고 새 열만 NULL로 추가한다. ok만 InfluxDB로 전송하고
-성공한 노드의 마지막 (boot, seq)를 counters에 기록한다. 두 DB는 독립적이다.
-DB 장애 시 수집기는 실패 후 재시작하며 재전달 시점에 신선도 검사를 다시 수행한다.
+판정, counters의 마지막 (boot, seq), pending의 전송 대기 표본을 한 트랜잭션으로
+저장한 뒤 MQTT 수신을 완료한다. 별도 스레드가 rowid 순서로 기본 최대 500행씩 가져온다.
+.env의 INFLUX_BATCH_SIZE로 한 번에 가져올 행 수를 1~5000 범위에서 조정할 수 있다.
+대기열이 비었을 때 다음 전송 확인 주기는 INFLUX_POLL_MS로 정한다(기본 100 ms, 1~60000 ms).
+밀린 행이 있으면 주기를 기다리지 않고 다음 묶음을 바로 처리한다. 설정을 바꾼 뒤에는
+`docker compose up -d --force-recreate collector`로 수집기를 다시 만든다.
+버킷별로 순서를 유지하며 줄바꿈으로 연결해 한 번에 전송하고 성공한 행만 지운다.
+설정한 행 수가 찰 때까지 기다리지 않는다. 400 응답을 받은 묶음만 전부 한 건씩 다시 보낸다.
+413·422는 묶음을 반으로 나눠 재시도하며 한 건으로도 거부된 행만 보류한다.
+401은 토큰 인증, 403은 버킷 쓰기 권한을 확인하도록 상태 코드와 버킷을 로그에 남긴다.
+이때 행은 대기 상태로 유지한다. 토큰을 교체했다면 수집기 컨테이너를 다시 생성한다.
+DB 중단 중에도 수신은 계속하며 1, 2, 4, 8초 이후 최대 10초 간격으로 재시도한다.
+재시작해도 수신 시점의 판정을 유지한다. 쓰기 직후 중단되면 같은 점을 다시 쓸 수 있다.
+디스크 여유와 `SELECT failed,count(*) FROM pending GROUP BY failed`를 확인한다.
+NULL은 대기 중, -1은 값 변환 실패, 400·413·422는 DB의 형식·크기 오류로 보류된 행이다.
+원인을 해결한 뒤 해당 행의 failed를 NULL로 바꾸면 재시도한다.
+
+Compose의 buckets 서비스가 기존 볼륨에서도 gt 버킷을 확인하고 없으면 생성한다.
+새 gt/tele은 gt 버킷의 tele measurement에만 쓴다. 과거 tele 데이터는 자동 이전하지 않는다.
+평가용 계정에만 gt 읽기를 허용하고 대시보드에는 tele 전용 읽기 토큰을 부여한다.
 
 ```sh
 docker compose exec collector python -c "import sqlite3; print(sqlite3.connect('state/gateway.db').execute('select code,count(*) from verdict group by code').fetchall())"
@@ -85,3 +114,7 @@ MQTT_HOST도 같은 값으로 설정한다. 발행기는 10초 간격으로 env 
 통합 테스트는 양쪽 포트에서 det의 구독·발행 권한을 확인하고 새 env 표본을
 발행해 같은 밀리초의 온도를 DB에서 조회한다. UDP 123의 NTP 응답과 시각도 검사한다. 테스트용 boot는 state/test_boot_{fridge}에
 보존된다. 동일 ID의 에뮬레이터와 카운터가 충돌하지 않도록 별도 실험 환경에서 실행한다.
+
+전용 테스트 프로젝트에서만 LIVE와 LIVE_OUTAGE를 모두 1로 설정하고 같은 Compose
+프로젝트 이름으로 `python -m pytest -q`를 실행한다. gt 표본을 두 버킷에서 대조하고
+InfluxDB를 실제로 중지한 동안 보낸 네 표본을 31초 이상 지난 뒤 재기동해 모두 조회한다.

@@ -1,0 +1,89 @@
+# emulator: 가상 혈액 냉장고 노드
+
+하드웨어 없이 전체 파이프라인(게이트웨이 → 탐지 → 대시보드 → 네트워크 실험)을 개발할 수 있도록 만든 가상 노드다.
+`simulation/`의 물리 모델(`sim.py`)과 공격 수식(`attacks.py`)을 **수정 없이 불러와서**, 그 결과를 `docs/interfaces.md` v1 규약대로 MQTT로 발행한다.
+
+발행하는 토픽은 냉장고 하나마다 아래와 같다.
+
+| 토픽 | 내용 |
+|---|---|
+| `bft/v1/{site}/{fridge}/pwr/tele` | W, V, I, PF, Wh, Ta (서명됨) |
+| `bft/v1/{site}/{fridge}/env/tele` | T(표시 온도, 공격 대상), Te(증발기 온도), P(kPa) (서명됨) |
+| `bft/v1/{site}/{fridge}/gt/tele` | T_true, door, attack (정답, 평가 전용, 서명됨) |
+| `bft/v1/{site}/{fridge}/{node}/status` | retain + LWT |
+
+## 설치
+
+저장소 루트에서 실행한다.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r emulator/requirements.txt
+```
+
+## 실행
+
+```powershell
+# 1) 노드 키 만들기 (한 번만). 게이트웨이 .env를 이미 만들었다면 그 파일을 그대로 써도 된다.
+python -m emulator keygen --fridges 1 --with-det --out .env
+
+# 2) 브로커로 발행 (1초에 시뮬레이션 1분)
+python -m emulator --broker localhost --keys-file .env --speed 60
+
+# 공격 주입: 30시간째부터 히터를 강제로 켜고 어제 기록을 틀어 준다
+python -m emulator --keys-file .env --speed 60 --attack defrost_replay --at 1800
+
+# 게이트웨이(#5) 브로커에 계정으로 접속 + TLS
+python -m emulator --keys-file gateway/.env --auth-file gateway/.env --tls --cafile gateway/certs/generated/ca.crt --speed 60
+
+# 브로커 없이 메시지 확인 (JSON Lines)
+python -m emulator --stdout --keys-file .env --speed 0 --duration-min 5
+```
+
+### 주요 옵션
+
+| 옵션 | 기본값 | 설명 |
+|---|---|---|
+| `--speed` | 1 | 재생 배율. 1은 실시간, 60은 1초에 1분, 0은 최대 속도 (시뮬레이션 1분마다 브로커 수신 확인을 기다려 노드 간 진행 차이를 1분 안으로 묶는다). **게이트웨이를 거쳐 탐지기까지 돌릴 때는 300 이하**를 쓴다. 0(초당 약 16분)은 탐지기 처리 속도(1분에 약 45 ms)보다 빨라서, 브로커가 탐지기 대기열(1000건)이 넘친 메시지를 버린다 |
+| `--duration-min` | 2880 | 시나리오 길이 [분] (2일) |
+| `--start` | 다음 정각 분 | 시뮬레이션 시작 시각 (예: `2026-12-20T09:00`). 하루 주기(외기 온도, 문 열림, 제상)를 결정한다. 생략하고 `--speed 1`이면 실제 UTC 시각에 맞춰 보내고, 접속이 늦어 이미 5초 넘게 지난 표본은 건너뛴다 |
+| `--fridges` | 1 | 냉장고 수. `fr01`, `fr02`, …는 `simulation/config.py`의 냉장고 8종 파라미터를 차례로 쓴다 |
+| `--attack`, `--at`, `--attack-len` | — | `simulation/attacks.py`의 공격 이름, 시작 [분], 길이 [분] |
+| `--attack-fridge` | fr01 | 공격할 냉장고 |
+| `--seed` | 2026 | 같은 시드면 같은 데이터가 나온다 |
+| `--no-gt` | — | 정답 데이터를 발행하지 않는다 |
+| `--keys-file` | — | `BFT_KEY_*`가 담긴 .env (없으면 환경변수) |
+| `--auth-file` | — | MQTT 계정 .env. `MQTT_FR01_PWR`(계정 `fr01-pwr`)를 먼저 찾고, 없으면 `MQTT_PWR`(계정 `pwr`)를 쓴다 |
+
+공격 종류는 `offset`, `spike`, `drift`, `multi`, `defrost_freeze`, `defrost_replay`, `compoff_replay`, `missing`이다.
+- `defrost_*`와 `compoff_replay`는 실제 설비 조작이 함께 일어나므로, 공격이 시나리오 끝까지 이어진다.
+- `*_replay`는 하루 전 기록을 쓰므로 `--at`이 1440 이상이어야 한다.
+
+## 동작 방식과 규약 해석
+
+- **1분 값을 10초마다 6번 발행한다.** 한 분 안의 메시지 6개는 그 분의 시뮬레이션 값과 같다. 그래서 탐지기가 UTC 1분 단위로 평균을 내면 `simulation/`의 1분 값과 같아진다(반올림 오차만 남는다).
+- **`ts`는 10초 평균 구간의 시작 시각이다.** (00:00:00, 00:00:10, …, 00:00:50) 그래야 메시지가 자기 분 구간에 들어간다.
+  - 규약에 이 부분이 정해져 있지 않아서 `docs/interfaces.md` 보완을 제안해 두었다.
+- **`V`, `I`, `PF`, `Wh`는 합성값이다.** `simulation/`에는 W만 있어서 W에서 계산했다. 탐지에는 W만 쓴다.
+- **`Te`는 시뮬레이션 압력을 R-134a 포화온도로 바꾼 값이고, `P`는 같은 압력을 kPa로 바꾼 값이다.**
+- **결측(`missing` 공격)이면 `env/tele`에서 `T` 키를 뺀다.**
+- **`boot`는 `emulator/.state/boot.json`에 저장한다.** 실행할 때마다 1씩 늘어나고, `seq`는 0부터 다시 시작한다. 이 폴더는 git에 올리지 않는다.
+- **노드마다 MQTT 클라이언트를 따로 만든다.** 노드별 계정과 LWT를 갖게 하기 위해서다. 브로커의 CONNACK을 받은 뒤에 발행을 시작하고, 끝낼 때 모든 QoS 1 전송 확인(PUBACK)을 기다린다.
+
+## 테스트
+
+```powershell
+pytest emulator/tests -q
+# 실제 Mosquitto를 거치는 통합 테스트까지 돌리려면:
+$env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest emulator/tests -q
+```
+
+| 테스트 | 확인하는 것 |
+|---|---|
+| `test_scenario.py` | 공격 8종 모두 `simulation/attacks.py`의 `make_episode()`와 값이 같다 |
+| `test_envelope.py` | 봉투 형식, 고정 테스트 벡터, 변조·재전송·ID 불일치 판정 |
+| `test_runner.py` | 모든 메시지가 규약 6장 검증을 통과한다. ts 격자, seq와 boot 증가, 1분 평균이 시나리오와 같다, 결측 처리 |
+| `test_live_mqtt.py` | Mosquitto를 거쳐 메시지가 빠짐없이 전달되고 검증을 통과한다 (Mosquitto가 없으면 건너뜀) |
+
+`tests/spec_verifier.py`는 `docs/interfaces.md` 6장을 문서 그대로 옮긴 **테스트 전용 참조 구현**이다. 실제 수신 검증은 게이트웨이(`gateway/collector/integrity.py`, #5)가 한다.

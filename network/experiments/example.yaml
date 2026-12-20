@@ -1,0 +1,16 @@
+scenario_id: baseline-offset
+emulator:
+  fridges: 2
+  minutes: 330
+  seed: 2026
+  start: "2026-12-20T00:00:00Z"
+  speed: 0
+  attack:
+    kind: offset
+    at: 250
+    fridge: fr01
+    length: 80
+measurements: [evaluate, observe, verdict]
+repeat: 1
+timeout: 180
+injection: null
