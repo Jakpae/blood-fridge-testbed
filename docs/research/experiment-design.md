@@ -195,10 +195,10 @@
 
 | 실험 설계 지표 (3장) | `impairment_episodes.csv` 열 | `detection/evaluate.py` 출력 필드 | 비고 |
 | --- | --- | --- | --- |
-| 공격 유형 | `cps_attack` | `episodes[].attack` | `simulation/attacks.py` 이름 |
+| 공격 유형 및 구간 길이 | `cps_attack` | `episodes[].attack`, `episodes[].start_min`, `episodes[].length_min`, `summary.minutes_evaluated` | `simulation/attacks.py` 이름, 구간 시작·길이(분) |
 | 공격 탐지 여부 (TPR) | `detected` | `episodes[].detected`, `summary.detected` / `summary.attacks` | `delay_min is not None` |
 | 탐지 지연 (TTD) | `delay_min` | `episodes[].delay_min`, `summary.delay_median_min` | 단위: 분 (구 `ttd_min`에서 정렬) |
-| 6°C 도달 시각 · 여유 시간 | `cross_6c_min`, `margin_6c_min` | `episodes[].cross_6c_min`, `episodes[].margin_6c_min`, `summary.alarm_before_6c` | 양수면 6°C 도달 전 경보 |
+| 6°C 도달 시각 · 여유 시간 | `cross_6c_min`, `margin_6c_min` | `episodes[].cross_6c_min`, `episodes[].margin_6c_min`, `summary.exceeded_6c`, `summary.alarm_before_6c` | 양수면 6°C 도달 전 경보 (`exceeded_6c`는 6°C 초과 에피소드 수) |
 | 오경보 · 공격 종료 여파 | `false_alarms`, `aftermath_alarms` | `summary.false_alarms`, `summary.aftermath_alarms`, `summary.false_alarms_per_day` | 공격 종료 후 60분 내 경보는 `aftermath_alarms`로 분리 |
 | 보고 온도 · 복원 온도 MAE | `MAE_reported`, `MAE_restored` | `episodes[].MAE_reported`, `episodes[].MAE_restored` | 공격 구간 내 경보 활성 분 기준 |
 | 결측 구간 복원 MAE | *(에피소드/요약)* | `summary.missing_MAE` | `attack=="missing"` 구간 `T_rep` 결측 분 기준 |
