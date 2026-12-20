@@ -40,21 +40,44 @@
 
 ## 진행 현황
 
-> 마지막 갱신: 2026-12-20. 큰 작업이 merge될 때마다 이 표를 갱신한다.
+> 마지막 갱신: 2026-12-20. 큰 작업이 merge될 때마다 이 절을 갱신한다. 최신 상태는 [열린 PR](https://github.com/Jakpae/blood-fridge-testbed/pulls)과 [이슈](https://github.com/Jakpae/blood-fridge-testbed/issues)를 본다.
+
+상태: ✅ 완료(merge됨) · 🟢 리뷰 통과, merge 대기 · 🔄 작업·리뷰 중 · ⏳ 선행 작업 대기 · ❓ 사람 결정 대기
 
 | 단계 | 이슈 | 작업 | 담당 | 상태 |
 |---|---|---|---|---|
-| M0 | #1 | 인터페이스 규약 v1 → v1.1 (`ts` 기준 명확화) | Claude + 사람 | ✅ 완료 |
+| M0 | #1 | 인터페이스 규약 v1 → v1.1 (`ts` 기준 명확화) | Claude + 사람 | ✅ 완료 (#12, #15) |
 | M1 | #2 | 하드웨어 설계 문서 (BOM, 핀맵, 배선도, 안전 수칙) | Gemini | ✅ 완료 (#16) |
 | M1 | #5 | 게이트웨이 (Mosquitto, 수집기, InfluxDB, chrony) | GPT | ✅ 완료 (#13) |
-| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18) |
-| M1 | #3 | 가상 노드 에뮬레이터 | Claude | 🔄 리뷰 중 (#14) |
-| M1 | #4 | ESP32 펌웨어 | GPT | ⏳ 대기 |
-| M1 | #9 | 연구 문서 (선행연구, 실험 설계, 위협 모델) | Gemini | ⏳ 대기 |
-| M2 | #6 | 실시간 탐지 엔진 | Claude | 🔄 리뷰 중 (#17) |
-| M2 | #19 | 게이트웨이 후속 (gt 저장소 분리, DB 쓰기 실패 처리) | GPT | ⏳ 대기 |
-| M2 | #7 | 대시보드와 알림 | Gemini | ⏳ #13, #17 이후 |
-| M3 | #8 | 네트워크 실험 도구 | GPT | ⏳ #14, #17 이후 |
+| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18) · 🔄 수정 재리뷰 중 (#26) |
+| M1 | #3 | 가상 노드 에뮬레이터 | Claude | 🟢 merge 대기 (#14, GPT 리뷰) |
+| M1 | #4 | ESP32 펌웨어 (전력·환경 노드) | GPT | 🟢 merge 대기 (#23, Claude 리뷰). 실물 검증은 부품 도착 후 |
+| M1 | #9 | 연구 문서 (선행연구, 위협 모델, 실험 설계, 논문 목차) | Gemini | 🟢 merge 대기 (#24, Claude 리뷰·출처 대조) |
+| M1 | #34 | 하드웨어 문서 `(미확인)` 48건 확인 | Gemini | 🔄 리뷰 대기 (#37) |
+| M2 | #6 | 실시간 탐지 엔진 | Claude | 🟢 merge 대기 (#17, GPT 리뷰). #14 다음 |
+| M2 | — | 탐지 평가·InfluxDB 내보내기 도구 | Claude | 🟢 merge 대기 (#25, GPT 리뷰). #17 다음 |
+| M2 | #19 | 게이트웨이 후속 (gt bucket 분리, InfluxDB 장애 복구) | GPT | 🟢 merge 대기 (#22, Claude 리뷰) |
+| M2 | #7 | 대시보드와 알림 (Grafana, 텔레그램·메일) | Gemini | 🟢 merge 대기 (#28, Claude 리뷰) |
+| M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ⏳ #22 merge 후 시작 |
+| M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ⏳ #22 merge 후 시작 |
+| M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 Draft (#29) |
+| M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | 🔄 Draft (#33). 담당 변경 승인 필요 |
+| M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | ⏳ 예정 |
+| M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ⏳ #24 merge 후 시작 |
+| — | #27 | 규약 v1.2 후보: 늦게 도착한 표본을 `late`로 저장 | Claude + GPT | ❓ 사람 결정 대기 |
+
+### merge 순서 (사람이 한다)
+
+1. **#22 + #26 (함께):** 서로의 CI 실패를 고친다. #22는 `gateway/pytest.ini`를 추가하고, #26은 compose 검사, mosquitto AppArmor, 비밀정보 검사 범위를 고친다.
+2. **#23, #24, #28, #21:** 서로 독립이다.
+3. **#14 → #17 → #25:** 브랜치가 쌓여 있으므로 이 순서를 지킨다.
+4. **#29, #33, #37:** Draft를 끝내고 리뷰가 통과한 뒤.
+
+### 사람이 정할 것
+
+- **#27:** 재전송된 표본 중 30초가 지났지만 1시간 이내인 것을 `late`로 저장할지 정한다. 승인하면 규약 v1.2를 만든다.
+- **실험 설계 D1~D8:** `docs/research/experiment-design.md` 7장(#24)에 있다. 실물 냉장고 범위, netem 적용 채널, 반복 횟수, 통계 검정 등이다.
+- **#33의 담당 변경:** `network/attacks/`와 `network/impair/`를 Claude로 옮긴다. `interface-change` 라벨이 있으니 승인이 필요하다.
 
 ### 지금까지 확인한 결과
 
@@ -73,7 +96,9 @@
 - **전체 구성 (게이트웨이 + 에뮬레이터 + 탐지기)**: 실제 계정·ACL·TLS(8883)로 냉장고 2대를 1초에 2분 속도로 돌렸다.
   - 탐지기 수신 3,948건이 모두 검증을 통과했고, 공격 직후 경보가 발생했다(원인 `T+P`).
   - InfluxDB에는 측정값과 탐지 결과가 모두 저장됐다.
-- **알려진 한계**: 에뮬레이터를 최대 속도로 돌리면 Mosquitto 대기열 한도(기본 1,000건)를 넘어서 메시지가 버려진다. #19에서 설정을 조정한다.
+- **알려진 한계**
+  - 에뮬레이터를 최대 속도(`--speed 0`)로 게이트웨이를 거쳐 돌리면, 탐지기 대기열 한도(기본 1,000건)를 넘어 메시지가 버려진다. 게이트웨이를 거칠 때는 `--speed 300` 이하를 쓴다(`emulator/README.md`).
+  - GitHub CI에서만 통합 테스트가 `ConnectionRefused`로 실패했다. Ubuntu의 mosquitto AppArmor 프로필이 tmp 경로의 설정 파일을 막기 때문이고, #26에서 고친다. 테스트는 이제 브로커가 뜨지 않으면 브로커 로그를 함께 보여 준다(`emulator/testing.py`).
 
 ## 빠른 시작 (하드웨어 없이)
 
@@ -140,9 +165,9 @@ python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120
 | `emulator/` | 가상 노드: 하드웨어 없이 규약대로 데이터를 발행한다 | #14 |
 | `detection/` | 실시간 탐지 엔진 (simulation에서 포팅) | #17 |
 | `gateway/` | MQTT 브로커, 수집기, InfluxDB, NTP (`docker compose`) | [README](gateway/README.md) |
-| `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드) | #4 |
-| `network/` | 공격·방어·성능 측정 실험 | #8 |
-| `dashboard/` | 대시보드와 알림 | #7 |
+| `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드) | #23 |
+| `network/` | 성능 측정과 실험 실행기 (GPT), 공격·손상 주입 `attacks/`·`impair/` (Claude) | #29, #33 |
+| `dashboard/` | 대시보드(Grafana)와 경보 알림(텔레그램·메일) | #28 |
 | `hardware/` | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 | [README](hardware/README.md) |
 | `data/` | 실측 데이터 (원본은 git에 올리지 않음) | |
 | `docs/` | 인터페이스 규약, 에이전트 배정, 연구 문서(`research/`) | [interfaces.md](docs/interfaces.md) |
