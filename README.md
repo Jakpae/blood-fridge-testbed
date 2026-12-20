@@ -60,18 +60,18 @@
 | M2 | — | 탐지 평가·InfluxDB 내보내기 도구 | Claude | ✅ 완료 (#25 → #41) |
 | M2 | #19 | 게이트웨이 후속 (gt bucket 분리, InfluxDB 장애 복구) | GPT | ✅ 완료 (#22) |
 | M2 | #7 | 대시보드와 알림 (Grafana, 텔레그램·메일) | Gemini | ✅ 완료 (#28) |
-| M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ⏳ 시작 가능 (#22 merge됨) |
-| M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ⏳ 시작 가능 (#22 merge됨) |
+| M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ✅ 완료 (#44) |
+| M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ✅ 완료 (#45) |
 | M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 Draft (#29) |
 | M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | 🔄 Draft (#33). 담당 변경 승인 필요 |
-| M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | ⏳ 예정 |
+| M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | 🔄 리뷰 대기 (#38) |
 | M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ⏳ 시작 가능 (#24 merge됨) |
-| — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ⏳ 예정 |
+| — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | 🔄 작업 중 |
 | — | #27 | 규약 v1.2 후보: 늦게 도착한 표본을 `late`로 저장 | Claude + GPT | ❓ 사람 결정 대기 |
 
 ### 남은 merge
 
-- **#37:** Claude가 리뷰한 뒤 merge한다.
+- **#37, #38:** Claude가 리뷰한 뒤 merge한다.
 - **#29, #33:** Draft를 끝내고 교차 리뷰가 통과한 뒤 merge한다. #29가 쓰는 에뮬레이터와 탐지 엔진은 이미 main에 있다.
 - 쌓인 브랜치 PR은 base가 `main`인지 확인하고 merge한다. #17과 #25는 base가 쌓인 브랜치여서 #39, #41로 다시 옮겼다.
 
@@ -157,7 +157,7 @@ python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file g
 python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120 --duration-min 400 --attack offset --at 300
 ```
 
-실시간 재생(`--speed 1`)을 할 때는 `CLOCK=wall` 그대로 두고, 탐지기의 `--clock message`도 뺀다. 대시보드(Grafana, 알림)까지 보려면 [`dashboard/README.md`](dashboard/README.md)를 따라 읽기 전용 토큰을 만들고 `dashboard/`에서 `docker compose up --build -d`를 실행한다. 자세한 옵션은 각 폴더의 README를 본다.
+실시간 재생(`--speed 1`)을 할 때는 `CLOCK=wall` 그대로 두고, 탐지기의 `--clock message`도 뺀다. 대시보드(Grafana, 알림)까지 보려면 [`dashboard/README.md`](dashboard/README.md)를 따라 읽기 전용 토큰을 만들고, 대시보드 MQTT 계정 비밀번호 `MQTT_DASHBOARD`를 `gateway/.env`와 `dashboard/.env`에 같은 값으로 넣은 뒤 `dashboard/`에서 `docker compose up --build -d`를 실행한다. 자세한 옵션은 각 폴더의 README를 본다.
 
 ## 공격 시나리오
 
