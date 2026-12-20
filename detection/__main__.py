@@ -58,6 +58,9 @@ def build_parser():
             x.add_argument("--out", help="공격 구간별 결과 CSV")
         else:
             x.add_argument("--out", required=True)
+            x.add_argument("--exclude-late", action="store_true",
+                           help="늦게 도착한(late) 표본을 빼고 내보낸다. 실시간 탐지기가 본 입력과 같아진다 "
+                                "(기본: 넣어서 결측 구간을 사후에 채운다, 규약 v1.2)")
     return p
 
 
@@ -73,10 +76,14 @@ def export_main(args):
     base = f"{args.site}/{args.fridge}"
     pwr = ix.fields(args.bucket, "tele", f"{base}/pwr", args.start, args.stop)
     env = ix.fields(args.bucket, "tele", f"{base}/env", args.start, args.stop)
-    m = minute_table(pwr, env)
+    m = minute_table(pwr, env, include_late=not args.exclude_late)
     m.to_csv(args.out, index=False)
     days = len(m) / 1440
     print(f"저장: {args.out} ({len(m)}분 = {days:.1f}일, 열 {list(m.columns)})", file=sys.stderr)
+    if len(m) and m["late_n"].any():
+        what = "뺐다" if args.exclude_late else "넣었다"
+        print(f"late 표본이 있는 분 {int((m['late_n'] > 0).sum())}개 (표본 {int(m['late_n'].sum())}개)를 평균에 {what}",
+              file=sys.stderr)
     if days < 4:
         print("주의: calibrate --csv에는 정상 운전 4일 이상이 필요하다", file=sys.stderr)
 

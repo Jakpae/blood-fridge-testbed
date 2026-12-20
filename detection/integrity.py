@@ -4,7 +4,8 @@
 그 파일이 아직 없으면(게이트웨이 PR이 merge되기 전) 같은 시그니처의 대체 구현을 쓴다.
 
     verify(topic, payload, keys, last, *, now_ms=None, clock="wall") -> (code, body | None)
-    호출하는 쪽이 code == "ok"일 때 last[id] = (boot, seq)를 갱신한다.
+    호출하는 쪽이 code가 "ok" 또는 "late"일 때 last[id] = (boot, seq)를 갱신한다 (v1.2).
+    "late"는 30 s~3600 s 늦게 도착한 tele로, 수용하지만 실시간 모델에는 넣지 않는다.
 """
 from __future__ import annotations
 
@@ -14,6 +15,11 @@ import importlib.util
 import json
 import time
 from pathlib import Path
+
+ACCEPTED = ("ok", "late")      # 수용 판정 (v1.2). 그 밖의 코드는 거부
+TELE_MAX_AGE_MS = 3_600_000    # tele 저장 한도 = 펌웨어 보관 한도 (firmware/common/history.h)
+FRESH_MS = 30_000              # 실시간 신선도 한도 (tele는 넘으면 late, det/*는 stale)
+FUTURE_MS = 5_000
 
 GATEWAY_INTEGRITY = Path(__file__).resolve().parent.parent / "gateway" / "collector" / "integrity.py"
 
@@ -43,10 +49,14 @@ def _fallback_verify(topic, payload, keys, last, *, now_ms=None, clock="wall"):
         return "replay", None
     if clock == "wall":
         now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
-        if now - body["ts"] > 30_000:
+        age = now - body["ts"]
+        tele = topic.endswith("/tele")
+        if age > (TELE_MAX_AGE_MS if tele else FRESH_MS):
             return "stale", None
-        if body["ts"] - now > 5_000:
+        if -age > FUTURE_MS:
             return "future", None
+        if tele and age > FRESH_MS:
+            return "late", body
     return "ok", body
 
 

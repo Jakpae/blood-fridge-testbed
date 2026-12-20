@@ -70,6 +70,6 @@ def test_end_to_end(art_path, tmp_path):
     est = [t for t, _ in got if t.endswith("/det/est")]
     alarms = [json.loads(json.loads(p)["body"])["v"] for t, p in got if t.endswith("/det/alarm")]
     assert len(est) == MINUTES, err          # 마지막 분까지 모두 닫혀야 한다 (#17 리뷰)
-    assert "늦은 메시지 0" in err, err       # 노드별 도착 순서가 달라도 정상 표본을 버리지 않는다
+    assert "구간 마감 뒤 도착해 버린 표본 0" in err, err       # 노드별 도착 순서가 달라도 정상 표본을 버리지 않는다
     assert any(a["event"] == "start" for a in alarms), err
     assert "'ok'" in err and "auth_fail" not in err

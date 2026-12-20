@@ -5,6 +5,7 @@
 ```
 pwr/tele, env/tele (10초, 서명)
   → 수신 검증 (gateway/collector/integrity.py, 없으면 같은 규칙의 대체 구현)
+     ok만 집계한다. late(30초~1시간 늦게 온 tele, 규약 v1.2)는 (boot, seq)만 갱신하고 버린다
   → UTC 1분 구간 평균 (binning.py)
   → 엔진 (engine.py): 전력 상태(GMM) → 가상 온도 센서 → 열모델 30분 굴림 → 표준화 → CUSUM → 경보
   → det/est (매분), det/alarm (경보 시작·끝), 둘 다 det 키로 서명
@@ -101,6 +102,7 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # �
 | `test_engine_regression.py` | 원신호 8종이 "그 시점까지만 넣은 배치"와 정확히 같다. 공격 4종(`offset`, `multi`, `defrost_replay`, `compoff_replay`)의 첫 경보가 전체 배치와 5분 안에서 같다. 공격 전에는 경보가 없다. 복원 오차가 보고값보다 작다. 결측 구간을 복원한다. 전력 결측은 직전 값으로 채운다 |
 | `test_binning.py` | 1분 평균, grace, 빈 구간 생성, 늦은 메시지 처리, Te → P 변환 |
 | `test_service.py` | 에뮬레이터 메시지 3,960건이 모두 검증을 통과하고, det/est와 det/alarm이 규약대로 서명되며, 공격 시작 추정이 실제와 10분 안에 든다 |
+| `test_late.py` | 규약 v1.2 `late`: 30 s / 3600 s 경계, `det/*`는 30 s 초과면 `stale`, `late`보다 `replay`가 먼저다. 서비스는 `late`에서 `(boot, seq)`만 갱신한다. `export`는 `late`를 넣거나 뺄 수 있다. 게이트웨이 `verify()`와 같은지도 비교한다 (게이트웨이가 아직 v1.2 전이면 건너뜀) |
 | `test_live_pipeline.py` | 에뮬레이터 프로세스 → Mosquitto → 탐지기 프로세스 → 경보 수신 (Mosquitto가 없으면 건너뜀) |
 
 ## 평가와 내보내기 (InfluxDB)
@@ -117,6 +119,17 @@ python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --o
 시각 기준이 다른 점에 주의합니다. gt는 10초 구간 **시작** 시각이고, det/est·det/alarm은 1분 구간 **끝** 시각(`bin_ts + 60초`)으로 저장됩니다. `evaluate`는 det를 1분 늦춘 범위로 읽은 뒤 구간 시작이 `[--start, --stop)` 안인 것만 씁니다. `--start`와 `--stop`은 UTC 분 단위로 내려서 세 종류 모두 같은 분을 고릅니다 (예: 12:00:30 → 12:00). 마지막 분의 det는 탐지기가 분이 끝나고 grace(기본 15초) 뒤에 발행하므로, `--stop now()`로 조회할 때는 분이 바뀌고 15초 넘게 지난 뒤에 실행합니다.
 
 `export`의 압력(`P`, bar)은 실시간 탐지기와 같은 규칙으로 만듭니다. 10초 표본마다 P(kPa)가 있으면 P, 없으면 Te를 포화압력으로 바꾼 뒤 1분 평균을 냅니다.
+
+**늦게 도착한 표본 (`late`, 규약 v1.2, #27).** 연결이 끊긴 동안 노드가 보관했다가 30초~1시간 뒤에 보낸 표본은 게이트웨이가 `late=true` 필드를 붙여 저장합니다. 실시간 탐지기는 이 표본을 쓰지 않으므로, 그 분은 실시간으로는 결측입니다.
+- `export`(기본)는 `late` 표본을 평균에 넣습니다. 그 CSV를 `replay`에 넣으면 결측 구간을 사후에 복원한 결과를 얻습니다.
+- `export --exclude-late`는 `late`를 빼서 실시간 탐지기가 본 입력을 그대로 재현합니다.
+- 두 경우 모두 `late_n` 열에 그 분의 `late` 표본 수(pwr + env)를 남깁니다. 두 결과를 비교하면 저장 후 전달이 복원 오차를 얼마나 줄이는지 볼 수 있습니다 (실험 B-06).
+
+```powershell
+python -m detection export --env-file gateway/.env --start -1d --out with_late.csv
+python -m detection export --env-file gateway/.env --start -1d --exclude-late --out realtime.csv
+python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with_late.csv --out restored.csv
+```
 
 `evaluate`가 내는 지표 (`detection/evaluate.py`):
 
@@ -137,6 +150,6 @@ python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --o
 
 - **경보가 풀리지 않을 수 있다.** 공격이 끝나도 `switch` 같은 CUSUM 점수는 다음 전환 시점까지 값을 유지해서 경보가 계속 켜져 있을 수 있다. 원본 평가에는 공격 종료가 없어서 다루지 않은 부분이다. 운영에서는 운영자가 확인하고 초기화하는 절차가 필요하다 (후속 과제).
 
-- 게이트웨이(#13)가 merge되면 `integrity.py`가 자동으로 게이트웨이 구현을 쓴다. 지금은 대체 구현을 쓴다.
+- `integrity.py`는 게이트웨이 구현(`gateway/collector/integrity.py`)이 있으면 그것을 쓴다. 대체 구현은 규약 v1.2(`late`)까지 반영했다. 게이트웨이의 v1.2 구현은 #27 후속(GPT)이고, 그 전까지 게이트웨이는 30초가 넘은 tele를 `stale`로 거부한다.
 - 탐지기가 받은 노드별 마지막 `(boot, seq)`는 `--state-dir`의 `last_{site}_{fridge}.json`에 1분마다 저장한다. 재시작해도 이미 받은 메시지는 replay로 거부한다.
 - 실측 데이터 보정(`calibrate --csv`)은 `export` 출력 형식으로 시험했지만(결측, P·Te 혼합, 저장·재로딩), 실물 데이터로는 하드웨어가 생긴 뒤에 검증한다. 실측에는 정답 운전 상태가 없어 '전력 상태 정확도'는 `측정 불가`로 나온다. 인버터 냉장고는 모델 확장이 필요하다 (#16 리뷰 참고).

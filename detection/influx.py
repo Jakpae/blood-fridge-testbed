@@ -81,8 +81,31 @@ def _num(x):
     return None if math.isnan(f) else f
 
 
-def minute_table(pwr: pd.DataFrame, env: pd.DataFrame) -> pd.DataFrame:
-    """10초 측정값 → UTC 1분 평균 (탐지기의 binning과 같은 규칙: ts 내림)."""
+def late_mask(df: pd.DataFrame) -> pd.Series:
+    """규약 v1.2(docs/interfaces.md 7장): 늦게 도착한(late) 표본은 불리언 필드 late=true를 가진다.
+    ok 표본에는 필드가 없으므로 pivot 결과에서 빈 값이다."""
+    if "late" not in df:
+        return pd.Series(False, index=df.index)
+    return df["late"].astype(str).str.strip().str.lower().isin(("true", "1", "1.0"))
+
+
+def minute_table(pwr: pd.DataFrame, env: pd.DataFrame, include_late: bool = True) -> pd.DataFrame:
+    """10초 측정값 → UTC 1분 평균 (탐지기의 binning과 같은 규칙: ts 내림).
+
+    late_n 열: 그 분에 해당하는 late 표본 수 (pwr + env). 실시간 탐지기는 late를 쓰지 않으므로,
+    late_n > 0인 분은 실시간과 사후 분석의 입력이 다르다.
+    include_late=True(기본)는 late 표본을 평균에 넣어 결측 구간을 사후에 채운다.
+    False는 late를 빼서 실시간 탐지기가 본 입력을 재현한다.
+    """
+    late_min = []
+    for df in (pwr, env):
+        if not df.empty and "ts" in df:
+            late_min.append(df.loc[late_mask(df), "ts"] // 60_000)
+    late_n = pd.concat(late_min).value_counts() if late_min else pd.Series(dtype="int64")
+    if not include_late:
+        pwr = pwr[~late_mask(pwr)] if not pwr.empty else pwr
+        env = env[~late_mask(env)] if not env.empty else env
+
     def per_min(df, cols):
         if df.empty:
             return pd.DataFrame(columns=["minute", *cols])
@@ -107,5 +130,6 @@ def minute_table(pwr: pd.DataFrame, env: pd.DataFrame) -> pd.DataFrame:
         return m
     full = pd.DataFrame({"minute": range(int(m.minute.min()), int(m.minute.max()) + 1)})
     m = full.merge(m, on="minute", how="left")
+    m["late_n"] = m["minute"].map(late_n).fillna(0).astype("int64")
     m.insert(0, "ts", m.pop("minute") * 60_000)   # P는 이미 simulation 단위(bar)
     return m
