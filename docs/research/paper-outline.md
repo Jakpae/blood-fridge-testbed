@@ -32,7 +32,7 @@
 
 ### 1장. 서론 (Introduction)
 - **핵심 주장**:
-  1. 2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 원격 조작 사건([CERTFR-2026-ALE-012](https://www.cert.ssi.gouv.fr/alerte/CERTFR-2026-ALE-012/), [BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))은 설비 공급업체의 원격 관리 경로를 통해 콜드체인 OT 설비가 실제로 공격당할 수 있음을 입증했다. 당시에는 기존 온도 경보가 작동해 피해를 막았으나, 센서 값 위장까지 결합되면 기존 감시 체계가 무력화된다.
+  1. 2026년 냉장설비 원격 제어기(`Danfoss AK-SC/AK-SM`, `Copeland xweb`, `Dixell xweb`) 대상 연쇄 침해에 대한 CERT-FR 공식 경보([CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/), 2026-10-12~2026-12-01)와, 피해 기관 보도로 확인된 프랑스 슈퍼마켓 원격 제상 사건([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)) 및 프랑스 혈액원(EFS) 냉장설비 공급업체 경로 침해 사건([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))은 콜드체인 OT 설비가 현실적 공격 표적임을 입증했다. EFS 보도 사례([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))에서는 기존 온도 경보가 정상 작동해 혈액제제 피해를 막았으나, 센서 값 위장까지 결합되면 기존 감시 체계가 무력화된다.
   2. 적혈구 보관(1~6°C)은 히터 강제 가동 시 약 15분, 냉각 정지 시 약 35분 만에 상한을 초과하므로, 단순 사후 감사(블록체인 로그 등)가 아닌 **실시간 탐지 및 실제 온도 복원**이 필수적이다.
   3. 본 연구의 4대 기여(Contributions): ① 이종 채널 분리 기반 2계층 방어 테스트베드 및 공개 인터페이스 규약(`v1`), ② 배치 모델의 실시간 1분 스트리밍 포팅과 결측·외삽 강건성 검증, ③ 4종 보안 모드(평문/HMAC/TLS/HMAC+TLS) 및 8종 네트워크 공격 차단 실측, ④ 패킷 손실·지연이 실시간 물리 탐지 지연과 온도 복원 오차에 미치는 종단 간 정량 분석.
 

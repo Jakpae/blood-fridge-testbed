@@ -75,7 +75,7 @@ flowchart LR
 
 ## 4. 공격자 능력 모델 (Adversary Model)
 
-2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 원격 조작 사례([CERTFR-2026-ALE-012](https://www.cert.ssi.gouv.fr/alerte/CERTFR-2026-ALE-012/), [BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))와 ICS 스텔스 공격 문헌([Liu et al., 2011](https://doi.org/10.1145/1952982.1952995); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Mo & Sinopoli, 2009](https://doi.org/10.1109/ALLERTON.2009.5394956))을 바탕으로 공격자를 두 계층으로 모델링한다.
+2026년 냉장설비 원격 제어기(`Danfoss AK-SC/AK-SM`, `Copeland xweb`, `Dixell xweb`) 침해 전반에 대한 CERT-FR 공식 보안 경보([CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/), 2026-10-12~2026-12-01), 피해 기관별 보도인 프랑스 슈퍼마켓 냉장설비 원격 제상 사건([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)) 및 프랑스 혈액원(EFS) 공급업체 경로 온도·제상 설정 조작 사건([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)), 그리고 ICS 스텔스 공격 문헌([Liu et al., 2011](https://doi.org/10.1145/1952982.1952995); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Mo & Sinopoli, 2009](https://doi.org/10.1109/ALLERTON.2009.5394956))을 바탕으로 공격자를 두 계층으로 모델링한다. *(참고: CERT-FR 경보 원문은 특정 피해 기관명을 언급하지 않는 제어기 침해 전반 경보이며, 슈퍼마켓·EFS 피해 사례는 위 보도 출처에 근거한다.)*
 
 ### 4.1 계층 1: 제어망 네트워크 공격자 (Network Adversary)
 - **능력**:
@@ -88,11 +88,11 @@ flowchart LR
 
 ### 4.2 계층 2: 제어망·설비 장악 공격자 (Compromised-Plant / Stealthy Cyber-Physical Adversary)
 - **능력**:
-  - **냉장설비 공급업체의 원격 관리 경로(벤더 원격관리·공급망 경로) 장악** 또는 제어망 내부 침투를 통한 냉장고 제어기 원격 조작: 제상 히터 강제 가동(`defrost`) 또는 압축기 강제 정지(`comp_off`)를 통해 실제 고내 온도를 6°C 상한 이상으로 상승시킴. (2026년 EFS 사례에서는 공급업체 원격 관리 경로로 제어 설정만 변경되어 기존 온도 경보가 작동했으나, 본 계층은 센서 위장까지 결합된 진화 위협을 가정한다.)
+  - **냉장설비 공급업체의 원격 관리 경로(벤더 원격관리·공급망 경로) 장악** 또는 제어망 내부 침투를 통한 냉장고 제어기 원격 조작: 제상 히터 강제 가동(`defrost`) 또는 압축기 강제 정지(`comp_off`)를 통해 실제 고내 온도를 6°C 상한 이상으로 상승시킴. CERT-FR은 냉장설비 원격 제어기 침해 경보에서 설정 전체, 특히 **제상 일정 확인(`"Vérifier l’intégralité de la configuration, notamment les plages de dégivrage."`, [CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/))**을 핵심 점검 항목으로 권고하고 있다. 한편 2026년 11월 EFS 사건 보도([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))에서는 공급업체 원격 관리 경로로 온도·제상 설정만 변경되어 기존 온도 경보가 정상 작동했으나, 본 계층은 센서 위장까지 결합된 진화 위협을 가정한다.
   - `env` 노드 펌웨어·센서·키(`BFT_KEY_*_ENV`) 장악: 거짓 표시 온도(`T`) 또는 온도와 물리적으로 일관되게 조작한 증발기 온도/냉매 압력(`Te`/`P`)을 **유효한 HMAC 서명과 최신 `(boot, seq, ts)`**로 포장해 발행.
   - 공격 시나리오 7종(`simulation/attacks.py` 기준):
     - 단순 센서 조작: `offset`(-1.5°C 고정 편향), `spike`(±4°C 순간 튐), `drift`(-0.01°C/분 점진 편향), `multi`(`T`와 `P` 동시 -1.5°C 일관 변조).
-    - 제어 조작 + 위장(스텔스) 공격: `defrost_freeze`(히터 강제 가동 + `T`,`P` 동결), `defrost_replay`(히터 강제 가동 + 24시간 전 정상 기록 재생), `compoff_replay`(압축기 정지 + 24시간 전 정상 기록 재생).
+    - 제어 조작 + 위장(스텔스) 공격: `defrost_freeze`(히터 강제 가동 + `T`,`P` 동결), `defrost_replay`(제상 일정·기능 악용 현실 위협인 `"notamment les plages de dégivrage"` 점검 권고[[CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/)]에 대응하여, 제상 히터를 강제 가동하면서 `env` 채널에는 24시간 전 정상 기록을 재생), `compoff_replay`(압축기 정지 + 24시간 전 정상 기록 재생).
 - **제약**: **가정 A1에 따라 계측 채널(전력 `pwr`, 외기 온도 `Ta`)에는 접근할 수 없다.** 따라서 공격자가 제상 히터를 켜거나 압축기를 끄면, 그 물리적 전력 소비 변화는 `pwr` 채널에 그대로 노출된다.
 - **방어 계층**: **제2 방어선(물리 모델 기반 탐지·복원)** — `pwr` 전력 GMM 상태 판별 → 1차 열모델 + ML 보정층(`ThermalModel`) → 압력/증발기 가상 온도 센서(`VirtualTemp`) → 30분 개루프 잔차 단측 CUSUM(`thermal`) 및 제어 전환점 정합성(`switch`) → 원인 판별(`T`, `T+P`) → 실제 온도 복원(`T_est`).
 
