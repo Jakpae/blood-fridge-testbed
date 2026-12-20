@@ -84,16 +84,27 @@ def test_overview_dashboard_required_panels_and_no_gt_references():
     ]
     assert len(overlay_panels) == 1
     for target in overlay_panels[0]["targets"]:
+        assert "date.add(d: 1m, to: v.timeRangeStart)" in target["query"]
+        assert "date.add(d: 1m, to: v.timeRangeStop)" in target["query"]
         assert "timeShift(duration: -1m)" in target["query"]
     steps = overlay_panels[0]["fieldConfig"]["defaults"]["thresholds"]["steps"]
     threshold_vals = {s["value"] for s in steps if s["value"] is not None}
     assert {1, 6}.issubset(threshold_vals)
 
-    # 경보·운전상태 타임라인 패널에도 timeShift(-1m)가 적용되는지 확인
+    # 경보·운전상태 타임라인 및 det/alarm 주석에도 +1m 조회 경계와 timeShift(-1m)가 일관 적용되는지 확인
     timeline_panels = [p for p in panels if p.get("type") == "state-timeline"]
     assert len(timeline_panels) == 1
     for target in timeline_panels[0]["targets"]:
+        assert "date.add(d: 1m, to: v.timeRangeStop)" in target["query"]
         assert "timeShift(duration: -1m)" in target["query"]
+
+    alarm_annotations = [
+        ann for ann in doc.get("annotations", {}).get("list", [])
+        if "target" in ann and 'r._measurement == "alarm"' in ann["target"].get("query", "")
+    ]
+    assert len(alarm_annotations) == 1
+    assert "date.add(d: 1m, to: v.timeRangeStop)" in alarm_annotations[0]["target"]["query"]
+    assert "timeShift(duration: -1m)" in alarm_annotations[0]["target"]["query"]
 
     # 정답(gt) 버킷 및 gt 토픽/노드 완전 배제 검증
     for q in flux_queries:
@@ -111,6 +122,8 @@ def test_compose_mounts_collector_state_readonly_and_uses_tele_token():
 
     bridge_vols = services["bridge"]["volumes"]
     assert any(v.endswith(":ro") and "collector-state" in v for v in bridge_vols)
+    assert any("bridge-state:" in v for v in bridge_vols)
+    assert "ALARM_STATE_PATH" in services["bridge"]["environment"]
 
     grafana_env = services["grafana"]["environment"]
     assert "INFLUX_TELE_READ_TOKEN" in grafana_env

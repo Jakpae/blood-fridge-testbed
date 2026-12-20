@@ -13,6 +13,7 @@ NOW_MS = 1_766_200_000_000
 
 def _signed_alarm(
     event="start",
+    boot=1,
     seq=1,
     node_id="lab01/fr01/det",
     mac_bytes=SAMPLE_MAC_BYTES,
@@ -20,7 +21,7 @@ def _signed_alarm(
 ) -> bytes:
     body_obj = {
         "id": node_id,
-        "boot": 1,
+        "boot": boot,
         "seq": seq,
         "ts": ts,
         "v": {
@@ -198,3 +199,43 @@ def test_format_alarm_message_fields():
     subject, text = format_alarm_message(body)
     assert "lab01/fr01/det" in subject
     assert "4.05 °C" in text and "8.20 °C" in text
+
+
+def test_alarm_notifier_persists_counters_across_restart(tmp_path):
+    """알림기를 재시작(5분 이내)해도 브로커가 다시 보내는 QoS 1 경보로 중복 알림이 나가지 않는다."""
+    state_file = tmp_path / "state" / "alarm_state.json"
+    env = {
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+    }
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    first_msg = _signed_alarm(event="start", boot=1, seq=1, ts=NOW_MS)
+
+    sent_before = []
+    notifier1 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=lambda tok, cid, txt: sent_before.append((tok, cid, txt)),
+    )
+    assert notifier1.handle_mqtt(topic, first_msg, now_ms=NOW_MS) == "sent"
+    assert len(sent_before) == 1
+    assert state_file.exists()
+
+    # 20초 뒤 알림기 프로세스 재시작 모사: 브로커 QoS 1 재전달 메시지는 replay로 차단되어야 한다.
+    sent_after = []
+    notifier2 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=lambda tok, cid, txt: sent_after.append((tok, cid, txt)),
+    )
+    assert notifier2.handle_mqtt(topic, first_msg, now_ms=NOW_MS + 20_000) == "replay"
+    assert len(sent_after) == 0
+
+    # 새 시퀀스(seq=2)나 탐지기 재부팅(boot=2, seq=0)은 정상 알림 전송
+    next_msg = _signed_alarm(event="start", boot=1, seq=2, ts=NOW_MS + 60_000)
+    assert notifier2.handle_mqtt(topic, next_msg, now_ms=NOW_MS + 60_000) == "sent"
+    reboot_msg = _signed_alarm(event="start", boot=2, seq=0, ts=NOW_MS + 120_000)
+    assert notifier2.handle_mqtt(topic, reboot_msg, now_ms=NOW_MS + 120_000) == "sent"
+    assert len(sent_after) == 2

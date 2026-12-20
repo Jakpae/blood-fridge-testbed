@@ -8,11 +8,14 @@ services:
       MQTT_HOST: ${MQTT_HOST:-broker}
       MQTT_PORT: ${MQTT_PORT:-1883}
       VERDICT_DB_PATH: /state/gateway.db
+      ALARM_STATE_PATH: ${ALARM_STATE_PATH:-/var/lib/bft-bridge/alarm_state.json}
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9108
     volumes:
       # 게이트웨이 SQLite verdict DB를 읽기 전용으로 마운트한다.
       - collector-state:/state:ro
+      # 재시작 직후 QoS 1 재전달·재전송 중복 알림 억제를 위해 마지막 (boot, seq)를 영속 저장한다.
+      - bridge-state:/var/lib/bft-bridge
     networks:
       - default
       - gateway-net
@@ -57,6 +60,7 @@ services:
 volumes:
   grafana-data:
   prom-data:
+  bridge-state:
   collector-state:
     external: true
     name: ${GATEWAY_STATE_VOLUME:-gateway_collector-state}

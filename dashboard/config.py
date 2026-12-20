@@ -25,6 +25,7 @@ class DashboardConfig:
     det_verifiers: dict[str, bytes] = field(default_factory=dict)
     allow_unsigned_alarms: bool = False
     alarm_max_age_ms: int = 300_000
+    alarm_state_path: str = ""
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     smtp_host: str = ""
@@ -84,6 +85,7 @@ def load_config(env: dict[str, str] | None = None) -> DashboardConfig:
         det_verifiers=det_verifiers,
         allow_unsigned_alarms=src.get("NOTIFY_ALLOW_UNSIGNED", "0").strip() == "1",
         alarm_max_age_ms=int(src.get("ALARM_MAX_AGE_MS", "300000")),
+        alarm_state_path=src.get("ALARM_STATE_PATH", "").strip(),
         telegram_bot_token=src.get("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=src.get("TELEGRAM_CHAT_ID", "").strip(),
         smtp_host=src.get("SMTP_HOST", "").strip(),

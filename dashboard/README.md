@@ -29,10 +29,10 @@ flowchart LR
 | **기존 모니터 · 표시 온도 (`T_rep`)** | InfluxDB (`tele`) | `_measurement="est"`, `v_T_rep` | 냉장고 화면 표시 온도(조작 가능) |
 | **제안 시스템 · 복원 온도 (`T_est`)** | InfluxDB (`tele`) | `_measurement="est"`, `v_T_est` | 전력 열모델·가상센서 복원 온도 |
 | **위변조 경보 상태 / 운전 상태** | InfluxDB (`tele`) | `_measurement="est"`, `v_alarm`, `v_state` | 현재 경보 여부 및 `idle`/`cool`/`defrost` |
-| **표시 온도(`T_rep`) vs 복원 온도(`T_est`) 겹쳐 보기** | InfluxDB (`tele`) | `v_T_rep`, `v_T_est` (`timeShift -1m`) + `alarm` 주석 | 1~6°C 안전 범위 띠 + `ts = bin_ts + 60s` 시각 보정 + 경보 주석 |
-| **경보 구간 및 운전 상태 타임라인** | InfluxDB (`tele`) | `v_alarm`, `v_state` (`timeShift -1m`) | 경보 활성 구간과 운전 상태 전환 시각화 |
+| **표시 온도(`T_rep`) vs 복원 온도(`T_est`) 겹쳐 보기** | InfluxDB (`tele`) | `v_T_rep`, `v_T_est` (`+1m range` + `timeShift -1m`) + `alarm` 주석 | 1~6°C 안전 범위 띠 + `ts = bin_ts + 60s` 시각·조회 경계 보정 + 경보 주석 |
+| **경보 구간 및 운전 상태 타임라인** | InfluxDB (`tele`) | `v_alarm`, `v_state` (`+1m range` + `timeShift -1m`) | 경보 활성 구간과 운전 상태 전환 시각화 |
 | **독립 계측 전력 (`W`) 및 외기 온도 (`Ta`)** | InfluxDB (`tele`) | `_measurement="tele"`, `id=".../pwr"`, `v_W`, `v_Ta` | 대역 외 신뢰 채널의 소비 전력과 외기 온도 |
-| **경보 이벤트 목록 (`det/alarm`)** | InfluxDB (`tele`) | `_measurement="alarm"`, `v_event`, `v_module`, `v_sensors`, `v_onset_ts`, `v_T_rep`, `v_T_est` | 경보 시작·종료, 원인 센서, 추정 시작 시각 |
+| **경보 이벤트 목록 (`det/alarm`)** | InfluxDB (`tele`) | `_measurement="alarm"`, `v_event`, `v_module`, `v_sensors`, `v_onset_ts`, `v_T_rep`, `v_T_est` (`timeShift -1m`) | 경보 시작·종료(구간 시각 기준), 원인 센서, 추정 시작 시각 |
 | **노드 `online` 상태** | Prometheus | `bft_node_online{node=~"pwr|env|det"}` | MQTT retain + LWT 기반 온라인 상태(`gt` 제외) |
 | **게이트웨이 판정 (`verdict`) 개수 및 거부 추이** | Prometheus | `bft_verdict_total` | `ok`, `replay`, `auth_fail`, `id_mismatch`, `stale`, `future`, `malformed`, `unknown_node` 누적·추이 |
 
@@ -88,15 +88,15 @@ python -m pytest dashboard/tests -q
 
 | 테스트 파일 | 검증 내용 |
 | --- | --- |
-| `tests/test_provisioning.py` | `datasources.yaml`의 `tele` 읽기 전용 토큰 사용, `dashboards.yaml`·`blood-fridge-overview.json` 필수 패널 및 1~6°C 임계값, **모든 쿼리에서 `gt` 버킷·토픽 완전 배제**, `compose.yaml`의 `collector-state` 읽기 전용 마운트 |
+| `tests/test_provisioning.py` | `datasources.yaml`의 `tele` 읽기 전용 토큰 사용, `dashboards.yaml`·`blood-fridge-overview.json` 필수 패널·1~6°C 임계값·`est`/`alarm` `+1m` 조회 경계 및 `timeShift(-1m)` 보정, **모든 쿼리에서 `gt` 버킷·토픽 완전 배제**, `compose.yaml`의 `collector-state` 읽기 전용 마운트 및 `bridge-state` 영속 볼륨 |
 | `tests/test_exporter.py` | `StatusStore`의 `pwr`/`env`/`det` 온라인·LWT 상태 갱신 및 `gt/status` 차단, SQLite `verdict` 읽기 전용 집계, `/metrics`·`/healthz` HTTP 응답 |
-| `tests/test_notifier.py` | `det/alarm` HMAC-SHA256 검증(`ok`/`auth_fail`/`id_mismatch`/`malformed`), `start` 이벤트만 발송, QoS 1 중복 억제, 텔레그램·이메일 모킹 발송 |
+| `tests/test_notifier.py` | `det/alarm` 규약 v1.1 순서 검증(`malformed`/`unknown_node` fail-closed/`id_mismatch`/`auth_fail`/`replay`/5분 `stale`/`future`), `NOTIFY_ALLOW_UNSIGNED=1` 시험 플래그·경고 로그, `ALARM_STATE_PATH` 재시작 간 `(boot, seq)` 디스크 영속화, `start` 이벤트 발송, 텔레그램·이메일 모킹 발송 |
 
 ## 5. 스크린샷
 
-> **Draft 상태 안내**: PR #14(에뮬레이터), PR #17(탐지 엔진), PR #22(`gt` 버킷 분리)가 `main`에 병합된 뒤 종단 간 실시간 실행 스크린샷을 캡처하여 이 절에 추가할 예정입니다.
+PR #14(에뮬레이터), PR #17(실시간 탐지 엔진), PR #22(게이트웨이 `gt` 버킷 분리)가 `main`에 병합된 뒤 전체 파이프라인을 연동 실행한 실시간 화면 스크린샷을 이 절에 추가한다.
 
 ## 6. 알려진 한계 및 후속 요청
 
 - **게이트웨이 MQTT ACL 계정 필요**: 현재 `gateway/broker/policy.py`에는 `dashboard` 전용 읽기 계정이 정의되어 있지 않습니다. 대시보드 측은 계정 이름 `dashboard`와 환경변수 `MQTT_DASHBOARD`를 가정해 `.env.example`에 반영해 두었으며, `gateway/` 담당자(GPT)가 `bft/v1/{site}/{fridge}/{pwr,env,det}/status`와 `det/alarm`만 구독 가능한 `dashboard` 계정(`gt/#` 제외)을 추가하면 바로 연동됩니다.
-- **알림 무결성 정책 (fail-closed + 5분 stale 제한)**: `det/alarm` 알림기는 `gateway/collector/integrity.py`의 `verify()` 규칙(`docs/interfaces.md` v1.1 순서)을 따릅니다. `BFT_KEY_*_DET` 키가 없으면 기본적으로 `unknown_node`로 거부하며, 서명 없는 시험 수신은 `NOTIFY_ALLOW_UNSIGNED=1`을 명시적으로 켠 경우에만 허용(시작 시 경고 로그 출력)합니다. 또한 발행 후 5분(`ALARM_MAX_AGE_MS=300000`)이 지난 오래된 경보는 알림을 보내지 않습니다.
+- **알림 무결성 정책 (fail-closed + 5분 stale 제한 + 재시작 영속 카운터)**: `det/alarm` 알림기는 `gateway/collector/integrity.py`의 `verify()` 규칙(`docs/interfaces.md` v1.1 순서)을 따릅니다. `BFT_KEY_*_DET` 키가 없으면 기본적으로 `unknown_node`로 거부하며, 서명 없는 시험 수신은 `NOTIFY_ALLOW_UNSIGNED=1`을 명시적으로 켠 경우에만 허용(시작 시 경고 로그 출력)합니다. 발행 후 5분(`ALARM_MAX_AGE_MS=300000`)이 지난 오래된 경보는 `stale`로 거부하며, 마지막으로 통과한 `(boot, seq)`를 `ALARM_STATE_PATH`(Docker `bridge-state` 볼륨)에 원자적으로 저장해 브리지 재시작 직후 브로커 QoS 1 재전달이나 재전송으로 중복 알림이 나가지 않도록 막습니다.

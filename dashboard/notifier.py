@@ -4,6 +4,7 @@ from email.message import EmailMessage
 import hmac
 import importlib.util
 import json
+import os
 from pathlib import Path
 import smtplib
 import time
@@ -188,6 +189,47 @@ def send_email(cfg: DashboardConfig, subject: str, text: str, timeout: float = 1
         smtp.send_message(msg)
 
 
+def _load_alarm_state(path: str) -> dict[str, tuple[int, int]]:
+    """디스크에 저장된 노드별 마지막 (boot, seq) 카운터를 불러온다."""
+    if not path:
+        return {}
+    target = Path(path)
+    if not target.exists():
+        return {}
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+        loaded: dict[str, tuple[int, int]] = {}
+        for node_id, pair in raw.items():
+            if (
+                isinstance(node_id, str)
+                and isinstance(pair, list)
+                and len(pair) == 2
+                and all(type(v) is int and 0 <= v < 2**63 for v in pair)
+            ):
+                loaded[node_id] = (pair[0], pair[1])
+        return loaded
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"[alarm][WARNING] 상태 파일 읽기 실패 ({target}): {exc}", flush=True)
+        return {}
+
+
+def _save_alarm_state(path: str, state: dict[str, tuple[int, int]]) -> None:
+    """노드별 마지막 (boot, seq) 카운터를 원자적으로 디스크에 기록한다."""
+    if not path:
+        return
+    target = Path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f"{target.name}.tmp")
+        serializable = {k: [v[0], v[1]] for k, v in state.items()}
+        tmp.write_text(json.dumps(serializable, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        print(f"[alarm][WARNING] 상태 파일 저장 실패 ({target}): {exc}", flush=True)
+
+
 class AlarmNotifier:
     """det/alarm start 이벤트를 검증한 뒤 설정된 채널(텔레그램/이메일)로 알린다."""
 
@@ -200,7 +242,7 @@ class AlarmNotifier:
         self.cfg = cfg
         self._telegram_sender = telegram_sender
         self._email_sender = email_sender
-        self._last: dict[str, tuple[int, int]] = {}
+        self._last: dict[str, tuple[int, int]] = _load_alarm_state(self.cfg.alarm_state_path)
         if self.cfg.allow_unsigned_alarms:
             print(
                 "[alarm][WARNING] NOTIFY_ALLOW_UNSIGNED=1 이 활성화되어 있습니다. "
@@ -225,6 +267,7 @@ class AlarmNotifier:
             return code
 
         self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
+        _save_alarm_state(self.cfg.alarm_state_path, self._last)
 
         if body["v"].get("event") != "start":
             return "ignored_non_start"

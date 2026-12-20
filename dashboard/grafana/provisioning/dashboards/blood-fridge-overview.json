@@ -64,7 +64,7 @@
         "iconColor": "#F2495C",
         "name": "위변조 경보 (det/alarm)",
         "target": {
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({ _time: r._time, text: \"[\" + string(v: r.v_event) + \"] \" + string(v: r.v_module) + \" (원인: \" + string(v: r.v_sensors) + \")\", tags: string(v: r.v_event) }))"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, text: \"[\" + string(v: r.v_event) + \"] \" + string(v: r.v_module) + \" (원인: \" + string(v: r.v_sensors) + \")\", tags: string(v: r.v_event) }))"
         }
       }
     ]
@@ -80,7 +80,7 @@
       "targets": [
         {
           "refId": "A",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> last()"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> last()"
         }
       ],
       "fieldConfig": {
@@ -114,7 +114,7 @@
       "targets": [
         {
           "refId": "A",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> last()"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> last()"
         }
       ],
       "fieldConfig": {
@@ -147,7 +147,7 @@
       "targets": [
         {
           "refId": "A",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_alarm\")\n  |> map(fn: (r) => ({ r with _value: if r._value then 1 else 0 }))\n  |> last()"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_alarm\")\n  |> map(fn: (r) => ({ r with _value: if r._value then 1 else 0 }))\n  |> last()"
         }
       ],
       "fieldConfig": {
@@ -180,7 +180,7 @@
       "targets": [
         {
           "refId": "A",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_state\")\n  |> last()"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_state\")\n  |> last()"
         }
       ],
       "fieldConfig": {
@@ -214,11 +214,11 @@
       "targets": [
         {
           "refId": "T_rep",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
         },
         {
           "refId": "T_est",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
         }
       ],
       "fieldConfig": {
@@ -275,11 +275,11 @@
       "targets": [
         {
           "refId": "alarm",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_alarm\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, _value: if r._value then \"ALARM\" else \"OK\" }))"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_alarm\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, _value: if r._value then \"ALARM\" else \"OK\" }))"
         },
         {
           "refId": "state",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_state\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_state\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
         }
       ],
       "fieldConfig": {
@@ -376,13 +376,13 @@
       "targets": [
         {
           "refId": "A",
-          "query": "from(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\" or r._field == \"v_onset_ts\" or r._field == \"v_T_rep\" or r._field == \"v_T_est\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> keep(columns: [\"_time\", \"v_event\", \"v_module\", \"v_sensors\", \"v_onset_ts\", \"v_T_rep\", \"v_T_est\"])\n  |> sort(columns: [\"_time\"], desc: true)"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\" or r._field == \"v_onset_ts\" or r._field == \"v_T_rep\" or r._field == \"v_T_est\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"v_event\", \"v_module\", \"v_sensors\", \"v_onset_ts\", \"v_T_rep\", \"v_T_est\"])\n  |> sort(columns: [\"_time\"], desc: true)"
         }
       ],
       "fieldConfig": {
         "defaults": {},
         "overrides": [
-          { "matcher": { "id": "byName", "options": "_time" }, "properties": [{ "id": "displayName", "value": "시각" }] },
+          { "matcher": { "id": "byName", "options": "_time" }, "properties": [{ "id": "displayName", "value": "구간 시각" }] },
           { "matcher": { "id": "byName", "options": "v_event" }, "properties": [{ "id": "displayName", "value": "이벤트" }] },
           { "matcher": { "id": "byName", "options": "v_module" }, "properties": [{ "id": "displayName", "value": "모듈" }] },
           { "matcher": { "id": "byName", "options": "v_sensors" }, "properties": [{ "id": "displayName", "value": "원인 센서" }] },
@@ -393,7 +393,7 @@
       },
       "options": {
         "showHeader": true,
-        "sortBy": [{ "displayName": "시각", "desc": true }]
+        "sortBy": [{ "displayName": "구간 시각", "desc": true }]
       }
     },
     {
