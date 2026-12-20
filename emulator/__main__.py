@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--fridges", type=int, default=1, help="동시에 돌릴 냉장고 수 (fr01, fr02, ...)")
     g.add_argument("--seed", type=int, default=2026)
     g.add_argument("--duration-min", type=int, default=2 * DAY, help="시나리오 길이 [분] (기본 2일)")
-    g.add_argument("--start", help="시뮬레이션 시작 시각 ISO 형식 (기본: 지금, 분 단위 내림)")
+    g.add_argument("--start", help="시뮬레이션 시작 시각 ISO 형식, 초는 0 (기본: 5초 이상 남은 다음 정각 분)")
     g.add_argument("--speed", type=float, default=1.0, help="재생 배율. 1=실시간, 60=1초에 1분, 0=최대 속도")
     g.add_argument("--attack", choices=list(ATTACKS), help="주입할 공격 (simulation/attacks.py)")
     g.add_argument("--at", type=int, help="공격 시작 [분, 시나리오 처음부터]")
