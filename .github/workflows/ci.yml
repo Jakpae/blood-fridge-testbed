@@ -72,6 +72,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq mosquitto
           sudo systemctl stop mosquitto || true
+          # 진단(임시): 사용자 권한으로 /tmp 설정 파일을 읽어 기동되는지
+          printf 'listener 18830 127.0.0.1\nallow_anonymous true\n' > /tmp/diag.conf
+          timeout 2 /usr/sbin/mosquitto -c /tmp/diag.conf -v || true
+          sudo aa-status 2>/dev/null | grep -i mosq || echo "apparmor: no mosquitto profile"
+          /usr/sbin/mosquitto -h | head -1 || true
       - name: 의존성 설치
         if: steps.has.outputs.run == 'true'
         run: |
