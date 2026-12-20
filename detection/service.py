@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .binning import MinuteBinner
 from .engine import StreamingDetector
+from .integrity import ACCEPTED
 from .integrity import SOURCE as VERIFY_SOURCE
 from .integrity import verify
 
@@ -137,9 +138,13 @@ class DetectorService:
         with self._lock:
             code, body = verify(topic, payload, self.keys, self.last, now_ms=self._now(), clock=self.clock)
             self.verdicts[code] = self.verdicts.get(code, 0) + 1
-            if code != "ok":
+            if code not in ACCEPTED:
                 return
             self.last[body["id"]] = (body["boot"], body["seq"])
+            if code == "late":
+                # 규약 v1.2: 늦게 도착한 tele는 재전송 방지 카운터만 갱신하고 실시간 모델에는 넣지 않는다.
+                # 이미 닫힌 1분 구간을 다시 열지 않기 위해서다. 사후 복원은 export → replay로 한다.
+                return
             node = topic.split("/")[-2]
             self.binner.add(node, body["ts"], body["v"])
             self.node_ts[node] = max(self.node_ts.get(node, 0), body["ts"])
@@ -281,5 +286,5 @@ def run_mqtt(art, args):
         c.publish(status_topic, b'{"online":false}', qos=1, retain=True).wait_for_publish(5)
         c.disconnect()
         c.loop_stop()
-        print(f"[detector] 종료: 처리한 분 {svc.engine.count}, 판정 {svc.verdicts}, 늦은 메시지 {svc.binner.late}",
+        print(f"[detector] 종료: 처리한 분 {svc.engine.count}, 판정 {svc.verdicts}, 구간 마감 뒤 도착해 버린 표본 {svc.binner.late}",
               file=sys.stderr)
