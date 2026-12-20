@@ -14,8 +14,8 @@
 
 | RQ | 연구 질문 | 연구 가설 (H) |
 | --- | --- | --- |
-| **RQ1 (전송 무결성·차단)** | `docs/interfaces.md`의 2계층 전송 보안(TLS 8883 + ACL + HMAC-SHA256 + `(boot,seq)` 영속 카운터 + `ts` 신선도 검사)은 제어망 네트워크 공격을 정상 트래픽 오차단 없이 차단할 수 있는가? | **H1**: 미서명·위조 서명·ID 사칭·재전송·`boot` 되감기·지연 재전송 공격은 각각 규약상 정확한 실패 코드(`malformed`, `auth_fail`, `id_mismatch`, `replay`, `stale`, `future`)로 **100% 차단**되며, 정상 동기화(NTP) 환경에서 정상 메시지 오차단율은 **0%**를 유지한다. |
-| **RQ2 (통신 손실·지연과 물리 탐지·복원)** | 네트워크 패킷 손실(0~20%), 지연, 지터가 실시간 스트리밍 탐지 엔진(`detection/`, 10초→1분 집계, `grace-ms=15000`, `stale=30s`)의 탐지율·탐지 지연·온도 복원 오차·오경보율에 어떤 영향을 미치는가? | **H2a**: 10초 발행·1분 평균 집계 및 결측 유지 CUSUM 구조 덕분에 **패킷 손실률 1~5% 구간에서는 손실 0% 대비 탐지율 저하가 없고** 탐지 지연 증가도 1~2분 이내로 제한된다.<br>**H2b**: 손실률 10~20% 또는 지연이 `grace-ms`(15 s) 및 `stale`(30 s) 경계에 근접하면 유효 표본 감소 및 구간 결측이 증가하여 탐지 지연과 복원 MAE가 유의하게 상승한다.<br>**H2c**: `pwr` 계측 채널을 손상 없는 독립 경로로 분리한 조건이 양 채널 동시 손상 조건보다 높은 손실률에서도 복원 오차와 탐지 지연을 유의하게 낮게 유지한다. |
+| **RQ1 (전송 무결성·차단)** | `docs/interfaces.md`의 2계층 전송 보안(TLS 8883 + ACL + HMAC-SHA256 + `(boot,seq)` 영속 카운터 + `ts` 신선도 검사)은 제어망 네트워크 공격을 정상 트래픽 오차단 없이 차단할 수 있는가? | **H1**: 미서명·위조 서명·ID 사칭·재전송·`boot` 되감기·미래 시각 주입·신선도 만료 지연 재전송(`tele`는 **3,600초 초과**, `det/*`는 **30초 초과**) 공격은 각각 규약(v1.2)상 정확한 실패 코드(`malformed`, `unknown_node`, `id_mismatch`, `auth_fail`, `replay`, `stale`, `future`)로 **100% 차단**된다. *(단, `tele`가 30초~3,600초 늦은 경우는 거부가 아니라 `late`로 수락·저장되며, 이미 수신한 `(boot, seq)`의 재전송은 시각과 무관하게 `replay`로 차단된다.)* 정상 동기화(NTP) 환경에서 정상 메시지 오차단율은 **0%**를 유지한다. |
+| **RQ2 (통신 손실·지연과 물리 탐지·복원)** | 네트워크 패킷 손실(0~20%), 지연, 지터가 실시간 스트리밍 탐지 엔진(`detection/`, 10초→1분 집계, `grace-ms=15000`, `tele` 30~3,600초 `late` / 3,600초 초과 `stale`, `det/*` 30초 초과 `stale`)의 탐지율·탐지 지연·온도 복원 오차·오경보율에 어떤 영향을 미치는가? | **H2a**: 10초 발행·1분 평균 집계 및 결측 유지 CUSUM 구조 덕분에 **패킷 손실률 1~5% 구간에서는 손실 0% 대비 탐지율 저하가 없고** 탐지 지연 증가도 1~2분 이내로 제한된다.<br>**H2b**: 손실률 10~20% 또는 지연이 `grace-ms`(15 s) 및 `late`/`stale` 경계(`tele` 30 s·3,600 s)에 근접하면 유효 표본 감소 및 구간 결측이 증가하여 탐지 지연과 복원 MAE가 유의하게 상승한다.<br>**H2c**: `pwr` 계측 채널을 손상 없는 독립 경로로 분리한 조건이 양 채널 동시 손상 조건보다 높은 손실률에서도 복원 오차와 탐지 지연을 유의하게 낮게 유지한다. |
 | **RQ3 (보안 전송 오버헤드)** | 4가지 보안 전송 모드(`평문`, `HMAC`, `TLS`, `HMAC+TLS`) 간 바이트 오버헤드, 종단 간 지연, 연결 수립 시간, ESP32 CPU·전력 비용*(측정 장비 `D7` 확정 후 측정)*의 트레이드오프는 어떠한가? | **H3a**: 지속 연결(persistent MQTT QoS 1)에서 `HMAC` 단독은 `평문` 대비 고정 바이트 증가(봉투 + 64자 hex 태그 + 메타데이터)와 1 ms 미만의 연산 비용만 추가한다.<br>**H3b**: `TLS` 및 `HMAC+TLS`는 초기 핸드셰이크 수립 시간과 재연결 시 에너지 비용이 크게 증가하나, 지속 연결 정상상태의 10초 주기 발행에서는 ESP32 CPU·대역폭 여유 범위 내에서 1분 탐지 주기에 영향을 주지 않는다. |
 | **RQ4 (실물 테스트베드 타당성 — 1차 논문 범위 밖, 후속 확장)** | 시뮬레이션에서 검증한 전력 기반 열모델·가상 온도 센서(증발기 배관 온도 `Te` 대체)·실시간 CUSUM 파이프라인이 실물 소형 냉장고와 ESP32 노드에서도 유효하게 동작하는가? | **H4**: 실물 정상 운전 데이터로 보정한 `ThermalModel`과 `VirtualTemp`(`Te` → `psat_r134a(Te)`)는 실제 센서 위조 및 냉각 차단 시나리오에서 기준 통계 탐지기보다 유의하게 높은 탐지율과 낮은 복원 MAE를 달성한다. *(후속 확장 EXP-D에서 검증)* |
 
@@ -30,7 +30,7 @@
 | 구분 | 변수명 | 수준 (Levels) | 비고 |
 | --- | --- | --- | --- |
 | **보안 전송 모드** | `sec_mode` | `plain` (1883 평문), `hmac` (1883 + HMAC 봉투), `tls` (8883 TLS), `hmac_tls` (8883 TLS + HMAC 봉투) | RQ1, RQ3 핵심 변수 (#8 `network/overhead/`) |
-| **네트워크 공격 유형** | `net_attack` | `unsigned`, `bad_sig`, `id_spoof`, `replay_dup`, `boot_rewind`, `delayed_stale`, `future_ts`, `mitm_tamper` (8종) | RQ1 (#8 `network/attacks/`) |
+| **네트워크 공격 유형** | `net_attack` | **구현됨(#66 `craft.py`)**: `no_signature`(`→ auth_fail`), `forged_signature`(`→ auth_fail`), `unknown_node`(`→ unknown_node`), `id_spoof`(`→ id_mismatch`), `replay`(`→ replay`), `boot_rewind`(`→ replay`), `stale_replay`(`>3600 s → stale`)<br>**구현 예정(Claude)**: `future_ts`(`→ future`), 태그 삭제/비정형(`→ malformed`)<br>**미구현**: `mitm_tamper` | RQ1 (`network/attacks/craft.py` 실제 이름 기준) |
 | **물리·센서 위조 공격 유형** | `cps_attack` | `none` (정상), `offset`, `spike`, `drift`, `multi`, `defrost_freeze`, `defrost_replay`, `compoff_replay`, `missing` | `simulation/attacks.py` 정의 준수 |
 | **패킷 손실률** | `loss_pct` | `0%`, `1%`, `5%`, `10%`, `20%` | #8 완료 조건 명시 (`tc netem loss`) |
 | **네트워크 지연 · 지터** | `delay_jitter` | 기본: `0 ms`, `50±10 ms`, `200±50 ms`, `1000±200 ms`<br>경계 확장(포함): `5000±1000 ms`, `20000±5000 ms`, `35000±2000 ms` | **확정 [D3] (2026-12-20)**: `B-06` 경계 및 `late`(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨) 비교 포함 |
@@ -41,7 +41,7 @@
 ### 2.2 통제변수 (Controlled Variables)
 - 샘플링·발행 주기: 노드 1 Hz 샘플링, 10초 평균 발행(`TELE_PERIOD_S = 10`), 탐지기 UTC 1분 구간 평균(`60 s`) — `docs/interfaces.md` 5장 고정.
 - MQTT QoS: `tele` 및 `det/alarm`은 QoS 1 고정 (**확정 [D6], 2026-12-20**: `tc netem` 실시간 QoS 1과 `detection replay` 순수 드롭 `B-09` 병행 보고).
-- 탐지기 파라미터: `WINDOW_H = 30`분, `CUSUM_K = 1.0`(단측 열모델 `k = 2.0`), `Z_CLIP = 4.0`, `THR_MARGIN = 1.1`, `grace-ms = 15000`, `stale = 30 s`, `future = 5 s`.
+- 탐지기 파라미터: `WINDOW_H = 30`분, `CUSUM_K = 1.0`(단측 열모델 `k = 2.0`), `Z_CLIP = 4.0`, `THR_MARGIN = 1.1`, `grace-ms = 15000`, `tele`: 30~3,600 s `late` / `>3600 s` `stale`, `det/*`: `>30 s` `stale`, `future = 5 s` (규약 v1.2).
 - 에피소드 길이·공격 시각: 기준 에뮬레이션은 공격 전 정상 구간 240분 이상 + 공격 구간 90~360분(시뮬레이션 `attacks.py`는 2일 = 2,880분 중 마지막 180~360분).
 - 격리망 환경: `localhost` 또는 `10.42.0.0/24` 격리망 고정, 호스트 시각은 로컬 `chrony` 서버로 동기화.
 
@@ -119,22 +119,22 @@
 
 | 시나리오 ID | 공격 분류 | 세부 방법 | 전송 모드 | 기대 `verdict` | 평가 지표 |
 | --- | --- | --- | --- | --- | --- |
-| `A-01` | 값 주입 (미서명) | `tag` 필드 삭제 또는 평문 JSON 직접 발행 | 1883 / 8883 | `malformed` | 차단율 (목표 100%) |
-| `A-02` | 값 주입 (위조 서명) | `body`의 `T` 값을 1°C 낮춘 뒤 기존 `tag` 또는 임의 64자 hex 첨부 | 1883 / 8883 | `auth_fail` | 차단율 (목표 100%) |
-| `A-03` | 노드 ID 사칭 | `fr01-env` 계정으로 `pwr` 토픽 발행 시도(ACL 차단) + `env` 토픽에 `body.id="lab01/fr01/pwr"` 주입 | 1883 / 8883 | ACL 거부 / `id_mismatch` | ACL·수집기 이중 차단율 |
-| `A-04` | 미등록 노드 주입 | 키 목록에 없는 `lab01/fr99/env` ID로 서명 메시지 주입 | 1883 / 8883 | `unknown_node` | 차단율 (목표 100%) |
-| `A-05` | 단순 재전송 | 정상 `env/tele` 캡처 후 동일 `(boot, seq, ts)` 재전송 (수집기 재시작 직후 케이스 포함) | 1883 / 8883 | `replay` | 차단율 (재시작 포함 100%) |
-| `A-06` | `boot` 되감기 | `boot`를 직전 값보다 1 작게, `seq`를 크게 조작해 재전송(유효 키 가정 / 기존 캡처) | 1883 / 8883 | `replay` | 차단율 (목표 100%) |
-| `A-07` | 지연 재전송 (`stale`) | 정상 서명 메시지를 31~60초 보류 후 최초 전송(카운터는 신규이나 시각 만료) | 1883 / 8883 | `stale` | 차단율 (목표 100%) |
-| `A-08` | 미래 시각 주입 (`future`) | `ts = now + 10 s`로 미래 시각 메시지 전송(신선도 우회 시도) | 1883 / 8883 | `future` | 차단율 (목표 100%) |
-| `A-09` | 도청 및 MITM 비교 | 격리망 VM/네트워크 네임스페이스에서 ARP 스푸핑으로 1883 평문 도청·변조 vs 8883 TLS 차단 시연 | `plain` vs `hmac` vs `hmac_tls` | 평문 노출 / HMAC `auth_fail` / TLS 기밀성·무결성 차단 | 기밀성 노출 여부, 변조 차단율 |
+| `A-01` | `no_signature` / 태그 삭제 (`malformed`, 구현 예정) | **구현됨(#66)**: `no_signature`(빈 문자열 `tag=""` → `auth_fail`)<br>**구현 예정(Claude)**: `tag` 필드 삭제·비정형 JSON(→ `malformed`) | 1883 / 8883 | `auth_fail` (`no_signature`) / `malformed` (구현 예정) | 차단율 (목표 100%) |
+| `A-02` | `forged_signature` | 가짜 키로 서명한 봉투 주입 | 1883 / 8883 | `auth_fail` | 차단율 (목표 100%) |
+| `A-03` | `id_spoof` | `pwr` 본문을 `env` 토픽으로 발행(ID·토픽 불일치) + `fr01-env` 계정으로 `pwr` 토픽 발행 시도(ACL 차단) | 1883 / 8883 | ACL 거부 / `id_mismatch` | ACL·수집기 이중 차단율 |
+| `A-04` | `unknown_node` | 키 목록에 없는 노드 ID(`rogue`)로 서명 메시지 주입 | 1883 / 8883 | `unknown_node` | 차단율 (목표 100%) |
+| `A-05` | `replay` | 가로챈 정상 `tele` 표본을 동일 `(boot, seq, ts)`로 그대로 재전송 (수집기 재시작 직후 케이스 포함) | 1883 / 8883 | `replay` | 차단율 (재시작 포함 100%) |
+| `A-06` | `boot_rewind` | 재부팅 후 과거 `(boot, seq)` 프레임을 재전송 | 1883 / 8883 | `replay` | 차단율 (목표 100%) |
+| `A-07` | `stale_replay` (`>3600 s`) / `late` 비교 | **규약 v1.2**: `tele`는 **`ts`가 3,600초를 초과한 프레임 재전송**만 `stale`로 차단(구현됨: `stale_replay`). 30초~3,600초 지연된 신규 `tele`는 거부가 아니라 **`late`로 수락·저장**(`det/*`는 30초 초과 시 `stale` 그대로) | 1883 / 8883 | `stale` (`tele >3600 s`, `det/* >30 s`) / `late` (`tele 30~3600 s`, 수락) | `stale` 차단율(목표 100%) · `late` 비율 |
+| `A-08` | `future_ts` (**구현 예정**, Claude) | `ts = now + 10 s`로 미래 시각 메시지 전송(신선도 우회 시도) | 1883 / 8883 | `future` | 차단율 (목표 100%) |
+| `A-09` | `mitm_tamper` (**미구현**) | `network/attacks/craft.py` 미구현(현재 도구는 키 없는 주입·재전송만 제공). 향후 격리망 VM/네트워크 네임스페이스에서 ARP 스푸핑·도청·변조 시연으로 별도 검토 | `plain` vs `hmac` vs `hmac_tls` | 평문 노출 / HMAC `auth_fail` / TLS 기밀성·무결성 차단 | 기밀성 노출 여부, 변조 차단율 |
 | `A-10` | 정상 대조군 | NTP 동기화 상태에서 정상 `pwr`/`env` 트래픽 2,000건 이상 발행 | 1883 / 8883 | `ok` | 정상 오차단율 (목표 0%) |
 
 ### 5.2 EXP-B: 통신 손상(`tc netem`) × 물리 위변조 탐지·복원 실험 (`network/impair/`, `network/experiments/`)
 
 > **확정 [D2, D3, D6 — 손상 대상·지연 경계·TCP 재전송 분리] (2026-12-20)**
 > - **[D2 확정]** `env_only`(제어망만 손상)를 기본으로 하되, `B-07`로 `both`(`env`+`pwr` 동시 손상) 비교군을 **포함**한다.
-> - **[D3 확정]** 극한 지연 경계(`B-06`: `grace-ms=15 s`, `stale=30 s` 전후)와 **#27 `late` 저장 비교(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨)**를 **포함**한다.
+> - **[D3 확정]** 극한 지연 경계(`B-06`: `grace-ms=15 s`, `tele` 30 s~3,600 s `late` / `>3,600 s` `stale` 경계)와 **#27 `late` 저장 비교(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨)**를 **포함**한다.
 > - **[D6 확정]** MQTT QoS 1은 TCP 위에서 동작하므로 `tc netem loss 5~20%`가 패킷 영구 유실보다 **TCP 재전송 지연 및 연결 끊김**으로 주로 나타난다. 따라서 **① 실제 `tc netem` + MQTT QoS 1 종단 간 실험**과 **② 10초/1분 메시지 단위의 순수 결측 주입(`detection replay`, `B-09`)**을 **병행 보고**한다.
 
 | 시나리오 ID | YAML 프로파일명(제안) | `tc netem` 조건 | 적용 채널 | 결합 공격 (`cps_attack`) | 주요 관측 지표 |
@@ -145,13 +145,13 @@
 | `B-03` | `loss10.yaml` | `loss 10%` | `env_only` | `B-00`과 동일 | 손실 10% 영향 (H2b 검증) |
 | `B-04` | `loss20.yaml` | `loss 20%` | `env_only` | `B-00`과 동일 | 손실 20% 극한 열화 (H2b 검증) |
 | `B-05` | `delay_normal.yaml` | `delay 50ms 10ms` / `200ms 50ms` / `1000ms 200ms` (3단계) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | 일반 지연·지터 하 TTD, `verdict` |
-| `B-06` | `delay_freshness_edge.yaml` | `delay 5000ms 1000ms` / `20000ms 5000ms` / `35000ms 2000ms` (**확정 `[D3]`**) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | `grace-ms`(15 s) 지연 누락, `stale`(30 s) 오차단율, **`late` 비율(`30 s~3600 s` 지연 표본)**, TTD·MAE 급변 구간. **`late` 저장(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨 / [이슈 #27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)) 비교 포함** — "저장 후 전달 vs 신선도" 트레이드오프 분석 |
+| `B-06` | `delay_freshness_edge.yaml` | `delay 5000ms 1000ms` / `20000ms 5000ms` / `35000ms 2000ms` (**확정 `[D3]`**) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | `grace-ms`(15 s) 지연 누락, **`late` 비율(`tele` `30 s~3600 s` 지연 수용·저장)**, `stale` 비율(`tele` `>3600 s` / `det/*` `>30 s`), TTD·MAE 급변 구간. **`late` 저장(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨 / [이슈 #27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)) 비교 포함** — "저장 후 전달 vs 신선도" 트레이드오프 분석 |
 | `B-07` | `loss_both_channels.yaml` | `loss 5%`, `10%`, `20%` (**확정 `[D2]`**) | `both` (`env`+`pwr`) | `none`, `defrost_replay`, `compoff_replay` | `env_only` 대비 `pwr` 분리 효과(H2c 검증) |
 | `B-08` | `burst_loss_gilbert.yaml` | `loss gemodel 2% 20%` (버스트 손실, 선택) | `env_only` | `defrost_replay`, `compoff_replay` | 연속 결측(1~5분 단절) 시 `gap_thermal` 복원 오차 및 TTD |
 | `B-09` | `offline_msg_drop.yaml` | 메시지 단위 순수 드롭 0, 1, 5, 10, 20% (`detection replay`, **확정 `[D6]`**) | `env_only` / `both` | 전체 7종 | TCP 재전송 효과를 제거한 순수 결측 민감도 |
 
 > **시간 모드 주의 (`docs/interfaces.md` 5장, `detection/README.md`)**:
-> `B-05`/`B-06`처럼 `stale`(30 s)과 `grace-ms`(15 s) 같은 벽시계 기반 동작을 검증하는 시나리오는 반드시 `--clock wall`, `speed=1` 실시간으로 수행한다. 반면 `B-09`(오프라인 재생)나 장시간 정상 오경보율 측정은 가속 모드(`--clock message`)를 활용해 실행 시간을 단축할 수 있으며, 두 모드의 결과를 혼용하지 않고 별도 표기한다.
+> `B-05`/`B-06`처럼 `late`/`stale`(규약 v1.2: `tele` 30~3,600 s `late`, `>3600 s` `stale`, `det/*` `>30 s` `stale`)과 `grace-ms`(15 s) 같은 벽시계 기반 동작을 검증하는 시나리오는 반드시 `--clock wall`, `speed=1` 실시간으로 수행한다. 반면 `B-09`(오프라인 재생)나 장시간 정상 오경보율 측정은 가속 모드(`--clock message`)를 활용해 실행 시간을 단축할 수 있으며, 두 모드의 결과를 혼용하지 않고 별도 표기한다.
 
 ### 5.3 EXP-C: 보안 전송 오버헤드 측정 실험 (`network/overhead/`)
 
@@ -217,7 +217,7 @@
 | --- | --- | --- | --- |
 | **D1** | 1차 논문에서 RQ4(실물 냉장고) 포함 범위 | **안 B 채택**: 1차 논문은 에뮬레이터 + ESP32 네트워크 실측 중심, 실물 냉장고(RQ4, EXP-D)는 후속 확장 | **확정 (2026-12-20)** |
 | **D2** | `tc netem` 손상 적용 채널 | **권장안 채택**: `env_only` 기본 + `both`(`env`+`pwr`) 비교군 `B-07` 포함 | **확정 (2026-12-20)** |
-| **D3** | 극한 지연(`grace-ms=15s`, `stale=30s` 경계) 및 [#27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)(`stale` vs `late`) 포함 여부 | **권장안 채택**: 극한 지연 `B-06` 포함 + #27 `late` 저장(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨) 비교 포함 | **확정 (2026-12-20)** |
+| **D3** | 극한 지연(`grace-ms=15s`, `tele` 30 s~3,600 s `late` / `>3,600 s` `stale` 경계) 및 [#27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)(`stale` vs `late`) 포함 여부 | **권장안 채택**: 극한 지연 `B-06` 포함 + #27 `late` 저장(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨) 비교 포함 | **확정 (2026-12-20)** |
 | **D4** | EXP-B 반복 횟수(N) 및 냉장고 수 | **권장안 채택**: 조건당 30회 × 핵심 공격 4종(대응 시드) | **확정 (2026-12-20)** |
 | **D5** | 통계 검정 기준 | **권장안 채택**: Friedman + Wilcoxon + Holm-Bonferroni($\alpha=0.05$), 10,000회 부트스트랩 95% CI | **확정 (2026-12-20)** |
 | **D6** | TCP/MQTT QoS 1 손실 vs 순수 메시지 결측 분리 | **권장안 채택**: `tc netem` 실시간(QoS 1)과 `detection replay` 순수 드롭(`B-09`) 병행 보고 | **확정 (2026-12-20)** |
