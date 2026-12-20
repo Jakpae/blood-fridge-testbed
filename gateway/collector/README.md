@@ -9,4 +9,7 @@ gateway/에서 `python -m pip install -r requirements.txt` 후 브로커와 DB�
 전체 ID별 32바이트 키 사전과 (boot, seq) 사전을 받아 (판정 코드, body 또는 None)을 반환한다.
 선택 인자 evidence에 빈 사전을 전달하면 파싱 가능한 id, boot, seq, ts를 담는다.
 거부된 메시지에서도 기록하는 감사용 값이므로 인증 결과로 사용하지 않는다.
-호출자가 ok일 때만 last를 갱신한다. 가속 시 clock="message"를 전달한다.
+`ok`와 `late`는 모두 body를 반환하므로 호출자가 두 경우 모두 last를 갱신한다.
+실시간 모델에는 `ok`만 전달한다. 수집기는 `late`도 대기열에 넣고 수신 시점의 판정을 보존한다.
+자세한 [시간 경계와 저장 방식](../README.md)은 게이트웨이 문서를 참고한다.
+가속 시 `clock="message"`를 전달하면 시간 검사를 생략해 `late`가 발생하지 않는다.

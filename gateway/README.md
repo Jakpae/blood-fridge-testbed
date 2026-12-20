@@ -58,21 +58,34 @@ gt 개별 토픽, tele, det/est 구독과 모든 발행은 거부한다.
 브로커 기동 시 값이 없거나 비어 있으면 계정 설정을 중단한다.
 
 collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 해당 냉장고의 {fridge}-det 계정만 준다.
-서명 없는 status는 수집하지 않는다. CLOCK=wall은 과거 30초와 미래 5초를 허용한다.
-가속 실험에서는 .env에 CLOCK=message를 설정해 시각 검사만 생략한다.
+서명 없는 status는 수집하지 않는다. `CLOCK=wall`에서는 서명과 순번을 확인한 뒤
+[규약 v1.2](../docs/interfaces.md)의 수신 시각과 측정 구간 시작 시각 차이로 판정한다.
+
+| 수신 시각 − ts | pwr·env·gt의 tele | det/est·det/alarm |
+| --- | --- | --- |
+| −5초 미만 | future | future |
+| −5초 이상 30초 이하 | ok | ok |
+| 30초 초과 3600초 이하 | late | stale |
+| 3600초 초과 | stale | stale |
+
+가속 실험에서는 .env에 `CLOCK=message`를 설정해 시각 검사만 생략한다. 이때는 late가 발생하지 않는다.
 
 InfluxDB 2는 센서별로 다른 측정 필드를 고정 테이블 마이그레이션 없이 저장하고
 시간 구간을 Flux로 조회할 수 있어 선택했다. 127.0.0.1:8086의 조직 bft, 버킷 tele에서
 measurement는 tele, est, alarm이며 태그는 id다. 시각은 ts(ms), 필드는 boot, seq와
 v_ 접두사가 붙은 값이다. null은 생략하고 scores 객체는 JSON 문자열로 저장한다.
+late도 원래 버킷과 measurement에 저장하며 불리언 필드 `late=true`를 추가한다.
+ok에는 이 필드가 없다. gt/tele는 기존처럼 gt 버킷에만 저장한다.
 같은 measurement, id, 밀리초의 값은 InfluxDB에서 한 점으로 합쳐진다.
 
 모든 판정은 collector-state 볼륨의 SQLite verdict에 남긴다.
 received(ms), topic, code 외에 id, boot, seq, ts와 MQTT 원본 바이트의 SHA-256
 (payload_sha256)을 기록한다. 해석할 수 없는 필드는 NULL이며 거부된 메시지의
-필드는 인증되지 않았을 수 있다. 기존 로그는 유지하고 새 열만 NULL로 추가한다. ok만 InfluxDB로 전송하고
-판정, counters의 마지막 (boot, seq), pending의 전송 대기 표본을 한 트랜잭션으로
-저장한 뒤 MQTT 수신을 완료한다. 별도 스레드가 rowid 순서로 기본 최대 500행씩 가져온다.
+필드는 인증되지 않았을 수 있다. ok와 late는 판정, counters의 마지막 (boot, seq),
+pending의 전송 대기 표본을 한 트랜잭션으로 저장한다. 같은 표본이 재시작 전후에 다시 오면 replay다.
+pending.late에는 수신 당시의 판정을 보존하므로 DB 전송이 늦어져도 재판정하지 않는다.
+업그레이드 시 기존 대기 행은 모두 ok이므로 late 열을 0으로 초기화한다. 과거 verdict는 변경하지 않는다.
+별도 스레드가 rowid 순서로 기본 최대 500행씩 가져온다.
 .env의 INFLUX_BATCH_SIZE로 한 번에 가져올 행 수를 1~5000 범위에서 조정할 수 있다.
 대기열이 비었을 때 다음 전송 확인 주기는 INFLUX_POLL_MS로 정한다(기본 100 ms, 1~60000 ms).
 밀린 행이 있으면 주기를 기다리지 않고 다음 묶음을 바로 처리한다. 설정을 바꾼 뒤에는
