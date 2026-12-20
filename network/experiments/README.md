@@ -1,5 +1,84 @@
 # 로컬 반복 실험
 
+## 손실률별 탐지·복원 실험
+
+저장소 루트에서 Python 3.12 이상으로 실행한다. [실험 설계](../../docs/research/experiment-design.md)의
+EXP-B를 기준으로 한다. 기본 모드 `replay`는 하드웨어, 브로커, 관리자 권한이 필요 없다.
+
+```sh
+python -m pip install -r network/experiments/requirements.txt
+python -m network.experiments loss --trials 1 --kinds offset --output network/experiments/results/check
+```
+
+### B-09 순수 메시지 드롭
+
+아래는 5개 손실률 × 2개 채널 조건 × 4개 시나리오 × 30회로 총 1,200개 에피소드를 실행하는 예다.
+모델을 생략하면 실행마다 fr01용 모델을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
+직접 만든 신뢰할 수 있는 joblib 파일만 지정한다. 모든 실행에서 새 출력 폴더를 지정한다.
+
+```sh
+python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
+python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --targets env_only both --jobs 4 --output network/experiments/results/b09
+```
+
+- `--rates 0 1 5 10 20`이 기본값이다. [기존 YAML](../impair/scenarios/)에서 설정을 읽는다.
+  `--targets env_only`는 환경 채널만, `both`는 환경과 전력 채널 모두에 드롭을 적용한다. 기본값은 `env_only`다.
+- `--kinds offset multi defrost_replay compoff_replay`가 기본이다.
+  `none`(정상 대조), `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
+  가상 냉장고의 전날 기록을 먼저 생성하고 정상 240분과 시나리오 90분을 평가한다.
+  `gt`는 평가에만 사용한다. 실제 장비와 연결하지 않는다.
+- `--seed 2026 --trials 30`은 2026~2055의 대응 시드다. 같은 시나리오와 시드에서는 물리 궤적을
+  고정한다. 드롭은 10초 메시지마다 독립적으로 추첨한다. 같은 시드의 조건끼리는 채널별 난수열을 재사용해
+  손실률만 높이면 앞서 빠진 표본도 계속 빠진다. `--jobs`는 오프라인 병렬 작업 수다(기본 1).
+- 에뮬레이터의 한 분 안에서는 T·P·W·Ta가 각각 여섯 번 동일하다. 한 건 이상 남으면 그 값이 분 평균이다.
+  한 채널의 여섯 건이 모두 빠지면 그 채널을 결측으로 둔다. 분 자체는 삭제하지 않는다.
+  같은 에피소드에서 결측 분과 채널이 같을 때만 탐지 결과를 재사용한다. 수신 건수는 조건별로 계산한다.
+- `detection replay`와 같은 `StreamingDetector.process`를 호출한다. 경보 발생·해제 이벤트를 보존하고
+  `detection.evaluate`로 평가한다. 오프라인 시각은 시작 분을 0으로 둔 상대 시각이다.
+- `clock=ideal`은 이 실험 CSV의 표기다. 순서가 유지되고 살아남은 메시지가 10초 구간 종료와 동시에
+  도착한다고 가정해 게이트웨이의 `verify`에 `now_ms=ts+10000`을 넣는다. 이 조건에서
+  `late_ratio`와 `stale_ratio`는 0이다. 실제 전송 지연이나 TCP 재전송은 측정하지 않는다.
+
+### 실시간 QoS 1과 신선도 경계
+
+Linux의 전용 시험 환경에서만 실행한다. root 권한, 네트워크 네임스페이스 생성·전환 권한,
+veth와 netem을 지원하는 커널, `ip`, `tc`, `mosquitto`가 필요하다. `BFT_NETWORK_LIVE=1`을
+명시해야 한다. 조건당 330분에 연결·정리 시간이 더 걸리므로 먼저 조건 하나를 고른다.
+
+```sh
+BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode live --rates 5 --targets env_only both --kinds offset --trials 1 --output network/experiments/results/qos1
+BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defrost_replay --trials 1 --output network/experiments/results/b06
+```
+
+매회 송신기와 Mosquitto를 외부 경로가 없는 별도의 새 네트워크 네임스페이스에 둔다.
+가상 링크 `bft0`에만 `network.impair.netem.impairment`를 적용한다. 구독자는 `bft1`을 사용하며
+`env_only`에서는 전력 발행도 이 경로로 보낸다. 외부 주소나 호스트 인터페이스 이름은 입력받지 않는다.
+실험이 끝나면 브로커와 두 네임스페이스를 정리한다. 임시 서명 키는 메모리에서만 사용한다.
+
+- `live`는 B-00~04 및 양 채널 비교 B-07이다. 패킷 손실률과 MQTT 메시지 누락률은 다르다.
+  QoS 1과 TCP에서 재전송이 일어난다. 물리 궤적 시드는 대응시키지만 커널 손실 순서는 달라질 수 있다.
+- `edge`는 B-06 전용이다. 환경 채널에 5±1초, YAML의 20±5초, 35±2초를 차례로 적용한다.
+  10초 구간의 시작이 `ts`이고 발행은 구간 끝이므로 설정 지연과 수신 시각 차이를 구분한다.
+- `clock=wall`은 실제 구독 시각과 서명된 시각을 비교한다. 같은 수신 기록을 두 번 집계한다.
+  `online`은 `ok` 중 15초 유예 시간 안에 도착한 표본을 쓰고, `stored`는 `ok`와 `late`를 모아
+  원래 측정 분에 복원한다. 후자는 저장 가능한 표본을 메모리에서 재집계하며 InfluxDB는 실행하지 않는다.
+  두 경우 모두 30초 초과~3600초 이하를 `late`, 3600초 초과를 `stale`로 판정한다.
+  마지막 발행 후 최대 120초까지만 수신을 기다린다. 수신되지 않은 메시지는 판정 분모에서 제외한다.
+
+### 결과와 테스트
+
+- `impairment_episodes.csv`에는 실험 설계 6.1절의 에피소드 필드와 채널별 수신 수·결측 분 수가 있다.
+  `msg_received_ratio`는 두 채널의 수용 건수(`ok`+`late`)를 기대 건수(330 × 12)로 나눈다.
+  `late_ratio`와 `stale_ratio`는 각각 수신 판정 전체에 대한 비율이다. 분모가 없으면 비워 둔다.
+  `grace_drops`는 분이 이미 닫힌 뒤 도착한 `ok` 건수다.
+- `summary.csv`는 전송 방식·시나리오·집계 방법·채널·손실률·지연·지터별 요약이다.
+  `summary_by_kind.csv`는 같은 조건을 시나리오 종류(`cps_attack`)별로 더 나눈다.
+  탐지율은 정상 대조군을 제외한 에피소드 중 탐지된 비율이다. 수신·판정 비율은 산술평균,
+  탐지 지연(`delay_min`, 분)과 보고·복원 MAE(°C)는 중앙값이다. 미탐의 지연과 경보 활성 구간이
+  없는 MAE는 0으로 채우지 않는다. 각 지표의 `_n`은 유효 표본 수다.
+- `python -m pytest network/experiments/tests -q`로 조건과 집계, 실행 제한을 확인한다.
+  `python -m pytest network/tests/test_loss_replay.py -q`는 CI에서 실제 모델 보정과 다섯 손실률을 검증한다.
+
 ## YAML 시나리오와 탐지 평가
 
 Python 3.12 이상과 Mosquitto 2.x가 필요하다. 저장소에 포함된 에뮬레이터, 탐지기와 게이트웨이 검증 모듈을 사용한다. 아래 명령을 저장소 루트에서 실행한다.

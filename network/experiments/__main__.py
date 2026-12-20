@@ -74,6 +74,9 @@ async def run(args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["loss"]:
+        from .loss import main as loss_main
+        return loss_main(argv[1:])
     if argv[:1] == ["scenario"]:
         return scenario_main(argv[1:])
     cli = argparse.ArgumentParser(description=__doc__)

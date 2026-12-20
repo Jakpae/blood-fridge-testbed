@@ -1,0 +1,179 @@
+"""실시간 QoS 1 실험. 매회 빈 네트워크 네임스페이스 두 개와 전용 가상 링크만 쓴다."""
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+
+import paho.mqtt.client as mqtt
+import pandas as pd
+from threadpoolctl import threadpool_limits
+
+from detection.binning import MinuteBinner
+from emulator.runner import TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
+from emulator.state import BootCounter
+from gateway.collector.integrity import verify
+from network.impair.netem import impairment
+
+from .loss import MINUTE, RATES, label, model, score, trajectory
+
+TEST, CONTROL = "10.42.0.1", "10.42.0.5"
+PERIOD = TELE_PERIOD_S * 1000
+
+
+def preflight(args):
+    if os.getenv("BFT_NETWORK_LIVE") != "1":
+        raise ValueError("실시간 전송은 BFT_NETWORK_LIVE=1이 필요합니다")
+    if sys.platform != "linux" or os.geteuid() != 0:
+        raise ValueError("실시간 전송에는 Linux와 root 권한이 필요합니다")
+    if args.jobs != 1:
+        raise ValueError("실시간 조건은 순차 실행합니다")
+    if args.mode == "edge" and (args.targets != ["env_only"] or tuple(args.rates) != RATES):
+        raise ValueError("B-06은 별도의 손실률 없이 env_only에만 적용합니다")
+    for tool in ("mosquitto", "tc", "ip"):
+        if not shutil.which(tool):
+            raise ValueError(f"{tool} 실행 파일이 필요합니다")
+
+
+def ip(*args):
+    subprocess.run(["ip", *args], check=True, timeout=5)
+
+
+@contextmanager
+def links(folder):
+    # 브로커와 송신기 양쪽 모두 호스트와 경로를 공유하지 않는다.
+    # bft0은 측정용, bft1은 구독 및 대조 채널용이다. 호스트 인터페이스는 받지 않는다.
+    config = folder / "mosquitto.conf"
+    config.write_text("listener 1883 0.0.0.0\nallow_anonymous true\n", encoding="ascii")
+    with ExitStack() as cleanup:
+        original = cleanup.enter_context(open("/proc/thread-self/ns/net"))
+        os.unshare(os.CLONE_NEWNET)
+        cleanup.callback(os.setns, original.fileno(), os.CLONE_NEWNET)
+        broker_ns = cleanup.enter_context(open("/proc/thread-self/ns/net"))
+        ip("link", "set", "lo", "up")
+        broker = cleanup.enter_context(subprocess.Popen(["mosquitto", "-c", str(config)]))
+        cleanup.callback(broker.terminate)
+        os.unshare(os.CLONE_NEWNET)
+        sender_ns = cleanup.enter_context(open("/proc/thread-self/ns/net"))
+        for i, address in enumerate((TEST, CONTROL)):
+            tx, rx = f"bft{i}", f"rx{i}"
+            ip("link", "add", tx, "type", "veth", "peer", "name", rx, "netns", str(broker.pid))
+            ip("addr", "add", f"10.42.0.{2 + 4*i}/30", "dev", tx)
+            ip("link", "set", tx, "up")
+            os.setns(broker_ns.fileno(), os.CLONE_NEWNET)
+            ip("addr", "add", address + "/30", "dev", rx)
+            ip("link", "set", rx, "up")
+            os.setns(sender_ns.fileno(), os.CLONE_NEWNET)
+        if broker.poll() is not None:
+            raise RuntimeError("실험 전용 Mosquitto 기동 실패")
+        yield
+
+
+def client(stack, host, arrivals=None, *, port=1883):
+    conn = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    ready = Event()
+
+    def connected(c, userdata, flags, code, properties):
+        if not code.is_failure:
+            if arrivals is None:
+                ready.set()
+            else:
+                c.subscribe("bft/v1/lab01/fr01/+/tele", qos=1)
+
+    def subscribed(c, userdata, mid, codes, properties):
+        if codes and codes[0].value == 1:
+            ready.set()
+
+    conn.on_connect = connected
+    conn.on_subscribe = subscribed
+    if arrivals is not None:
+        conn.on_message = lambda c, u, m: arrivals.append((time.time_ns() // 1_000_000, m.topic, m.payload))
+    conn.connect(host, port, keepalive=180)
+    conn.loop_start()
+    stack.callback(conn.loop_stop)
+    stack.callback(conn.disconnect)
+    if not ready.wait(10):
+        raise TimeoutError("실험용 MQTT 접속 또는 구독 실패")
+    return conn
+
+
+def transmit(case, data, seed):
+    if case.profile.interface != "bft0" or os.getenv("BFT_NETWORK_LIVE") != "1":
+        raise ValueError("실시간 측정은 전용 bft0에서만 실행합니다")
+    keys = {f"lab01/fr01/{node}": secrets.token_bytes(32) for node in ("env", "pwr")}
+    arrivals = []
+    with TemporaryDirectory(prefix="bft-qos-") as tmp, links(Path(tmp)), ExitStack() as stack:
+        fridge = VirtualFridge("lab01", "fr01", data, keys, BootCounter(tmp), publish_gt=False, seed=seed)
+        client(stack, CONTROL, arrivals)
+        clients = {"env": client(stack, TEST),
+                   "pwr": client(stack, TEST if case.target == "both" else CONTROL)}
+        with impairment(case.profile):
+            start = (time.time_ns() // 1_000_000 // MINUTE + 1) * MINUTE
+            for i in range(fridge.n_ticks):
+                ts = start + i * PERIOD
+                # 펌웨어처럼 10초 평균 구간이 끝났을 때 발행한다.
+                time.sleep(max(0, (ts + PERIOD) / 1000 - time.time()))
+                for msg in fridge.tick(i, ts):
+                    info = clients[msg.topic.split("/")[-2]].publish(msg.topic, msg.payload, qos=1)
+                    if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                        raise RuntimeError("QoS 1 발행 실패")
+            # 마지막 전송의 재시도와 수신을 기다린다. 늦은 도착도 원래 수신 시각으로 평가한다.
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                if len({payload for _, _, payload in arrivals}) == 2 * fridge.n_ticks:
+                    break
+                time.sleep(.1)
+    return start, keys, arrivals
+
+
+def aggregate(start, minutes, keys, arrivals):
+    """같은 수신 기록에서 실시간 입력과 저장 후 재집계 입력을 만든다."""
+    online, stored = MinuteBinner(), MinuteBinner()
+    online.next_min = stored.next_min = start // MINUTE
+    stop = start + minutes * MINUTE
+    bins, last, codes, received = [], {}, Counter(), Counter()
+    for now, topic, payload in arrivals:
+        code, body = verify(topic, payload, keys, last, now_ms=now, clock="wall")
+        codes[code] += 1
+        if code not in ("ok", "late"):
+            continue
+        last[body["id"]] = (body["boot"], body["seq"])
+        role = topic.split("/")[-2]
+        received[role] += 1
+        stored.add(role, body["ts"], body["v"])
+        if code == "ok":
+            bins.extend(online.close(min(now, stop + online.grace_ms)))
+            online.add(role, body["ts"], body["v"])
+    bins.extend(online.close(stop + online.grace_ms))
+    total = codes.total()
+    stats = {
+        "msg_received_ratio": received.total() / (minutes * TICKS_PER_MIN * 2),
+        "env_received": received["env"], "pwr_received": received["pwr"],
+        "late": codes["late"], "stale_drops": codes["stale"],
+        "late_ratio": codes["late"] / total if total else None,
+        "stale_ratio": codes["stale"] / total if total else None, "grace_drops": online.late,
+    }
+    return stats, {"online": bins, "stored": stored.close(stop + stored.grace_ms)}
+
+
+def live_group(task):
+    path, kind, seed, trial, profiles = task
+    data = trajectory(kind, seed)
+    for case in profiles:
+        start, keys, arrivals = transmit(case, data, seed)
+        stats, views = aggregate(start, len(data), keys, arrivals)
+        rows = []
+        for view, bins in views.items():
+            frame = pd.DataFrame([v for _, v in bins], dtype=float)
+            with threadpool_limits(limits=1):
+                metrics = score(model(path), data, frame, start)
+            rows.append(dict(**label(case, kind, seed, trial), mode="qos1", clock="wall", view=view,
+                             **stats, env_missing_min=int(frame["T"].isna().sum()),
+                             pwr_missing_min=int(frame.W.isna().sum()), **metrics))
+        yield rows
