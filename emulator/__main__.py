@@ -51,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--attack-len", type=int, help="공격 길이 [분] (기본: 끝까지, missing은 60분)")
     g.add_argument("--attack-fridge", default="fr01", help="공격할 냉장고 (기본 fr01)")
     g.add_argument("--no-gt", action="store_true", help="정답 데이터(gt/tele)를 발행하지 않는다")
+    g.add_argument("--intra", choices=["hold", "interp"], default="hold",
+                   help="한 분 안의 10초 표본: hold=분 값 그대로(기본), interp=이웃 분 사이 보간 (분 평균 유지, 손실 실험용)")
+    g.add_argument("--noise", type=float, default=0.0,
+                   help="--intra interp에서 10초 표본 센서 잡음 배율 (1이면 T 0.05°C, P 0.5 kPa, W 2 W, Ta 0.05°C)")
     g = p.add_argument_group("키와 상태")
     g.add_argument("--keys-file", help="HMAC 키 .env 파일 (없으면 환경변수 BFT_KEY_*)")
     g.add_argument("--state-dir", default=str(DEFAULT_STATE_DIR), help="부팅 카운터 저장 위치")
@@ -99,7 +103,8 @@ def run_main(argv):
             attack = AttackSpec(a.attack, a.at, a.attack_len)
         df = build_scenario(a.duration_min, seed=a.seed + 1000 * i, plant=FRIDGES[i % len(FRIDGES)],
                             start_min=local_start_min, attack=attack)
-        fridges.append(VirtualFridge(a.site, name, df, keys, boots, publish_gt=not a.no_gt, seed=a.seed + i))
+        fridges.append(VirtualFridge(a.site, name, df, keys, boots, publish_gt=not a.no_gt, seed=a.seed + i,
+                                     intra=a.intra, noise=a.noise))
 
     if a.stdout:
         from .publishers import StdoutPublisher

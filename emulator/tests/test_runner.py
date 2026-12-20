@@ -158,3 +158,54 @@ def test_max_speed_syncs_every_minute(keyfile, tmp_path):
     assert len(pub.syncs) == 5
     per_min = 3 * 6                                    # pwr, env, gt × 10초 6틱
     assert pub.syncs[:2] == [1 * per_min + 3, 2 * per_min + 3]   # 앞의 3은 시작 status
+
+
+# ---------------------------------------------------------------- 분 안 변동 (intra="interp", #68 리뷰)
+def test_intra_minute_keeps_minute_mean():
+    from emulator.runner import intra_minute
+    x = np.array([4.0, 4.5, np.nan, 3.0, 3.2])
+    y = intra_minute(x)
+    np.testing.assert_allclose(np.nanmean(y, axis=1)[[0, 1, 3, 4]], x[[0, 1, 3, 4]], atol=1e-12)
+    assert np.isnan(y[2]).all()
+    assert np.ptp(y[1]) > 0                      # 분 안에서 값이 변한다
+    z = intra_minute(x, np.random.default_rng(0), sigma=0.1)
+    np.testing.assert_allclose(np.nanmean(z, axis=1)[[0, 1, 3, 4]], x[[0, 1, 3, 4]], atol=1e-12)
+    assert np.ptp(z[0]) > 0                      # 잡음은 평평한 분에도 변동을 준다
+
+
+def _minute_means(msgs, node, field, drop_first=False):
+    rows = [{"ts": x["ts"], **x["v"]} for x in bodies(msgs, node)]
+    d = pd.DataFrame(rows).assign(minute=lambda d: (d.ts - T0) // 60_000, slot=lambda d: (d.ts - T0) // 10_000 % 6)
+    if drop_first:
+        d = d[d.slot != 0]                       # 매분 첫 10초 표본을 잃은 경우
+    return d.groupby("minute")[field].mean().to_numpy()
+
+
+@pytest.mark.parametrize("noise", [0.0, 1.0])
+def test_interp_mode_minute_means_match_but_partial_loss_differs(keyfile, tmp_path, noise):
+    keys, boots = KeyStore(keyfile), BootCounter(tmp_path)
+    df = build_scenario(60, seed=10)
+    fr = VirtualFridge("lab01", "fr01", df, keys, boots, intra="interp", noise=noise)
+    pub = CollectPublisher()
+    run([fr], pub, T0, speed=0, log=None)
+    msgs = pub.messages
+    np.testing.assert_allclose(_minute_means(msgs, "env", "T"), df["T_rep"].to_numpy(), atol=0.006)
+    np.testing.assert_allclose(_minute_means(msgs, "pwr", "W"), df["W"].to_numpy(), atol=0.06 + 0.5 * noise)
+    lost = np.abs(_minute_means(msgs, "env", "T", drop_first=True) - df["T_rep"].to_numpy())
+    assert lost.max() > 0.01                     # 일부 표본을 잃으면 분 평균이 달라진다
+    v = SpecVerifier({n: keys.get(n) for n in IDS[:3]})
+    assert {v.check(m.topic, m.payload, json.loads(json.loads(m.payload)["body"])["ts"]) for m in tele(msgs)} == {"ok"}
+
+
+def test_hold_mode_partial_loss_keeps_minute_mean(keyfile, tmp_path):
+    _, msgs, _ = play(keyfile, tmp_path, n_min=20)
+    df = build_scenario(20, seed=10)
+    np.testing.assert_allclose(_minute_means(msgs, "env", "T", drop_first=True), df["T_rep"].to_numpy(), atol=0.006)
+
+
+def test_noise_needs_interp(keyfile, tmp_path):
+    keys, boots = KeyStore(keyfile), BootCounter(tmp_path)
+    with pytest.raises(ValueError):
+        VirtualFridge("lab01", "fr01", build_scenario(5, seed=1), keys, boots, noise=1.0)
+    with pytest.raises(ValueError):
+        VirtualFridge("lab01", "fr01", build_scenario(5, seed=1), keys, boots, intra="smooth")

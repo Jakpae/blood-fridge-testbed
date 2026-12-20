@@ -54,6 +54,8 @@ python -m emulator --stdout --keys-file .env --speed 0 --duration-min 5
 | `--seed` | 2026 | 같은 시드면 같은 데이터가 나온다 |
 | `--no-gt` | — | 정답 데이터를 발행하지 않는다 |
 | `--keys-file` | — | `BFT_KEY_*`가 담긴 .env (없으면 환경변수) |
+| `--intra` | `hold` | 한 분 안의 10초 표본 6개. `hold`는 분 값을 그대로 6번 보낸다. `interp`는 `T`·`P`·`Ta`를 이웃한 분 사이로 보간한다. 두 경우 모두 분 평균은 같다 (아래 "분 안 변동") |
+| `--noise` | 0 | `--intra interp`에서 10초 표본에 더하는 센서 잡음 배율. 1이면 `T` 0.05 °C, `P` 0.5 kPa, `W` 2 W, `Ta` 0.05 °C (가정값) |
 | `--auth-file` | — | MQTT 계정 .env. `MQTT_FR01_PWR`(계정 `fr01-pwr`)를 먼저 찾고, 없으면 `MQTT_PWR`(계정 `pwr`)를 쓴다 |
 
 공격 종류는 `offset`, `spike`, `drift`, `multi`, `defrost_freeze`, `defrost_replay`, `compoff_replay`, `missing`이다.
@@ -62,7 +64,13 @@ python -m emulator --stdout --keys-file .env --speed 0 --duration-min 5
 
 ## 동작 방식과 규약 해석
 
-- **1분 값을 10초마다 6번 발행한다.** 한 분 안의 메시지 6개는 그 분의 시뮬레이션 값과 같다. 그래서 탐지기가 UTC 1분 단위로 평균을 내면 `simulation/`의 1분 값과 같아진다(반올림 오차만 남는다).
+- **1분 값을 10초마다 6번 발행한다.** 기본(`--intra hold`)에서는 한 분 안의 메시지 6개가 그 분의 시뮬레이션 값과 같다. 그래서 탐지기가 UTC 1분 단위로 평균을 내면 `simulation/`의 1분 값과 같아진다(반올림 오차만 남는다).
+- **분 안 변동 (`--intra interp`, `--noise`)**
+  - 왜 필요한가: `hold`에서는 10초 표본을 일부 잃어도 분 평균이 그대로다. 그래서 독립 손실 실험(#68 B-09)이 "한 분 전체가 빠지는 경우"만 시험하게 된다.
+  - 어떻게 만드나: `interp`는 `T`·`P`·`Ta`를 분 중심 사이로 선형 보간하고, `--noise`만큼 센서 잡음을 더한다. `W`는 운전 상태가 분 단위 계단이라 보간하지 않고 잡음만 더한다.
+  - 분 평균: 보간과 잡음 모두 분 평균이 시뮬레이션 값과 같도록 보정한다. 6개를 모두 받으면 탐지 입력이 `hold`와 같고, 일부를 잃으면 분 평균이 달라진다.
+  - 예외: 대기 전력 근처에서 잡음으로 `W`가 음수가 되면 0으로 자른다.
+  - 확인한 것: `--intra interp --noise 1`과 10초 표본 20% 독립 손실에서도 `offset` 공격을 0~5분 안에 탐지했고, 공격 전 오경보는 없었다 (`detection/tests/test_intra_minute.py`).
 - **`ts`는 10초 평균 구간의 시작 시각이다.** (00:00:00, 00:00:10, …, 00:00:50) 그래야 메시지가 자기 분 구간에 들어간다.
   - 규약에 이 부분이 정해져 있지 않아서 `docs/interfaces.md` 보완을 제안해 두었다.
 - **`V`, `I`, `PF`, `Wh`는 합성값이다.** `simulation/`에는 W만 있어서 W에서 계산했다. 탐지에는 W만 쓴다.
@@ -83,7 +91,7 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest emulator/tests -q
 |---|---|
 | `test_scenario.py` | 공격 8종 모두 `simulation/attacks.py`의 `make_episode()`와 값이 같다 |
 | `test_envelope.py` | 봉투 형식, 고정 테스트 벡터, 변조·재전송·ID 불일치 판정 |
-| `test_runner.py` | 모든 메시지가 규약 6장 검증을 통과한다. ts 격자, seq와 boot 증가, 1분 평균이 시나리오와 같다, 결측 처리 |
+| `test_runner.py` | 모든 메시지가 규약 6장 검증을 통과한다. ts 격자, seq와 boot 증가, 1분 평균이 시나리오와 같다, 결측 처리. `interp`·잡음에서도 분 평균이 같고, 일부 손실이면 분 평균이 달라진다 |
 | `test_live_mqtt.py` | Mosquitto를 거쳐 메시지가 빠짐없이 전달되고 검증을 통과한다 (Mosquitto가 없으면 건너뜀) |
 
 `tests/spec_verifier.py`는 `docs/interfaces.md` 6장을 문서 그대로 옮긴 **테스트 전용 참조 구현**이다. 실제 수신 검증은 게이트웨이(`gateway/collector/integrity.py`, #5)가 한다.

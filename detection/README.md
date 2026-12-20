@@ -130,6 +130,7 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest detection/tests -q   # �
 | `test_power_lost.py` | 전력 5분 두절에서 `power_lost` start·end와 시각, 서명. 4분 끊김은 경보 없음. 전력이 한 번도 안 와도 알림. 재시작해도 start를 다시 보내지 않음. 재시작 공백은 두절로 세지 않음. `evaluate`가 오경보와 따로 셈 |
 | `test_resume.py` | 재시작 뒤 엔진 상태를 이어 쓰면 끊김 없는 처리와 결과가 같다 (공격 직전, 경보 중 재시작). 이어 쓰지 않으면 30분 동안 경보가 없다. 꺼져 있던 분은 메우고 발행하지 않는다. 공백이 길거나, 시각이 거꾸로 가거나, 파일이 깨졌거나 다른 아티팩트이면 새로 시작한다 |
 | `test_hardening.py` | 비ASCII 태그는 수신 루프를 멈추지 않고 `auth_fail`이다 (대체 구현과 게이트웨이 모두). 학습 CSV의 10분 넘는 전력 결측은 거부한다. 읽기 전용 토큰을 먼저 쓴다 |
+| `test_intra_minute.py` | 에뮬레이터 분 안 변동(`--intra interp --noise 1`)과 10초 표본 20% 손실에서도 `offset`을 5분 안에 탐지하고 공격 전 오경보가 없다 |
 | `test_live_pipeline.py` | 에뮬레이터 프로세스 → Mosquitto → 탐지기 프로세스 → 경보 수신 (Mosquitto가 없으면 건너뜀) |
 
 ## 평가와 내보내기 (InfluxDB)
