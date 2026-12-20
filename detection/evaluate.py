@@ -179,8 +179,13 @@ def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt"
     """InfluxDB에서 gt, est, alarm을 읽어 evaluate()의 입력 형식으로 바꾼다.
 
     시각 기준이 다르다: gt는 10초 구간 시작, det/est·det/alarm은 1분 구간 끝(bin_ts + 60초).
-    그래서 det는 1분 늦춘 범위로 읽은 뒤 구간 시작(bin_ts, alarm ts - 60초)이 [start, stop) 안인 것만 남긴다."""
-    t0, t1 = flux_time_ms(start, now_ms), flux_time_ms(stop, now_ms)
+    그래서 det는 1분 늦춘 범위로 읽은 뒤 구간 시작(bin_ts, alarm ts - 60초)이 [start, stop) 안인 것만 남긴다.
+
+    start와 stop은 UTC 분 단위로 내린다. 분 중간에서 자르면 gt에는 그 분의 일부 표본이 남는데 det에서는
+    그 분이 빠져서, 실제로 탐지한 공격이 미탐으로 집계된다 (#25 재리뷰). 상대 시각(-3m, now())의 기준도 한 번만 정한다."""
+    now_ms = now_ms if now_ms is not None else time.time_ns() // 1_000_000
+    t0 = flux_time_ms(start, now_ms) // MIN * MIN
+    t1 = flux_time_ms(stop, now_ms) // MIN * MIN
     gt = _gt_fields(influx, gt_bucket or bucket, bucket, f"{site}/{fridge}/gt", _rfc3339(t0), _rfc3339(t1))
     d0, d1 = _rfc3339(t0 + MIN), _rfc3339(t1 + MIN)
     est = influx.fields(bucket, "est", f"{site}/{fridge}/det", d0, d1)

@@ -1,5 +1,6 @@
 """평가 지표: 에뮬레이터 → 탐지 서비스(MQTT 없이) 결과로 계산한다."""
 import pandas as pd
+import pytest
 
 from detection.evaluate import attack_segments, evaluate, from_messages
 from detection.influx import minute_table
@@ -223,3 +224,28 @@ def test_from_messages_counts_redelivery_once():
     m = msg("bft/v1/lab01/fr01/det/est", 1, {"bin_ts": 0, "T_est": 4.0, "alarm": False})
     g, e, a = from_messages([m, m])          # QoS 1 재전달
     assert len(e) == 1
+
+
+def _offset_first_minute_influx():
+    """첫 분(0분)만 offset 공격이고, 그 분의 start 경보가 60,000 ms(구간 끝)에 발행된 자료 (#25 재리뷰)."""
+    M = 60_000
+    gt = pd.DataFrame({"ts": [k * 10_000 for k in range(30)], "v_T_true": 4.0,
+                       "v_attack": [("offset" if k < 6 else None) for k in range(30)]})
+    est = pd.DataFrame({"ts": [(m + 1) * M for m in range(5)], "v_bin_ts": [m * M for m in range(5)],
+                        "v_T_rep": 2.5, "v_T_est": 4.0, "v_alarm": [True, False, False, False, False]})
+    al = pd.DataFrame({"ts": [1 * M], "v_event": ["start"], "v_onset_ts": [0], "v_sensors": ["T"]})
+    return _RangeInflux({("gt", "tele"): gt, ("tele", "est"): est, ("tele", "alarm"): al})
+
+
+@pytest.mark.parametrize("now", [180_000, 210_000])
+def test_from_influx_relative_window_mid_minute(now):
+    """-3m ~ now() 조회를 분 경계(180초)에서 하든 분 중간(210초)에서 하든 같은 분을 고르고, 탐지를 놓치지 않는다."""
+    from detection.evaluate import from_influx
+
+    g, e, a = from_influx(_offset_first_minute_influx(), "lab01", "fr01", "-3m", "now()", now_ms=now)
+    assert sorted(e["bin_ts"]) == [0, 60_000, 120_000]
+    assert sorted(set(g["ts"] // 60_000 * 60_000)) == [0, 60_000, 120_000]
+    assert len(g) == 18                                      # 3분 x 6표본, 분마다 정답 전체
+    assert list(a["ts"]) == [60_000]
+    r = evaluate(g, e, a)
+    assert r["summary"]["detected"] == 1
