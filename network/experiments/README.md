@@ -28,7 +28,7 @@ python -m network.experiments scenario network/experiments/example.yaml --output
 | observe | overhead_metrics.csv | #29 Observations로 토픽별 크기와 중복·누락을 계산한다. 연결 시간은 평가기 한 연결의 값이 반복된다. |
 | verdict | verdict.csv | 게이트웨이 검증 결과를 회차별 임시 SQLite에 기록하고 #29 verdicts로 집계한다. 실제 Compose 수집기나 InfluxDB는 기동하지 않는다. |
 
-msg_received_ratio는 전력·환경 ok 건수를 예상 건수(분당 12건)로 나눈 값이다. rmse_est는 분별 실제 온도 평균과 추정값의 전체 기간 RMSE다. MAE 두 열은 #25가 계산한 경보 활성 구간 기준이다. loss_pct·delay_ms·jitter_ms의 0은 무주입 설정값이다. 가속 시각의 지연, 신선도 비율, 미승인 late_ratio, 전송선 바이트와 ESP32 측정치는 비워 둔다.
+msg_received_ratio는 전력·환경 ok 건수를 예상 건수(분당 12건)로 나눈 값이다. rmse_est는 분별 실제 온도 평균과 추정값의 전체 기간 RMSE다. MAE 두 열은 #25가 계산한 경보 활성 구간 기준이다. loss_pct·delay_ms·jitter_ms의 0은 무주입 설정값이다. 가속 재생에서는 신선도 검사를 생략하므로 지연, stale_ratio와 late_ratio는 비워 둔다. 전송선 바이트와 ESP32 측정치도 비워 둔다.
 
 테스트는 `python -m pytest network/tests network/experiments/tests -q`로 실행한다. `BFT_NETWORK_LIVE=1`로 기본 브로커 시험을 켜고, `BFT_SCENARIO_MODELS`를 직접 학습한 fr01.joblib와 fr02.joblib의 디렉터리로 지정하면 실제 2대 시나리오까지 확인한다.
 

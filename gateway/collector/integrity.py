@@ -1,7 +1,10 @@
-"""v1 봉투 검증. 호출자는 ok일 때만 마지막 카운터를 갱신한다."""
+"""v1.2 봉투 검증. 호출자는 ok와 late 모두 마지막 카운터를 갱신한다."""
 import hmac
 import json
 import time
+
+FRESH_MS = 30_000
+TELE_LIMIT_MS = 3_600_000
 
 
 def _invalid(value):
@@ -51,8 +54,11 @@ def verify(topic, payload, keys, last, *, now_ms=None, clock="wall", evidence=No
         return "replay", None
     if clock == "wall":
         age = (time.time_ns() // 1_000_000 if now_ms is None else now_ms) - body["ts"]
-        if age > 30000:
+        limit = TELE_LIMIT_MS if topic.endswith("/tele") else FRESH_MS
+        if age > limit:
             return "stale", None
-        if age < -5000:
+        if age < -5_000:
             return "future", None
+        if age > FRESH_MS:
+            return "late", body
     return "ok", body

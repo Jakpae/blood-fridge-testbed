@@ -83,16 +83,17 @@ def verdicts(path: Path, selected, start, stop, clock):
             (*selected, start, stop))
         for topic, code, received, ts in rows:
             counts[topic][code] += 1
-            if clock == "wall" and code in ("ok", "stale", "future") and type(ts) is int:
+            if clock == "wall" and code in ("ok", "late", "stale", "future") and type(ts) is int:
                 delays[topic].append(received - ts)
     result = []
     for topic, codes in counts.items():
         total = codes.total()
-        known = ("ok", "malformed", "unknown_node", "id_mismatch", "auth_fail",
+        known = ("ok", "late", "malformed", "unknown_node", "id_mismatch", "auth_fail",
                  "replay", "stale", "future")
         result.append(dict(topic=topic, clock=clock, start_ms=start, stop_ms=stop,
                            total=total, **{name: codes[name] for name in known},
                            stale_ratio=codes["stale"] / total if total and clock == "wall" else None,
+                           late_ratio=codes["late"] / total if total and clock == "wall" else None,
                            other=total - sum(codes[name] for name in known),
                            age_samples=len(delays[topic]), **ages(delays[topic])))
     return result

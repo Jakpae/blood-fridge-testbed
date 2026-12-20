@@ -23,9 +23,11 @@ if not 1 <= POLL_MS <= 60000:
     raise ValueError("INFLUX_POLL_MS는 1~60000 범위여야 합니다")
 
 
-def line_protocol(topic, body):
+def line_protocol(topic, body, *, late=False):
     # 복합 값은 JSON 문자열로 저장한다.
     fields = [f"boot={body['boot']}i", f"seq={body['seq']}i"]
+    if late:
+        fields.append("late=true")
     for name, value in body["v"].items():
         if value is None or not name.isascii() or not name.isidentifier():
             continue
@@ -81,13 +83,13 @@ def send_batch(db, bucket, points):
 
 def deliver(db):
     rows = db.execute(
-        "SELECT rowid, topic, body FROM pending WHERE failed IS NULL ORDER BY rowid LIMIT ?",
+        "SELECT rowid, topic, body, late FROM pending WHERE failed IS NULL ORDER BY rowid LIMIT ?",
         (BATCH_SIZE,),
     ).fetchall()
     batches = {}
-    for index, topic, body in rows:
+    for index, topic, body, late in rows:
         try:
-            line = line_protocol(topic, json.loads(body))
+            line = line_protocol(topic, json.loads(body), late=late)
         except (ValueError, OverflowError, TypeError, KeyError, AttributeError):
             hold(db, index, -1)
             continue
@@ -117,10 +119,15 @@ class Collector:
         self.db = sqlite3.connect(path)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS pending (topic TEXT, body TEXT, failed INTEGER);
+            CREATE TABLE IF NOT EXISTS pending (
+                topic TEXT, body TEXT, failed INTEGER, late INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS verdict (received INTEGER, topic TEXT, code TEXT);
             CREATE TABLE IF NOT EXISTS counters (id TEXT PRIMARY KEY, boot INTEGER, seq INTEGER);
         """)
+        # v1.1 대기열은 모두 ok다. 재시도 시점과 무관하게 수신 판정을 보존한다.
+        if "late" not in {row[1] for row in self.db.execute("PRAGMA table_info(pending)")}:
+            self.db.execute("ALTER TABLE pending ADD COLUMN late INTEGER NOT NULL DEFAULT 0")
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(verdict)")}
         for column in ("id TEXT", "boot INTEGER", "seq INTEGER", "ts INTEGER", "payload_sha256 TEXT"):
             if column.split()[0] not in columns:
@@ -134,16 +141,18 @@ class Collector:
         evidence = dict.fromkeys(("id", "boot", "seq", "ts"))
         code, body = verify(topic, payload, self.keys, self.last, now_ms=now,
                             clock=self.clock, evidence=evidence)
+        accepted = code in ("ok", "late")
         with self.db:
             self.db.execute("""
                 INSERT INTO verdict (received, topic, code, id, boot, seq, ts, payload_sha256)
                 VALUES (:received, :topic, :code, :id, :boot, :seq, :ts, :payload_sha256)
             """, dict(received=now, topic=topic, code=code, **evidence,
                       payload_sha256=hashlib.sha256(payload).hexdigest()))
-            if code == "ok":
-                self.db.execute("INSERT INTO pending(topic,body) VALUES (?,?)", (topic, json.dumps(body)))
+            if accepted:
+                self.db.execute("INSERT INTO pending(topic,body,late) VALUES (?,?,?)",
+                                (topic, json.dumps(body), code == "late"))
                 self.db.execute("INSERT OR REPLACE INTO counters VALUES (:id,:boot,:seq)", body)
-        if code == "ok":
+        if accepted:
             self.last[body["id"]] = body["boot"], body["seq"]
         print(topic, code, flush=True)
         return code
