@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from .engine import POWER_LOST_MIN
 from .service import RESUME_MAX_GAP_MIN, STATE_DIR
 
 
@@ -37,6 +38,8 @@ def build_parser():
     r.add_argument("--resume-max-gap-min", type=int, default=RESUME_MAX_GAP_MIN,
                    help="재시작 공백(분)이 이보다 길면 저장한 엔진 상태를 버리고 예열부터 다시 한다")
     r.add_argument("--state-every-min", type=int, default=1, help="엔진 상태를 이 분마다 저장한다 (종료할 때도 저장)")
+    r.add_argument("--power-lost-min", type=int, default=POWER_LOST_MIN,
+                   help="전력값(W)이 이 분 수만큼 연속으로 없으면 det/alarm으로 power_lost 경보를 보낸다")
     r.add_argument("--max-minutes", type=int, help="이 분 수를 처리하면 끝낸다 (테스트용)")
 
     c = sub.add_parser("calibrate", help="정상 운전 데이터로 아티팩트 학습")

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .binning import MIN_MS, MinuteBinner
-from .engine import H, StreamingDetector
+from .engine import H, POWER_LOST_MIN, PowerWatch, StreamingDetector
 from .integrity import ACCEPTED
 from .integrity import SOURCE as VERIFY_SOURCE
 from .integrity import verify
@@ -86,6 +86,10 @@ class Signer:
         return json.dumps({"body": body, "tag": tag}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _fmt(x) -> str:
+    return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:.2f}"
+
+
 def est_values(res) -> dict:
     v = {"bin_ts": res.bin_ts, "T_rep": _num(res.T_rep, 2), "T_est": _num(res.T_est, 2), "state": res.state,
          "scores": {k: round(float(s), SCORE_DIGITS) for k, s in res.scores.items()}, "alarm": res.alarm}
@@ -107,10 +111,12 @@ class DetectorService:
     def __init__(self, art, site, fridge, keys: dict, signer: Signer, publish, clock="wall",
                  grace_ms=15_000, log=sys.stderr, now_ms=None, stall_s=10.0, stall_ms=1_800_000, idle_close_s=30.0,
                  monotonic=time.monotonic, last_path: Path | None = None, engine_path: Path | None = None,
-                 resume=True, resume_max_gap_min=RESUME_MAX_GAP_MIN, state_every_min=1):
+                 resume=True, resume_max_gap_min=RESUME_MAX_GAP_MIN, state_every_min=1,
+                 power_lost_min=POWER_LOST_MIN):
         self.site, self.fridge = site, fridge
         self.prefix = f"bft/v1/{site}/{fridge}"
         self.engine = StreamingDetector(art)
+        self.power = PowerWatch(power_lost_min)   # 전력 채널 두절 경보 (#82)
         self.binner = MinuteBinner(grace_ms)
         self.keys = keys
         # 노드별 마지막 (boot, seq). 재시작해도 이어 쓰도록 저장한다 (게이트웨이 counters와 같은 역할)
@@ -239,8 +245,10 @@ class DetectorService:
         try:
             st = json.loads(p.read_text(encoding="utf-8"))
             self.engine.load_state(st)
-        except (OSError, ValueError) as e:   # JSONDecodeError, StateMismatch 모두 ValueError
+            self.power.load_state(st.get("power_watch"))
+        except (OSError, ValueError, KeyError, TypeError) as e:   # JSONDecodeError, StateMismatch는 ValueError
             self.engine = StreamingDetector(self.engine.art)
+            self.power = PowerWatch(self.power.limit)
             self._say(f"저장한 엔진 상태를 쓰지 않는다 ({e}). 예열 {H}분부터 다시 시작한다")
             return
         if self.engine.last_bin_ts is None:
@@ -261,6 +269,7 @@ class DetectorService:
         if gap > self.resume_max_gap_min or gap < -RESUME_BACK_MIN:
             why = f"공백 {gap}분 > {self.resume_max_gap_min}분" if gap > 0 else f"시각이 {-gap}분 거꾸로 갔다"
             self.engine = StreamingDetector(self.engine.art)
+            self.power = PowerWatch(self.power.limit)
             self.resumed = False
             self._say(f"저장한 엔진 상태를 쓰지 않는다 ({why}). 예열 {H}분부터 다시 시작한다")
             return
@@ -274,7 +283,9 @@ class DetectorService:
             return
         self.engine_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.engine_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.engine.state_dict(), separators=(",", ":")), encoding="utf-8")
+        st = self.engine.state_dict()
+        st["power_watch"] = self.power.state_dict()
+        tmp.write_text(json.dumps(st, separators=(",", ":")), encoding="utf-8")
         tmp.replace(self.engine_path)
         self._since_save = 0
 
@@ -285,26 +296,35 @@ class DetectorService:
         if bins:
             self._save_last()      # 1분에 한 번 정도
         for bin_ts, v in bins:
+            filler = self.filler_min is not None and bin_ts // MIN_MS < self.filler_min
+            power = self.power.step(bin_ts, v["W"] is not None, outage=filler)
             res = self.engine.process(bin_ts, v["T"], v["P"], v["W"], v["Ta"])
+            ts = bin_ts + 60_000   # 구간이 끝난 시각에 발행한 추정값
             if res is None:
+                # 전력값이 아직 한 번도 없어 엔진이 돌지 않는 분: det/est는 없지만 전력 두절은 알린다
+                if power:
+                    self._publish_events(ts, [self.power.event(power, T_rep=v["T"])])
                 continue
             self.minutes += 1
             self._since_save += 1
-            if self.filler_min is not None and bin_ts // MIN_MS < self.filler_min:
+            events = res.events + ([self.power.event(power, T_rep=res.T_rep, T_est=res.T_est)] if power else [])
+            if filler:
                 # 탐지기가 꺼져 있던 분: 엔진에는 넣지만 발행하지 않는다 (지난 시각이라 게이트웨이가 stale로 거부한다)
                 self.filler += 1
-                for ev in res.events:
+                for ev in events:
                     self._say(f"공백 구간의 경보 {ev['event']}: {ev['module']} (발행하지 않음)")
                 continue
-            ts = bin_ts + 60_000   # 구간이 끝난 시각에 발행한 추정값
             self.publish(f"{self.prefix}/det/est", self.signer.seal(ts, est_values(res)), False)
-            for ev in res.events:
-                self.publish(f"{self.prefix}/det/alarm", self.signer.seal(ts, alarm_values(ev)), False)
-                if self.log:
-                    print(f"[detector] 경보 {ev['event']}: {ev['module']} 원인={ev['sensors']} "
-                          f"T_rep={ev['T_rep']:.2f} T_est={ev['T_est']:.2f}", file=self.log, flush=True)
+            self._publish_events(ts, events)
         if self._since_save >= self.state_every_min:
             self.save_engine()
+
+    def _publish_events(self, ts, events):
+        for ev in events:
+            self.publish(f"{self.prefix}/det/alarm", self.signer.seal(ts, alarm_values(ev)), False)
+            if self.log:
+                print(f"[detector] 경보 {ev['event']}: {ev['module']} 원인={ev['sensors']} "
+                      f"T_rep={_fmt(ev.get('T_rep'))} T_est={_fmt(ev.get('T_est'))}", file=self.log, flush=True)
 
 
 def run_mqtt(art, args):
@@ -333,7 +353,7 @@ def run_mqtt(art, args):
                           last_path=Path(args.state_dir) / f"last_{site}_{fridge}.json",
                           engine_path=Path(args.state_dir) / f"engine_{site}_{fridge}.json",
                           resume=not args.no_resume, resume_max_gap_min=args.resume_max_gap_min,
-                          state_every_min=args.state_every_min)
+                          state_every_min=args.state_every_min, power_lost_min=args.power_lost_min)
     if args.clock == "wall" and args.grace_ms >= 25_000:
         print(f"[detector] 경고: --grace-ms {args.grace_ms}는 너무 크다. det/est는 구간 끝 시각으로 서명되므로 "
               "grace + 처리 지연이 30초를 넘으면 게이트웨이가 stale로 거부한다", file=sys.stderr)

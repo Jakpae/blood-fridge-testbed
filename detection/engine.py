@@ -341,3 +341,58 @@ class StreamingDetector:
         elif not np.isnan(self.gap_T):
             self.gap_T = self._roll_from(self.gap_T, inputs, t - 1, t)
         res.T_est, res.method = float(self.gap_T), "gap_thermal"
+
+
+POWER_LOST_MIN = 5   # 전력값(W)이 이 분 수만큼 연속으로 없으면 power_lost 경보 (#82)
+
+
+class PowerWatch:
+    """전력 채널 두절 감시 (#82). 위변조 경보와 따로 동작한다.
+
+    엔진은 W가 빠진 분을 직전 값으로 이어 쓰므로, 전력 노드가 끊겨도 점수만으로는 알 수 없다.
+    전력 채널이 독립 증거라는 전제가 깨진 상태이므로 따로 알린다.
+    step()은 경보 상태가 바뀔 때 "start" 또는 "end"를 돌려준다."""
+
+    MODULE = "power_lost"
+
+    def __init__(self, limit_min: int = POWER_LOST_MIN):
+        if limit_min < 1:
+            raise ValueError("power_lost 기준은 1분 이상이어야 한다")
+        self.limit = int(limit_min)
+        self.run = 0             # 연속으로 W가 없던 분 수
+        self.onset_ts = None     # 이번 두절이 시작된 분 (bin_ts)
+        self.active = False
+
+    def step(self, bin_ts: int, has_w: bool, outage: bool = False) -> str | None:
+        """outage=True: 탐지기가 꺼져 있던 공백을 메운 분. 두절로 세지도, 끊긴 상태를 풀지도 않는다."""
+        if outage:
+            return None
+        if has_w:
+            ended = self.active
+            self.run, self.active = 0, False
+            if not ended:
+                self.onset_ts = None
+            return "end" if ended else None
+        if self.run == 0:
+            self.onset_ts = int(bin_ts)
+        self.run += 1
+        if not self.active and self.run >= self.limit:
+            self.active = True
+            return "start"
+        return None
+
+    def event(self, kind: str, T_rep=None, T_est=None) -> dict:
+        ev = {"event": kind, "module": self.MODULE, "sensors": "?", "onset_ts": self.onset_ts,
+              "T_rep": T_rep, "T_est": T_est}
+        if kind == "end":
+            self.onset_ts = None
+        return ev
+
+    def state_dict(self) -> dict:
+        return {"limit": self.limit, "run": self.run, "onset_ts": self.onset_ts, "active": self.active}
+
+    def load_state(self, st: dict | None):
+        if not st:
+            return
+        self.run, self.active = int(st["run"]), bool(st["active"])
+        self.onset_ts = None if st["onset_ts"] is None else int(st["onset_ts"])
