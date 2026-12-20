@@ -24,7 +24,7 @@
 
 ## 진행 현황
 
-> 마지막 갱신: 2026-12-20. 큰 작업이 merge될 때마다 이 절을 갱신한다. 최신 상태는 [열린 PR](https://github.com/Jakpae/blood-fridge-testbed/pulls)과 [이슈](https://github.com/Jakpae/blood-fridge-testbed/issues)를 본다.
+> 마지막 갱신: 2026-12-21. 큰 작업이 merge될 때마다 이 절을 갱신한다. 최신 상태는 [열린 PR](https://github.com/Jakpae/blood-fridge-testbed/pulls)과 [이슈](https://github.com/Jakpae/blood-fridge-testbed/issues)를 본다.
 
 상태: ✅ 완료(merge됨) · 🟢 리뷰 통과, merge 대기 · 🔄 작업·리뷰 중 · ⏳ 선행 작업 대기 · ❓ 사람 결정 대기
 
@@ -50,7 +50,8 @@
 | M3 | #49 | 전력 노드 `Ta` 센서로 SHT31(I2C) 지원 | GPT (문서 Gemini) | ✅ 완료 (#52, 하드웨어 문서 #54). 실물 검증은 부품 도착 후 |
 | M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ✅ 완료 (#46) |
 | — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ✅ 완료 (#48) |
-| — | #27 | 규약 v1.2: 늦게 도착한 `tele`(30초~1시간)를 `late`로 저장 | Claude + GPT | 🔄 규약 완료 (#57). 게이트웨이 판정·저장(GPT), 대시보드 표시(Gemini), 탐지·평가 도구(Claude) 진행 예정 |
+| — | #27 | 규약 v1.2: 늦게 도착한 `tele`(30초~1시간)를 `late`로 저장 | Claude + GPT + Gemini | ✅ 완료 (규약 #57, 게이트웨이·네트워크 집계 #63, 대시보드 #61, 탐지기·사후 복원 #64) |
+| — | #69 | 탐지기 재시작 뒤 예열 30분 동안 경보가 꺼지는 문제 | Claude | ✅ 완료 (#70) |
 
 ### 남은 merge
 
@@ -62,6 +63,8 @@
 
 ### 지금까지 확인한 결과
 
+- **탐지기 재시작 (#69)**: 엔진 상태를 1분마다 저장했다가 이어 쓴다. 공격 직전이나 경보 중에 재시작해도 끊김 없이 처리한 결과와 `det/est`·`det/alarm`이 소수점까지 같았다. 이어 쓰지 않으면 재시작 뒤 30분 동안 공격이 진행 중이어도 경보가 없었다(대조 시험). 공백이 30분을 넘거나, 상태 파일이 깨졌거나, 다른 아티팩트이면 예열부터 다시 한다(#70, `detection/tests/test_resume.py`).
+- **늦게 도착한 표본 `late` (규약 v1.2, #27)**: 게이트웨이와 탐지기의 판정이 같은 사례 10건(30초·1시간 경계, `det/*`는 30초, `replay` 우선)에서 일치했다(CI, `detection/tests/test_late.py`, 건너뜀 0건). 게이트웨이는 `late`를 재시작 후에도 `replay`로 막고, InfluxDB에 `late=true`로 저장한다(#63). 실시간 탐지기는 `late`를 모델에 넣지 않고, `export` → `replay`로 결측 구간을 사후 복원한다(#64).
 - **네트워크 공격 차단 (#32)**: 조작 공격 6종(`no_signature`·`forged_signature`→`auth_fail`, `unknown_node`, `id_spoof`→`id_mismatch`, `replay`·`boot_rewind`→`replay`, `stale_replay`→`stale`)이 게이트웨이 `verify()`에서 모두 기대한 verdict로 막혔다. `localhost`·`10.42.0.0/24` 밖 대상과 물리·기본 인터페이스는 도구가 거부한다. `tc netem` 손상 주입은 적용 후 원래 qdisc로 되돌린다(#66).
 - **에뮬레이터 → 게이트웨이 검증**: 에뮬레이터 메시지 54,000건이 게이트웨이 검증을 모두 통과했다. 같은 메시지를 다시 보내면 `replay`로 차단된다.
 - **실시간 탐지 = 원본 시뮬레이션**: 공격 5종의 첫 경보 시각이 원본 배치 탐지와 같았다. 원신호는 "그 시점까지의 데이터만 넣은 배치"와 소수점까지 같았다.
