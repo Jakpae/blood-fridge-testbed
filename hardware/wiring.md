@@ -115,6 +115,8 @@ ESP32 pwr (3.3V)                 BSS138 레벨 시프터              PZEM-004T 
   ESP32 pwr [GND]    ───────────────────────────► SHT31 [GND]
 ```
 
+> **SHT31 빌드·주소**: 펌웨어 `sht31` / `sht31-tls` 빌드 필요, 기본 주소 `0x45`(ADDR→GND면 `0x44`, SEN0331 V1.0 `10 kΩ` 풀업 내장, **실물 미검증** — [`firmware/power-node/README.md`](../firmware/power-node/README.md)).
+
 > **BSS138 대안 (저항 분압, 임시 테스트용)**: `BSS138`이 없을 때는 `PZEM TX → 1kΩ → ESP32 GPIO16(RX2)`로 연결하고, `GPIO16`과 `GND` 사이에 `2kΩ`(또는 `2.2kΩ`) 저항을 달아 약 `3.33 V`(2.2kΩ 시 `3.44 V`)로 분압할 수 있습니다. `ESP32 TX(GPIO17) → PZEM RX`는 3.3V 직결 시 일부 보드에서 옵토커플러 구동 전류가 부족해 응답이 불안정할 수 있으므로 **양방향 `BSS138` 모듈 사용을 권장**합니다.
 
 ---

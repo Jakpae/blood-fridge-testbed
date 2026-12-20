@@ -30,8 +30,8 @@
 | PZEM 수신 (`RX2`) | **`GPIO 16`** | BSS138 `LV1` ↔ `HV1` ↔ PZEM `TX` | **3.3V ← 5V 레벨 변환 필수** | Hardware `Serial2` RX (9600 bps, 8N1) |
 | PZEM 송신 (`TX2`) | **`GPIO 17`** | BSS138 `LV2` ↔ `HV2` ↔ PZEM `RX` | 3.3V → 5V 양방향 변환 권장 | Hardware `Serial2` TX (Modbus RTU) |
 | 외기 온도 `Ta` (**기본**, 1-Wire) | **`GPIO 25`** | DS18B20 `DATA` (TO-92 또는 방수형) | **4.7kΩ 외부 풀업 → `3V3`** | 디지털 1-Wire(Wi-Fi 충돌 없음), 기생 전원 미사용 |
-| 외기 온도 `Ta` (**권장 대안**, I2C — **현재 펌웨어(#23) 미지원**) | **`GPIO 21`** (`SDA`) | SHT31 `SDA` (`SEN0331`) | I2C, `3V3` 전원 (모듈 풀업 내장 여부 확인) | **현재 펌웨어(#23) 미지원 — 펌웨어 변경 필요(GPT)** (그대로 달면 `Ta`가 `null`로 발행됨). `docs/interfaces.md`에 없는 습도(RH)는 발행 제외 |
-| 외기 온도 `Ta` (**권장 대안**, I2C — **현재 펌웨어(#23) 미지원**) | **`GPIO 22`** (`SCL`) | SHT31 `SCL` (`SEN0331`) | I2C, `3V3` 전원 | **현재 펌웨어(#23) 미지원 — 펌웨어 변경 필요(GPT)** |
+| 외기 온도 `Ta` (**권장 대안**, I2C — **펌웨어 `sht31` / `sht31-tls` 빌드에서 지원(#52), 실물 미검증**) | **`GPIO 21`** (`SDA`) | SHT31 `SDA` (`SEN0331`) | I2C, `3V3` 전원 (SEN0331 V1.0은 SCL·SDA 각 `10 kΩ` 풀업 내장) | 기본 주소 **`0x45`**(ADDR→VDD). ADDR→GND면 [`platformio.ini`](../firmware/power-node/platformio.ini) `[env:sht31]`의 `-DBFT_SHT31_ADDR=0x45`를 `0x44`로 바꿔 재빌드(`sht31-tls`도 공통 사용). **한 빌드에서 DS18B20과 SHT31 중 하나만 사용 가능.** `docs/interfaces.md`에 없는 습도(RH)는 발행 제외 ([`firmware/power-node/README.md`](../firmware/power-node/README.md)) |
+| 외기 온도 `Ta` (**권장 대안**, I2C — **펌웨어 `sht31` / `sht31-tls` 빌드에서 지원(#52), 실물 미검증**) | **`GPIO 22`** (`SCL`) | SHT31 `SCL` (`SEN0331`) | I2C, `3V3` 전원 (SEN0331 V1.0은 각 `10 kΩ` 풀업 내장) | `sht31`(1883) / `sht31-tls`(TLS) 환경 사용. 한 빌드에서 DS18B20과 SHT31 중 하나만 선택 가능(동시 사용 불가) |
 | 상태 LED (선택) | **`GPIO 32`** | 외장 LED 애노드 | 직렬 330Ω → GND | 부팅·SNTP 동기화·MQTT 상태 표시용 |
 | 전원 (`5V`) | **`VIN` / `5V`** | 외부 DC 5V/2A 어댑터 (`P9582` + `REX-001` 암 터미널 젠더 `+`), PZEM `5V`, BSS138 `HV` | 5.0 V DC | USB 동시 연결 시 역전류 주의(외부 5V 사용 시 USB 분리 권장) |
 | 로직 기준 (`3.3V`) | **`3V3`** | BSS138 `LV`, DS18B20 `VDD` (또는 SHT31 `VCC`) | 3.3 V DC | ESP32 온보드 레귤레이터 출력 사용 |

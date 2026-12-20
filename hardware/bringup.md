@@ -39,7 +39,7 @@ flowchart LR
    - `BSS138` 4채널 레벨 시프터 기준 전압: `LV → ESP32 3V3`, `HV → +5V`, `GND` 공통 연결 확인.
    - UART 교차 및 감압 경로: `PZEM TX(5V) → BSS138 HV1 / LV1 → ESP32 GPIO 16(RX2)`, `ESP32 GPIO 17(TX2) → BSS138 LV2 / HV2 → PZEM RX(5V)`. **`PZEM TX`가 ESP32 GPIO에 직결되지 않았는지** 재확인합니다.
    - `PZEM-004T` 5V 급전 확인: 수동형 TTL 인터페이스([`datasheets.md`](datasheets.md) 2.1절, 매뉴얼 p. 7 `Section 5.1`)이므로 `5V, RX, TX, GND` 4핀이 모두 연결되어야 통신합니다.
-   - 외기 온도 `Ta`: **DS18B20(`DATA → GPIO 25`, `4.7 kΩ` → `3V3`)만 사용합니다.** (`SHT31` I2C `GPIO 21/22`는 **현재 펌웨어(#23) 미지원 — 펌웨어 변경 필요(GPT)**).
+   - 외기 온도 `Ta`: **DS18B20(기본 빌드: `DATA → GPIO 25`, `4.7 kΩ` → `3V3`) 또는 SHT31(`sht31` / `sht31-tls` 빌드: `GPIO 21 ↔ SDA`, `GPIO 22 ↔ SCL`, `3V3`, `GND`, 기본 주소 `0x45`, 실물 미검증) 중 하나만 선택해 연결**합니다([`firmware/power-node/README.md`](../firmware/power-node/README.md)). *(ADDR→GND 모듈은 `platformio.ini`에서 `-DBFT_SHT31_ADDR=0x44`로 변경 후 재빌드; SEN0331 V1.0은 SCL·SDA 각 `10 kΩ` 풀업 내장.)*
 4. **AC 220V 계측부 무전원 안전 점검 (사람 직접 수행 — [`safety.md`](safety.md) 1~4장, 6장)**
    - 계측용 연장선의 `L–N`, `L–PE`, `N–PE` 간 단락이 없고, 녹/황 접지선(`PE`)이 절단 없이 냉장고 측까지 연속(`0 Ω` 도통)되는지 확인합니다.
    - `PZEM-004T` 전압 분기 `L`선에 **250V AC / 2A 유리관 퓨즈**가 직렬 장착되었는지 확인합니다.
@@ -71,9 +71,12 @@ flowchart LR
      - `power-node`: `BFT_MQTT_PASS` ← `gateway/.env`의 `MQTT_FR01_PWR` 값, `BFT_KEY_HEX` ← `BFT_KEY_LAB01_FR01_PWR` 값
      - `BFT_SSID` / `BFT_WIFI_PASS`: 실험망 Wi-Fi 이름·비밀번호 / `BFT_CA_PEM`: TLS 사용 시 `gateway/certs/generated/ca.crt` PEM 전체를 `\n` 줄바꿈 C 문자열로 입력(평문 `esp32` 환경은 빈 문자열 `""`).
    - `firmware/common/config.h`의 `BFT_SITE`(`"lab01"`), `BFT_FRIDGE`(`"fr01"`), `BFT_GATEWAY`(격리망 게이트웨이 IP, 기본 `"10.42.0.1"`)를 확인합니다.
-   - 각 노드 폴더(`firmware/env-node`, `firmware/power-node`)에서 업로드하고 직렬 모니터를 엽니다(평문 격리망 시험은 `-e esp32`, TLS 운영/실험은 `-e tls`):
+   - 각 노드 폴더(`firmware/env-node`, `firmware/power-node`)에서 업로드하고 직렬 모니터를 엽니다(평문 격리망 시험은 `-e esp32`, TLS 운영/실험은 `-e tls`). **`power-node`에서 SHT31을 쓸 때는 `pio run -e sht31-tls -t upload`(평문 1883은 `-e sht31`)를 사용합니다**(실물 미검증, [`firmware/power-node/README.md`](../firmware/power-node/README.md)).
      ```sh
+     # 기본(DS18B20) 업로드
      pio run -e tls -t upload
+     # power-node에서 SHT31 사용 시 (평문 1883은 -e sht31)
+     pio run -e sht31-tls -t upload
      pio device monitor -b 115200
      ```
 2. **`env` 노드 센서 범위 및 가온·냉각 반응 확인**
@@ -83,7 +86,8 @@ flowchart LR
    - 동작 중 `Te`의 `DATA` 선(`GPIO 26`)만 잠시 분리해 최소 1~2개 발행 주기(10~20초) 동안 지켜본 뒤 다시 연결합니다.
    - 이어서 `T`의 `DATA` 선(`GPIO 25`)도 동일하게 분리 후 재연결합니다.
 4. **`pwr` 노드 저전압 단독 확인 (AC 미인가 상태)**
-   - 외기 온도 `Ta`(`GPIO 25` DS18B20)가 실내 온도로 정상 측정되는지 확인합니다. *(참고: `SHT31` I2C 및 `Tc` `GPIO 27`은 현재 펌웨어(#23) 미지원이므로 펌웨어 변경(GPT) 전에는 사용하지 않습니다.)*
+   - 외기 온도 `Ta`(**DS18B20(기본 빌드) 또는 SHT31(`sht31` / `sht31-tls` 빌드, 실물 미검증) 중 하나**)가 실내 온도로 정상 측정되는지 확인합니다. *(참고: `Tc` `GPIO 27`은 현재 펌웨어(#23) 미지원이므로 펌웨어 변경(GPT) 전에는 사용하지 않습니다.)*
+   - **SHT31 단선·복구 시험 (실물 미검증)**: `SHT31`을 쓰는 경우 동작 중 `SDA` 선(`GPIO 21`)을 잠시 뺐다가(1~2개 10초 주기) 다시 꽂아, 끊긴 구간의 `Ta`가 `null`로 발행되고 전력 측정·MQTT 발행은 계속되며 재연결 후 다음 10초 구간부터 숫자로 복구되는지 확인합니다.
    - AC 220V 미인가 상태에서는 `PZEM-004T`의 AC 측 전원이 꺼져 있으므로([`datasheets.md`](datasheets.md) 2.1절 `Picture 3.2`: 계측부는 `AC POWER SUPPLY` 급전), `PZEM` 응답 타임아웃 시 펌웨어가 블로킹·재부팅 없이 `W, V, I, PF, Wh`를 결측(`null`) 처리하고 `Ta`만 정상 포함해 동작하는지 확인합니다.
 
 ### 통과 기준
@@ -91,7 +95,7 @@ flowchart LR
 - 단일 센서를 분리했을 때 보드가 패닉/재부팅하지 않고 분리된 키만 `null`(또는 생략)로 내보내며, 나머지 센서는 정상 값을 유지한다. 재연결 후 다음 10초 구간부터 정상 온도로 복귀한다.
 
 ### 실패하면 확인할 것
-- **`-127 °C` 또는 항상 `null`**: `DATA` 핀 번호(`T=25`, `Te=26`, `Ta=25`) 오배선, `4.7 kΩ` 풀업 누락, 또는 `VDD(3.3V)` 단선 확인. *(특히 `pwr` 노드에 `SHT31`(I2C)을 달면 현재 펌웨어(#23)가 이를 읽지 못해 `Ta`가 계속 `null`로 나가며, 이후 `calibrate`를 할 수 없습니다.)*
+- **`-127 °C` 또는 항상 `null`**: `DATA` 핀 번호(`T=25`, `Te=26`, `Ta=25`) 오배선, `4.7 kΩ` 풀업 누락, 또는 `VDD(3.3V)` 단선 확인. *(`pwr` 노드에 `SHT31`을 달았다면 기본 빌드(`esp32`/`tls`)로 올리지 않았는지, 그리고 주소 설정(`0x45`/`0x44`)이 모듈 `ADDR` 배선과 맞는지 확인하세요.)*
 - **`85.00 °C` 고정 출력**: DS18B20 전원 인가 직후 변환 완료(12비트 최대 750 ms) 전에 읽었거나 전원 접촉이 불안정한 경우. `VDD`가 `3V3`에 확실히 연결되었는지(기생 전원 아님) 확인.
 - **센서 1개 분리 시 다른 센서까지 끊김**: 독립 핀(`GPIO 25`, `26`)이 아니라 같은 핀에 묶였거나 `3V3`–`GND`가 순간 단락되었는지 확인.
 
@@ -231,7 +235,7 @@ flowchart LR
 
 ### 실패하면 확인할 것
 - **`export` 행 수가 `5760분(4.0일)` 미만 또는 0행**: `--start`/`--stop` 시간 범위(UTC 기준), `--site`/`--fridge` 이름(`lab01`/`fr01`), InfluxDB 주소(`--influx-url` 또는 `INFLUX_URL` 환경변수, 없으면 `http://127.0.0.1:8086`)와 `gateway/.env`의 `INFLUX_TOKEN` 확인.
-- **`Ta` 열이 전부 비어 `calibrate`가 실패**: `pwr` 노드에 `SHT31`(I2C)을 연결하지 않았는지 확인하세요. 현재 펌웨어(#23)는 `GPIO 25` DS18B20만 읽으므로 `SHT31`을 달면 `Ta`가 `null`로 나가 `calibrate`를 할 수 없습니다(펌웨어 변경 필요, GPT).
+- **`Ta` 열이 전부 비어 `calibrate`가 실패**: `pwr` 노드에 `SHT31`을 달았는데 기본 빌드(`esp32`/`tls`)로 올리지 않았는지, `sht31`/`sht31-tls` 빌드의 주소 설정(`0x45`/`0x44`)이 모듈 `ADDR` 배선과 맞는지 확인하세요([`firmware/power-node/README.md`](../firmware/power-node/README.md)). 기본 빌드(DS18B20)를 쓴다면 `GPIO 25` 배선·풀업을 점검합니다.
 - **`calibrate` 중 열모델/GMM 수렴 불량 또는 비정상 계수**:
   1. 수집 기간 중 냉장고 컴프레서가 인버터 연속 변조 방식으로 동작했는지 확인(현행 엔진은 정속형 `u ∈ {0,1}` 전제 — [`BOM.md`](BOM.md) 3장).
   2. `Ta` 센서가 응축기 배기열이나 하이박스 발열에 노출되어 외기 온도가 왜곡되지 않았는지 확인.
