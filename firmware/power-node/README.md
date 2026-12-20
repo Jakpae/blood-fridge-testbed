@@ -27,9 +27,9 @@ ADDR이 GND에 연결된 모듈은 [platformio.ini](platformio.ini)의 `[env:sht
 해당하는 값을 설정한다. 이 폴더에서 PlatformIO로 빌드한다.
 
 ```sh
-pio run
-pio run -e tls
-pio run -e sht31
+pio run             # 기본 tls (8883)
+pio run -e esp32    # EXP-C 평문 비교 (1883)
+pio run -e sht31    # EXP-C 평문 비교 (1883)
 pio run -e sht31-tls
 ```
 
