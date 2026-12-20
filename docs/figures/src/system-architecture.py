@@ -147,6 +147,8 @@ class Figure:
 
     def draw(self):
         r, t, a, tr = self.rect, self.label, self.arrow, self.tr
+        # SVG를 어두운 배경에 삽입해도 범례와 각주의 대비를 유지한다.
+        r(0, 0, W, H, WHITE, None, radius=0)
         # 위쪽 두 구역에서 물리적 영향과 전력 소비를 나란히 읽는다.
         for x, title, tint, accent in [(5, "control", SAND, RUST), (255, "meter", MINT, TEAL)]:
             r(x, 5, 236, 198, tint, accent, 1)
