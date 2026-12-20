@@ -18,6 +18,9 @@ from .topology import collector_topics
 BATCH_SIZE = int(os.getenv("INFLUX_BATCH_SIZE", "500"))
 if not 1 <= BATCH_SIZE <= 5000:
     raise ValueError("INFLUX_BATCH_SIZE는 1~5000 범위여야 합니다")
+POLL_MS = int(os.getenv("INFLUX_POLL_MS", "100"))
+if not 1 <= POLL_MS <= 60000:
+    raise ValueError("INFLUX_POLL_MS는 1~60000 범위여야 합니다")
 
 
 def line_protocol(topic, body):
@@ -85,7 +88,7 @@ def deliver(db):
     for index, topic, body in rows:
         try:
             line = line_protocol(topic, json.loads(body))
-        except (ValueError, OverflowError):
+        except (ValueError, OverflowError, TypeError, KeyError, AttributeError):
             hold(db, index, -1)
             continue
         bucket = "gt" if topic.endswith("/gt/tele") else "tele"
@@ -101,7 +104,7 @@ def drain(path):
     while True:
         try:
             if not deliver(db):
-                time.sleep(0.1)
+                time.sleep(POLL_MS / 1000)
             delay = 1
         except (OSError, HTTPException, sqlite3.OperationalError) as exc:
             print(f"InfluxDB 전송 대기 ({type(exc).__name__}), {delay}초 뒤 재시도", flush=True)

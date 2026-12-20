@@ -103,3 +103,30 @@ def test_invalid_json_and_interrupted_retry(queue, monkeypatch):
     with pytest.raises(HTTPError):
         main.deliver(queue)
     assert pending(queue) == [(1, -1), (3, None), (4, None)]
+
+
+def test_invalid_shape_does_not_block_queue(queue, monkeypatch):
+    fill(queue, ["env", "env"])
+    with queue:
+        queue.execute("UPDATE pending SET body='{}' WHERE rowid=1")
+    calls = capture(monkeypatch, lambda *_: None)
+    main.deliver(queue)
+    assert pending(queue) == [(1, -1)]
+    assert calls == [("tele", [1])]
+
+
+def test_poll_only_when_idle(queue, monkeypatch):
+    monkeypatch.setattr(main, "POLL_MS", 250)
+    monkeypatch.setattr(main.sqlite3, "connect", lambda _: queue)
+    fill(queue, ["env"])
+    capture(monkeypatch, lambda *_: None)
+    calls = []
+
+    def stop(seconds):
+        calls.append(seconds)
+        raise StopIteration
+
+    monkeypatch.setattr(main.time, "sleep", stop)
+    with pytest.raises(StopIteration):
+        main.drain(":memory:")
+    assert calls == [0.25] and not pending(queue)
