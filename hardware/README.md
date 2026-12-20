@@ -15,6 +15,7 @@
 | [`wiring.md`](wiring.md) | Mermaid 블록도 및 ASCII 배선도(AC 220V 측·DC 3.3V/5V 측 분리, PZEM-004T 5V↔3.3V 레벨 변환 포함) |
 | [`safety.md`](safety.md) | AC 220V 계측 안전 수칙, CT 비접촉 계측, 절연·퓨즈·외함, R600a 냉매 안전 및 연구실 규정 확인 체크리스트 |
 | [`datasheets.md`](datasheets.md) | 주요 부품 데이터시트 링크, 핵심 사양 요약, `docs/interfaces.md` 10초 주기·1 Hz 샘플링 충족 여부 검증 |
+| [`bringup.md`](bringup.md) | 실물 노드 단계별 점검(무전원 배선 → 저전압 단독·단선 시험 → #23 펌웨어·NTP·재전송 → 게이트웨이 `verdict=ok`) 및 4일 이상 정상 운전 데이터 수집·내보내기(`detection export`)·보정(`detection calibrate`) 절차서 |
 
 ## 활용 및 검증 방법
 
