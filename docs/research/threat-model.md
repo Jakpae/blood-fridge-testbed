@@ -75,7 +75,7 @@ flowchart LR
 
 ## 4. 공격자 능력 모델 (Adversary Model)
 
-2026년 냉장설비 원격 제어기(`Danfoss AK-SC/AK-SM`, `Copeland xweb`, `Dixell xweb`) 침해 전반에 대한 CERT-FR 공식 보안 경보([CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/), 2026-10-12~2026-12-01), 피해 기관별 보도인 프랑스 슈퍼마켓 냉장설비 원격 제상 사건([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)) 및 프랑스 혈액원(EFS) 공급업체 침해 경유 온도·제상 설정 조작 사건([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)), 그리고 ICS 스텔스 공격 문헌([Liu et al., 2011](https://doi.org/10.1145/1952982.1952995); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Mo & Sinopoli, 2009](https://doi.org/10.1109/ALLERTON.2009.5394956))을 바탕으로 공격자를 두 계층으로 모델링한다. *(참고: CERT-FR 경보 원문은 특정 피해 기관명을 언급하지 않는 제어기 침해 전반 경보이며, 슈퍼마켓·EFS 피해 사례는 위 보도 출처에 근거한다.)*
+2026년 냉장설비 원격 제어기(`Danfoss AK-SC/AK-SM`, `Copeland xweb`, `Dixell xweb`) 침해 전반에 대한 CERT-FR 공식 보안 경보([CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/), 2026-10-12~2026-12-01 — 2026-12-21 HTTP 200 직접 확인), 피해 기관별 보도인 프랑스 슈퍼마켓 냉장설비 원격 제상 사건([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)) 및 프랑스 혈액원(EFS) 공급업체 침해 경유 온도·제상 설정 조작 사건([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)) *(2026-12-21 자동 직접 열람 시 두 링크 모두 HTTP 403 차단 — 원문 본문 재확인 `(미확인)`, 웹 검색으로 실존 및 핵심 사실 교차 확인)*, 그리고 ICS 스텔스 공격 문헌([Liu et al., 2011](https://doi.org/10.1145/1952982.1952995); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Mo & Sinopoli, 2009](https://doi.org/10.1109/ALLERTON.2009.5394956))을 바탕으로 공격자를 두 계층으로 모델링한다. *(참고: CERT-FR 경보 원문은 특정 피해 기관명을 언급하지 않는 제어기 침해 전반 경보이며, 슈퍼마켓·EFS 피해 사례는 위 보도 출처에 근거한다.)*
 
 ### 4.1 계층 1: 제어망 네트워크 공격자 (Network Adversary)
 - **능력**:
@@ -106,7 +106,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **냉장고 본체 제어기** | 원격 제상 강제 가동, 압축기 정지, 설정 온도 변경 | `pwr` 전력 상태 판별(비정상 장시간 제상·냉각 부재 노출) + 열모델 잔차 CUSUM | 히터 공격 시 6°C 도달까지 약 15분으로 짧아, 시뮬레이션 기준 위장 공격 150회 중 12회는 6°C 초과 후 경보 발생 |
 | **환경 노드 (`env`) 센서·펌웨어** | 거짓 `T`, `Te`/`P` 생성 후 정상 키로 서명(FDI, 동결, 전날 기록 재생) | 제2 방어선(전력 열모델 + 가상 온도 센서 + CUSUM + 원인 판별) | 극소 편향(예: 표준화 여유값 $k$ 이내 미세 드리프트)은 탐지 지연이 커짐 |
-| **제어망 링크 (Wi-Fi/Ethernet)** | 평문(1883) 도청, MITM 변조, 패킷 주입·재전송·지연, 패킷 손실 유발 | TLS(8883) 암호화 + HMAC-SHA256 + `(boot, seq)` 영구 카운터 + `ts` 신선도 검사 + QoS 1 | 패킷 손실·지연이 커지면 `stale` 거부 증가 및 탐지 지연·복원 오차 상승(#8 실험 대상) |
+| **제어망 링크 (Wi-Fi/Ethernet)** | 평문(1883) 도청, MITM 변조, 패킷 주입·재전송·지연, 패킷 손실 유발 | TLS(8883) 암호화 + HMAC-SHA256 + `(boot, seq)` 영구 카운터 + `ts` 신선도 검사 + QoS 1 | 패킷 손실·지연이 커지면 `tele` `late`(30~3,600 s)·`stale`(>3,600 s) 및 탐지 지연·복원 오차 상승(#8 실험 대상, 규약 v1.2) |
 | **MQTT 브로커 (Mosquitto)** | 무단 토픽 발행/구독, `det`의 `gt/#` 접근, 타 노드 토픽 사칭 | Dynamic Security ACL(기본 거부 정책), 토픽-`id` 일치 검사(`id_mismatch`) | 브로커 자체 침해는 TCB 가정(A2)에 따라 범위 밖 |
 | **시간 동기화 (SNTP/chrony)** | 시각 조작으로 `ts` 신선도 검사 우회 또는 지연 재전송 허용 | 게이트웨이 로컬 chrony 서버(격리망), 미동기화 시 발행 차단(`status.sync=false`) | NTP 스푸핑은 격리망 방화벽 및 향후 NTS/인증 확장 과제 |
 | **계측 채널 (`pwr`)** | 전력·외기 온도 변조, 전력 데이터 차단 | **가정 A1(접근 불가)** + 독립 계정/HMAC 키 + 단기 결측 시 직전 값 유지 | 가정 A1이 깨지는 경우는 6장 범위 밖 항목으로 명시 |
@@ -121,7 +121,8 @@ flowchart LR
 | `env` 계정·토픽으로 `pwr` 등 타 노드 ID 사칭 | `id_mismatch` | `body.id`와 MQTT 토픽의 `{site}/{fridge}/{node}` 불일치 |
 | 페이로드 일부 변조 또는 잘못된 HMAC 태그 주입 | `auth_fail` | 상수 시간 HMAC-SHA256 검증 실패 |
 | 캡처 메시지 재전송, `boot` 또는 `seq` 되감기 | `replay` | `(boot, seq)`가 디스크에 저장된 마지막 수신값 이하 |
-| 30초 초과 지연 후 재전송 또는 구버전 시각 주입 | `stale` | `now - ts > 30 s` |
+| 30초~3,600초 지연 도착 (`tele` 한정, 규약 v1.2) | `late` (수락·저장) | `30 s < now - ts <= 3600 s`. 거부가 아니라 지연 수용으로 InfluxDB에 `late=true` 필드와 함께 저장(실시간 탐지기 모델 입력 제외, 사후 분석용) |
+| 만료 시각 주입·지연 재전송 (`tele` 3,600초 초과 / `det/*` 30초 초과, 규약 v1.2) | `stale` | `tele`: `now - ts > 3600 s`, `det/*`: `now - ts > 30 s` |
 | 미래 시각을 넣어 신선도 우회 시도 | `future` | `ts - now > 5 s` |
 | **`env` 노드 장악 후 정상 서명된 거짓 온도 발행** | **`ok` (통과 → 탐지기 `det`에서 포착)** | 암호학적 검증은 통과하나 제2 방어선(물리 모델 CUSUM)이 탐지 |
 
@@ -169,6 +170,6 @@ flowchart LR
 | 네트워크 도청·MITM·위조 주입·재전송·지연 주입 | **차단 (`verdict`)** | 보조 | 범위 내 (#8 검증) |
 | `env` 단독 센서 위조 (`offset`, `spike`, `drift`) | 통과 (`ok`) | **탐지 + 원인 `T` + 가상 센서 복원** | 범위 내 |
 | 제어기 조작 + `T`,`P` 일관 위장 (`defrost_replay`, `compoff_replay`, `defrost_freeze`) | 통과 (`ok`) | **탐지 + 원인 `T+P` + 전력 열모델 복원** | 범위 내 |
-| 제어망 패킷 손실·지연(0~20%) 중 공격 발생 | 지연 > 30s 시 `stale` 거부 | **결측 내성 CUSUM + 개루프 복원** | 범위 내 (#8 검증) |
+| 제어망 패킷 손실·지연(0~20%) 중 공격 발생 | `tele` 30~3,600 s 지연 시 `late` 수락·저장, `>3,600 s` 시 `stale` 거부(`det/*`는 `>30 s` `stale`) | **결측 내성 CUSUM + 개루프 복원** | 범위 내 (#8 검증) |
 | `pwr` 계측 채널 동시 침해 / 전원선 더미 부하 / `pwr` 장기 차단 (A1 위반) | — | 우회·무력화 가능 | **범위 밖 (6.1장)** |
 | 문 강제 개방, 냉매 누설, 인버터 냉장고, 1°C 미만 과냉 은폐 | — | 미대응 / 한계 | **범위 밖 (6.2장)** |
