@@ -211,10 +211,11 @@
   물리 계층의 교차 검증 없이 온도 센서 단독 측정값에 의존하므로, 냉장 설비 자체가 해킹되어 온도 센서가 정상 범위 값을 보고하도록 조작되면 스마트 컨트랙트도 정상으로 오판한다.
   본 연구는 전력·압력(증발기 온도)·표시 온도의 3중 교차 검증으로 물리적 진위를 판별하며, 블록체인 합의 오버헤드 대신 실시간 10초 주기 MQTT + HMAC/TLS 계층과 게이트웨이 시계열 저장을 사용한다.
 
-### [배경 실사례 보도] 2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 사이버 공격
-- **출처 1**: BleepingComputer, "Cyberattack shuts down refrigerators at French supermarkets," [https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)
-- **출처 2**: BleepingComputer, "Cyberattack disrupts blood storage refrigeration systems in France," [https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)
-- **맥락**: 2026년 10~11월 프랑스·유럽 슈퍼마켓 냉장설비와 프랑스 혈액원(EFS) 3개 지점의 혈액·혈장 냉장설비가 원격 제상·온도 설정 조작 공격을 받았다. EFS 사례에서는 기존 온도 경보가 작동해 혈액을 긴급 이송할 수 있었으나, 공격자가 제어기와 함께 온도 보고값까지 조작해 경보를 은폐한다면 기존 감시 체계는 무력화된다. 본 연구는 바로 이 한 단계 더 진화한 위장 공격 시나리오를 방어 대상으로 삼는다.
+### [배경 실사례 보도 및 공식 경보] 2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 사이버 공격
+- **출처 1 (공식 보안 경보)**: CERT-FR, "CERTFR-2026-ALE-012" (냉장설비 제어기 원격 악용 및 인터넷 노출 제거 권고), [https://www.cert.ssi.gouv.fr/alerte/CERTFR-2026-ALE-012/](https://www.cert.ssi.gouv.fr/alerte/CERTFR-2026-ALE-012/)
+- **출처 2**: BleepingComputer, "Cyberattack shuts down refrigerators at French supermarkets," [https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)
+- **출처 3**: BleepingComputer, "Cyberattack disrupts blood storage refrigeration systems in France," [https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)
+- **맥락**: 2026년 10월 프랑스·유럽 슈퍼마켓 냉장설비에 이어 2026년 11월 프랑스 혈액원(EFS) 3개 지점의 혈액·혈장 냉장설비가 원격 온도·제상 설정 조작 공격을 받았다. 보도에 따르면 EFS 사례의 침입 경로는 EFS 내부망 직접 침투가 아니라 **냉장설비 공급업체의 원격 관리 경로(벤더 원격관리·공급망 경로)**였으며, 당시에는 공격자가 제어 설정만 변경해 EFS의 기존 온도 경보가 정상 작동함으로써 혈액을 피해 없이 긴급 이송할 수 있었다. 반대로 공격자가 동일한 벤더 원격관리 경로를 통해 제어 설정과 함께 온도 센서 보고값까지 위장한다면 기존 경보는 완전히 무력화된다. 본 연구는 바로 이 한 단계 더 진화한 센서 위장 공격 시나리오를 방어 대상으로 삼는다.
 
 ---
 

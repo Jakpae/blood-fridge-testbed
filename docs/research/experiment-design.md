@@ -59,11 +59,11 @@
 | **1. 탐지율** | 공격 탐지율 (TPR) | $\frac{\text{공격 구간 내 } \ge 1\text{회 경보 발생 에피소드 수}}{\text{전체 공격 에피소드 수}} \times 100$ | % | 전체 350/350 (100%), 위장 150/150 (100%) |
 | **2. 오경보율** | 일당 오경보 횟수 (FAR/day) | $\frac{\text{정상 운전 구간에서 발생한 독립 경보 이벤트 수}}{\text{정상 운전 총 일수}}$ | 회/일 | 0.07회/일 (정상 약 627일) |
 | | 에피소드당 오경보율 (FPR) | 공격 시작 이전 정상 구간에 경보가 울린 에피소드 비율 | % | 목표 < 1% |
-| **3. 탐지 지연** | 탐지 지연 (TTD) | $t_{\text{first\_alarm}} - t_{\text{attack\_onset}}$ (중앙값, IQR, 95백분위) | 분 | 위장 공격 중앙값 8~12분 (스트리밍 `defrost_replay` +9분) |
+| **3. 탐지 지연** | 탐지 지연 (TTD) | $t_{\text{first\_alarm}} - t_{\text{attack\_onset}}$ (중앙값, IQR, 95백분위) | 분 | 위장 공격 중앙값 8~12분 (스트리밍 `defrost_replay` +9분, 1회 실행, #17) |
 | | 6°C 도달 전 탐지율 | 실제 온도 $T_{\text{true}}$가 6.0°C를 넘기 전에 첫 경보가 울린 위장 공격 비율 | % | 138/150 (92.0%, 12회 초과) |
 | | 안전 여유 시간 (Margin) | $t_{T_{\text{true}} \ge 6^\circ\text{C}} - t_{\text{first\_alarm}}$ (양수면 6°C 도달 전 경보) | 분 | 양수 클수록 안전 |
 | **4. 복원 오차** | 공격 구간 복원 MAE / RMSE | $\frac{1}{|A|}\sum_{t \in A} |T_{\text{est}}(t) - T_{\text{true}}(t)|$, $\sqrt{\frac{1}{|A|}\sum_{t \in A}(T_{\text{est}}(t) - T_{\text{true}}(t))^2}$ | °C | 위장 공격 MAE 0.9~1.5°C (보고값 6.5~13.2°C) |
-| | 결측 구간 복원 MAE | `missing` 또는 패킷 손실로 `T_rep`이 결측된 구간의 `T_est`(`gap_thermal`) MAE | °C | 스트리밍 `missing` 0.09°C |
+| | 결측 구간 복원 MAE | `missing` 또는 패킷 손실로 `T_rep`이 결측된 구간의 `T_est`(`gap_thermal`) MAE | °C | 스트리밍 `missing` 0.09°C (1회 실행, #17) |
 | | 조작 시작 추정 오차 | $|\hat{t}_{\text{onset}} - t_{\text{attack\_onset}}|$ (중앙값, IQR) | 분 | 1~4분 |
 | | 원인 센서 판별 정확도 | 경보 종료 시점 최종 `sensors`(`T` vs `T+P`)가 실제 위조 대상과 일치한 비율 | % | `spike` 제외 300/300 (100%) |
 | **5. 차단율** | 공격 차단율 (BR) | $\frac{\text{주입 공격 중 기대 실패 코드로 거부된 건수}}{\text{총 주입 공격 건수}} \times 100$ (`verdict` 기준) | % | 117/117 (100%) |
@@ -145,7 +145,7 @@
 | `B-03` | `loss10.yaml` | `loss 10%` | `env_only` | `B-00`과 동일 | 손실 10% 영향 (H2b 검증) |
 | `B-04` | `loss20.yaml` | `loss 20%` | `env_only` | `B-00`과 동일 | 손실 20% 극한 열화 (H2b 검증) |
 | `B-05` | `delay_normal.yaml` | `delay 50ms 10ms` / `200ms 50ms` / `1000ms 200ms` (3단계) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | 일반 지연·지터 하 TTD, `verdict` |
-| `B-06` | `delay_freshness_edge.yaml` | `delay 5000ms 1000ms` / `20000ms 5000ms` / `35000ms 2000ms` (**`[D3]`**) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | `grace-ms`(15 s) 지연 누락 및 `stale`(30 s) 오차단율, TTD·MAE 급변 구간 |
+| `B-06` | `delay_freshness_edge.yaml` | `delay 5000ms 1000ms` / `20000ms 5000ms` / `35000ms 2000ms` (**`[D3]`**) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | `grace-ms`(15 s) 지연 누락 및 `stale`(30 s) 오차단율, TTD·MAE 급변 구간. **이슈 [#27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)(`stale` vs `late` 1시간 버퍼 저장 후보)** 승인 시 `late` 비율 및 "저장 후 전달 vs 신선도" 비교 추가 |
 | `B-07` | `loss_both_channels.yaml` | `loss 5%`, `10%`, `20%` (**`[D2]`**) | `both` (`env`+`pwr`) | `none`, `defrost_replay`, `compoff_replay` | `env_only` 대비 `pwr` 분리 효과(H2c 검증) |
 | `B-08` | `burst_loss_gilbert.yaml` | `loss gemodel 2% 20%` (버스트 손실, 선택) | `env_only` | `defrost_replay`, `compoff_replay` | 연속 결측(1~5분 단절) 시 `gap_thermal` 복원 오차 및 TTD |
 | `B-09` | `offline_msg_drop.yaml` | 메시지 단위 순수 드롭 0, 1, 5, 10, 20% (`detection replay`, **`[D6]`**) | `env_only` / `both` | 전체 7종 | TCP 재전송 효과를 제거한 순수 결측 민감도 |
@@ -178,16 +178,33 @@
 
 ---
 
-## 6. 출력 데이터 스키마 (#8 자동화 연계)
+## 6. 출력 데이터 스키마 및 `detection/evaluate.py` 필드 매핑 (#8 자동화 연계)
 
 `network/experiments/`가 내보내는 결과 CSV의 권장 열 구성이다(`docs/interfaces.md` 7장 준수).
 
 1. **`verdict_summary.csv` (EXP-A)**:
    `scenario_id, sec_mode, net_attack, trial, expected_code, actual_code, blocked, latency_ms`
 2. **`impairment_episodes.csv` (EXP-B)**:
-   `scenario_id, loss_pct, delay_ms, jitter_ms, impair_target, cps_attack, fridge_id, seed, detected, ttd_min, margin_6c_min, false_alarms_pre, mae_reported, mae_est, rmse_est, onset_err_min, sensors_true, sensors_pred, stale_drops, msg_received_ratio`
+   `scenario_id, loss_pct, delay_ms, jitter_ms, impair_target, cps_attack, fridge_id, seed, detected, delay_min, cross_6c_min, margin_6c_min, false_alarms, aftermath_alarms, MAE_reported, MAE_restored, rmse_est, onset_err_min, sensors_true, sensors, stale_drops, late_ratio, msg_received_ratio`
 3. **`overhead_metrics.csv` (EXP-C)**:
    `scenario_id, sec_mode, conn_pattern, node_type, trial, payload_bytes, wire_bytes, connect_ms, e2e_latency_ms, esp32_sign_us, esp32_power_mw, esp32_energy_mj`
+
+### 6.1 실험 설계 지표 ↔ `detection/evaluate.py` 출력 필드 대응표
+
+`python -m detection evaluate`(#25 평가 도구)가 반환하는 `episodes`·`summary` 필드와 본 실험 설계 지표의 1:1 대응은 다음과 같다.
+
+| 실험 설계 지표 (3장) | `impairment_episodes.csv` 열 | `detection/evaluate.py` 출력 필드 | 비고 |
+| --- | --- | --- | --- |
+| 공격 유형 | `cps_attack` | `episodes[].attack` | `simulation/attacks.py` 이름 |
+| 공격 탐지 여부 (TPR) | `detected` | `episodes[].detected`, `summary.detected` / `summary.attacks` | `delay_min is not None` |
+| 탐지 지연 (TTD) | `delay_min` | `episodes[].delay_min`, `summary.delay_median_min` | 단위: 분 (구 `ttd_min`에서 정렬) |
+| 6°C 도달 시각 · 여유 시간 | `cross_6c_min`, `margin_6c_min` | `episodes[].cross_6c_min`, `episodes[].margin_6c_min`, `summary.alarm_before_6c` | 양수면 6°C 도달 전 경보 |
+| 오경보 · 공격 종료 여파 | `false_alarms`, `aftermath_alarms` | `summary.false_alarms`, `summary.aftermath_alarms`, `summary.false_alarms_per_day` | 공격 종료 후 60분 내 경보는 `aftermath_alarms`로 분리 |
+| 보고 온도 · 복원 온도 MAE | `MAE_reported`, `MAE_restored` | `episodes[].MAE_reported`, `episodes[].MAE_restored` | 공격 구간 내 경보 활성 분 기준 |
+| 결측 구간 복원 MAE | *(에피소드/요약)* | `summary.missing_MAE` | `attack=="missing"` 구간 `T_rep` 결측 분 기준 |
+| 조작 시작 추정 오차 | `onset_err_min` | `episodes[].onset_err_min` | 단위: 분 |
+| 원인 센서 판별 | `sensors` | `episodes[].sensors` | `"T"`, `"T+P"`, `"?"` |
+| 신선도 거부 / 지연 저장 | `stale_drops`, `late_ratio` | *(수집기 `verdict` 집계 연계 예정)* | `stale` 및 이슈 [#27](https://github.com/Jakpae/blood-fridge-testbed/issues/27) 승인 시 `late` 포함 |
 
 ---
 
@@ -199,7 +216,7 @@
 | --- | --- | --- | --- |
 | **D1** | 1차 논문에서 RQ4(실물 냉장고) 포함 범위 | (안 A) 에뮬레이터 + 실물 소형 냉장고 1대 통합 / (안 B) 1차 논문은 에뮬레이터 + ESP32 네트워크 실측, 실물 냉장고는 후속 | **결정 필요** |
 | **D2** | `tc netem` 손상 적용 채널 | (권장) `env_only` 기본 + `both`(`env`+`pwr`) 비교군 `B-07` 포함 / (대안) `env_only`만 수행 | **결정 필요** |
-| **D3** | 극한 지연(`grace-ms=15s`, `stale=30s` 경계) 포함 여부 | (권장) `B-06` 포함하여 신선도 정책과 탐지 지연 트레이드오프 분석 / (대안) `≤ 1000 ms`만 수행 | **결정 필요** |
+| **D3** | 극한 지연(`grace-ms=15s`, `stale=30s` 경계) 및 [#27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)(`stale` vs `late`) 포함 여부 | (권장) `B-06` 포함하여 신선도 정책과 탐지 지연 트레이드오프 분석(이슈 #27 승인 시 `late` 저장 비교 포함) / (대안) `≤ 1000 ms`만 수행 | **결정 필요** |
 | **D4** | EXP-B 반복 횟수(N) 및 냉장고 수 | (권장) 조건당 30회 × 핵심 공격 4종(대응 시드) / (확장) 50회 × 전체 7종 × 냉장고 8대 | **결정 필요** |
 | **D5** | 통계 검정 기준 | (권장) 비모수 검정(Friedman + Wilcoxon + Holm-Bonferroni, $\alpha=0.05$) + 10,000회 부트스트랩 95% CI | **결정 필요** |
 | **D6** | TCP/MQTT QoS 1 손실 vs 순수 메시지 결측 분리 | (권장) `tc netem` 실시간(QoS 1)과 `detection replay` 순수 드롭(`B-09`) 병행 보고 / (대안) `tc netem` 단독 | **결정 필요** |

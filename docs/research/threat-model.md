@@ -75,7 +75,7 @@ flowchart LR
 
 ## 4. 공격자 능력 모델 (Adversary Model)
 
-2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 원격 조작 사례([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))와 ICS 스텔스 공격 문헌([Liu et al., 2011](https://doi.org/10.1145/1952982.1952995); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Mo & Sinopoli, 2009](https://doi.org/10.1109/ALLERTON.2009.5394956))을 바탕으로 공격자를 두 계층으로 모델링한다.
+2026년 10~11월 유럽 슈퍼마켓 및 프랑스 혈액원(EFS) 냉장설비 원격 조작 사례([CERTFR-2026-ALE-012](https://www.cert.ssi.gouv.fr/alerte/CERTFR-2026-ALE-012/), [BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))와 ICS 스텔스 공격 문헌([Liu et al., 2011](https://doi.org/10.1145/1952982.1952995); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Mo & Sinopoli, 2009](https://doi.org/10.1109/ALLERTON.2009.5394956))을 바탕으로 공격자를 두 계층으로 모델링한다.
 
 ### 4.1 계층 1: 제어망 네트워크 공격자 (Network Adversary)
 - **능력**:
@@ -88,7 +88,7 @@ flowchart LR
 
 ### 4.2 계층 2: 제어망·설비 장악 공격자 (Compromised-Plant / Stealthy Cyber-Physical Adversary)
 - **능력**:
-  - 냉장고 제어기 원격 장악: 제상 히터 강제 가동(`defrost`) 또는 압축기 강제 정지(`comp_off`)를 통해 실제 고내 온도를 6°C 상한 이상으로 상승시킴.
+  - **냉장설비 공급업체의 원격 관리 경로(벤더 원격관리·공급망 경로) 장악** 또는 제어망 내부 침투를 통한 냉장고 제어기 원격 조작: 제상 히터 강제 가동(`defrost`) 또는 압축기 강제 정지(`comp_off`)를 통해 실제 고내 온도를 6°C 상한 이상으로 상승시킴. (2026년 EFS 사례에서는 공급업체 원격 관리 경로로 제어 설정만 변경되어 기존 온도 경보가 작동했으나, 본 계층은 센서 위장까지 결합된 진화 위협을 가정한다.)
   - `env` 노드 펌웨어·센서·키(`BFT_KEY_*_ENV`) 장악: 거짓 표시 온도(`T`) 또는 온도와 물리적으로 일관되게 조작한 증발기 온도/냉매 압력(`Te`/`P`)을 **유효한 HMAC 서명과 최신 `(boot, seq, ts)`**로 포장해 발행.
   - 공격 시나리오 7종(`simulation/attacks.py` 기준):
     - 단순 센서 조작: `offset`(-1.5°C 고정 편향), `spike`(±4°C 순간 튐), `drift`(-0.01°C/분 점진 편향), `multi`(`T`와 `P` 동시 -1.5°C 일관 변조).
