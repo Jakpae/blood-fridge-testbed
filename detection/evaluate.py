@@ -52,6 +52,9 @@ def attack_segments(gt: pd.DataFrame) -> list[dict]:
     return segs
 
 
+POWER_LOST = "power_lost"
+
+
 def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
     """gt: ts, T_true, attack / est: bin_ts, T_rep, T_est, alarm / alarms: ts(또는 bin), event, onset_ts, sensors.
     est의 bin_ts는 1분 구간 시작 시각(ms). alarms의 시각은 발행 시각(구간 끝)이라 1분을 빼서 구간에 맞춘다."""
@@ -60,6 +63,10 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
     e = (est.assign(minute=_minute(est["bin_ts"])).drop_duplicates("minute", keep="last")
          .set_index("minute").sort_index())
     starts = alarms[alarms["event"] == "start"].copy() if not alarms.empty else alarms
+    # 전력 채널 두절(power_lost, #82)은 위변조 판정이 아니므로 탐지·오경보와 따로 센다
+    power = starts["module"] == POWER_LOST if "module" in starts else pd.Series(False, index=starts.index)
+    power_lost = int(power.sum())
+    starts = starts[~power]
     if not starts.empty:
         starts["minute"] = _minute(starts["ts"]) - 1
     first_min = int(e.index.min()) if len(e) else int(g.index.min())
@@ -128,6 +135,7 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
             "false_alarms_per_day": false_starts / normal_days,
             "minutes_evaluated": last_min - first_min + 1,
             "missing_MAE": float(np.mean(miss)) if miss else None,
+            "power_lost_alarms": power_lost,
         },
     }
 
