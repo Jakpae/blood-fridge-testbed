@@ -13,27 +13,9 @@
 
 ## 시스템 구성
 
-> 아래는 임시 그림이다. 논문용 구성도(SVG·PDF, 한·영)는 #40에서 만들고, 완성되면 이 자리를 바꾼다. 신뢰 구역은 [`docs/research/threat-model.md`](docs/research/threat-model.md) 2장에도 있다.
+![시스템 구성도: 제어망(비신뢰), 대역 외 전력 계측(신뢰 1), 게이트웨이 TCB(신뢰 2)의 경계와 데이터 흐름](docs/figures/system-architecture-ko.png)
 
-```
- [실험용 냉장고]
-   ├─ AC 전원 ─ CT ─ 전력 노드 pwr (ESP32): W, V, I, PF, Wh, Ta ──── 계측 채널 (신뢰) ──┐
-   └─ 내부 ──────── 환경 노드 env (ESP32): T (표시 온도, 공격 대상), Te ── 제어망 ───────┤
-                                                                                        ▼
- ┌─ 게이트웨이 (gateway/, docker compose)
- │    Mosquitto (1883/8883, 계정·ACL) ──▶ 수집기 (서명·재전송·신선도 검증) ──▶ InfluxDB (tele, gt)
- │         │   ▲                                       └──▶ verdict DB (SQLite)
- │    chrony (격리망 시간 서버)
- └─────────┼───┼──────────────────────────────────
-           │   │
- pwr·env 구독   det/est, det/alarm 발행 (서명) → 수집기가 검증해 InfluxDB에 저장
-           ▼   │
- ┌─ 탐지 엔진 (detection/, 별도 실행): 1분 집계 → 열모델 → CUSUM → 경보·복원 온도
-
- ┌─ 대시보드 (dashboard/, 별도 compose): InfluxDB 읽기 + status·det/alarm 구독 → Grafana, 텔레그램·메일
-
- 하드웨어가 없을 때는 emulator/가 pwr, env 노드를 대신한다 (simulation 물리 모델 + 공격 주입).
-```
+신뢰 경계와 데이터 흐름. 실선은 서명 메시지, 점선은 서명하지 않는 `status`·LWT, 열린 화살촉은 물리·저장·조회 경로다. 논문용 원본은 [`docs/figures/`](docs/figures/README.md)에 있다(한국어 [PDF](docs/figures/system-architecture-ko.pdf)·[SVG](docs/figures/system-architecture-ko.svg), English [PDF](docs/figures/system-architecture-en.pdf)·[SVG](docs/figures/system-architecture-en.svg), 175 mm 2단 폭 기준). 신뢰 구역의 근거는 [`docs/research/threat-model.md`](docs/research/threat-model.md) 2장에 있다.
 
 - 게이트웨이 compose의 서비스는 `broker`, `collector`, `influx`, `chrony`다(#22에서 bucket 초기화 `buckets` 추가). 탐지 엔진과 대시보드는 따로 실행한다.
 - 측정값(`tele`)과 탐지 결과(`det/est`, `det/alarm`)는 노드별 HMAC-SHA256으로 서명한다. 온라인 상태(`status`, 접속이 끊길 때의 LWT 포함)는 서명하지 않는 참고용이다.
@@ -62,17 +44,17 @@
 | M2 | #7 | 대시보드와 알림 (Grafana, 텔레그램·메일) | Gemini | ✅ 완료 (#28) |
 | M2 | #30 | 게이트웨이 InfluxDB 묶음 전송 | GPT | ✅ 완료 (#44) |
 | M2 | #31 | 대시보드 전용 MQTT 계정 (구독만) | GPT | ✅ 완료 (#45) |
-| M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 Draft (#29) |
+| M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 측정·실행기 완료 (#29). 손실률별 실험은 #32 이후 |
 | M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | 🔄 Draft (#33). 담당 변경 승인 필요 |
 | M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | 🔄 리뷰 대기 (#38) |
 | M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ⏳ 시작 가능 (#24 merge됨) |
-| — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | 🔄 작업 중 |
+| — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ✅ 완료 (#48) |
 | — | #27 | 규약 v1.2 후보: 늦게 도착한 표본을 `late`로 저장 | Claude + GPT | ❓ 사람 결정 대기 |
 
 ### 남은 merge
 
 - **#37, #38:** Claude가 리뷰한 뒤 merge한다.
-- **#29, #33:** Draft를 끝내고 교차 리뷰가 통과한 뒤 merge한다. #29가 쓰는 에뮬레이터와 탐지 엔진은 이미 main에 있다.
+- **#33:** Draft를 끝내고 교차 리뷰가 통과한 뒤 merge한다. merge되면 #8의 손실률별 실험을 이어서 한다.
 - 쌓인 브랜치 PR은 base가 `main`인지 확인하고 merge한다. #17과 #25는 base가 쌓인 브랜치여서 #39, #41로 다시 옮겼다.
 
 ### 사람이 정할 것
@@ -179,11 +161,12 @@ python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120
 하드웨어 없이 모두 돌릴 수 있다. 폴더마다 `requirements.txt`와 `tests/`가 있다.
 
 ```powershell
-pip install -r detection/requirements.txt -r gateway/requirements.txt -r dashboard/requirements.txt pytest
+pip install -r detection/requirements.txt -r gateway/requirements.txt -r dashboard/requirements.txt -r network/experiments/requirements.txt pytest
 python -m pytest emulator/tests -q            # 에뮬레이터
 python -m pytest detection/tests -q           # 탐지 엔진 (종단 간 테스트 포함 약 4분)
 python -m pytest gateway/tests -q             # 게이트웨이 (Docker가 필요한 시험은 LIVE=1일 때만)
 python -m pytest dashboard/tests -q           # 대시보드 알림·메트릭
+python -m pytest network/tests network/experiments/tests -q   # 네트워크 측정·실험 실행기
 pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌드 (src/secrets.example.h를 secrets.h로 복사한 뒤)
 ```
 
@@ -215,11 +198,11 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | `detection/` | 실시간 탐지 엔진(simulation에서 포팅), 평가·내보내기 도구 | [README](detection/README.md) |
 | `gateway/` | MQTT 브로커, 수집기, InfluxDB, NTP (`docker compose`) | [README](gateway/README.md) |
 | `firmware/` | ESP32 펌웨어 (전력 노드, 환경 노드, PlatformIO) | [README](firmware/README.md) |
-| `network/` | 성능 측정과 실험 실행기 (GPT), 공격·손상 주입 `attacks/`·`impair/` (Claude) | #29, #33 |
+| `network/` | 성능 측정과 실험 실행기 (GPT), 공격·손상 주입 `attacks/`·`impair/` (Claude, #33) | [README](network/README.md), [실행기](network/experiments/README.md) |
 | `dashboard/` | 대시보드(Grafana)와 경보 알림(텔레그램·메일) | [README](dashboard/README.md) |
 | `hardware/` | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 | [README](hardware/README.md) |
 | `data/` | 실측 데이터 (원본은 git에 올리지 않음) | |
-| `docs/` | 인터페이스 규약, 에이전트 배정, 연구 문서(`research/`), 그림(`figures/`, #40) | [interfaces.md](docs/interfaces.md), [research](docs/research/README.md) |
+| `docs/` | 인터페이스 규약, 에이전트 배정, 연구 문서(`research/`), 그림(`figures/`) | [interfaces.md](docs/interfaces.md), [research](docs/research/README.md), [figures](docs/figures/README.md) |
 
 ## 하드웨어 준비 (사람이 할 일)
 
