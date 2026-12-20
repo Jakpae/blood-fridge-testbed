@@ -1,10 +1,17 @@
 #include <Arduino.h>
 #include <PZEM004Tv30.h>
 #define BFT_ROLE "pwr"
-#include "probe.h"
 #include "protocol.h"
 
+#ifdef BFT_SHT31_ADDR
+#include <Wire.h>
+#include "sht31.h"
+Sht31<TwoWire, BFT_SHT31_ADDR> ambient(Wire);
+#else
+#include "probe.h"
 Probe ambient(25);
+#endif
+
 PZEM004Tv30 meter(Serial2, 16, 17);
 struct Sensors {
     Mean w, v, i, pf, ta;
