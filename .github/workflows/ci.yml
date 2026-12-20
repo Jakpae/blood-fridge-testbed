@@ -72,11 +72,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq mosquitto
           sudo systemctl stop mosquitto || true
-          # 진단(임시): 사용자 권한으로 /tmp 설정 파일을 읽어 기동되는지
-          printf 'listener 18830 127.0.0.1\nallow_anonymous true\n' > /tmp/diag.conf
-          timeout 2 /usr/sbin/mosquitto -c /tmp/diag.conf -v || true
-          sudo aa-status 2>/dev/null | grep -i mosq || echo "apparmor: no mosquitto profile"
-          /usr/sbin/mosquitto -h | head -1 || true
+          # Ubuntu 패키지의 AppArmor 프로필은 /etc/mosquitto 밖의 설정 파일을 막는다.
+          # 테스트는 tmp 경로에 설정을 만들어 브로커를 띄우므로 프로필을 내린다 (CI 러너 한정).
+          ls /etc/apparmor.d | grep -i mosq || true
+          for f in /etc/apparmor.d/*mosquitto*; do
+            [ -f "$f" ] && sudo apparmor_parser -R "$f" && echo "unloaded $f"
+          done
+          printf 'listener 18830 127.0.0.1\nallow_anonymous true\n' > /tmp/mq-check.conf
+          /usr/sbin/mosquitto -c /tmp/mq-check.conf -d && sleep 1
+          nc -z 127.0.0.1 18830 && echo "mosquitto OK"
+          pkill -f mq-check.conf || true
       - name: 의존성 설치
         if: steps.has.outputs.run == 'true'
         run: |
