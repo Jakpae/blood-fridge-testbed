@@ -59,7 +59,7 @@
 
 ### 사람이 정할 것
 
-- **실험 설계 D1~D8:** [`docs/research/experiment-design.md`](docs/research/experiment-design.md) 7장에 있다. 실물 냉장고 범위, netem 적용 채널, 반복 횟수, 통계 검정 등이다.
+- **실험 설계 D7:** ESP32 전력 측정 장비(USB 전류계 / INA219 / PPK2). 연구실 장비를 확인한 뒤 정한다. 나머지 D1~D8은 2026-12-20에 정했다([#8 결정 기록](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7888817017)). D1은 안 B로, 1차 논문은 에뮬레이터와 ESP32 네트워크 실측 중심이고 실물 냉장고는 후속이다.
 
 ### 지금까지 확인한 결과
 
