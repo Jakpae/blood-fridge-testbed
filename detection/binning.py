@@ -27,6 +27,18 @@ def env_pressure_bar(v: dict) -> float | None:
     return None
 
 
+def fill_pressure_from_te(df):
+    """1분 표(DataFrame)의 P(bar)가 빈 행을 Te로 채운다. P 열이 없으면 만든다 (calibrate, replay)."""
+    import pandas as pd
+
+    if "Te" not in df:
+        return df
+    te = pd.to_numeric(df["Te"], errors="coerce").to_numpy(float)
+    te_p = pd.Series(sim_core.psat_r134a(te), index=df.index)
+    df["P"] = pd.to_numeric(df["P"], errors="coerce").fillna(te_p) if "P" in df else te_p
+    return df
+
+
 class MinuteBinner:
     FIELDS = ("T", "P", "W", "Ta")
 
