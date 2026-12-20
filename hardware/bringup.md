@@ -2,7 +2,7 @@
 
 - **작성 기준일**: 2026-12-20
 - **기준 규약**: [`docs/interfaces.md`](../docs/interfaces.md) (v1.1)
-- **연계 문서**: [`safety.md`](safety.md), [`pinmap.md`](pinmap.md), [`wiring.md`](wiring.md), [`datasheets.md`](datasheets.md), `firmware/README.md`(#23), `gateway/README.md`(#13/#22), `detection/README.md`(#25)
+- **연계 문서**: [`safety.md`](safety.md), [`pinmap.md`](pinmap.md), [`wiring.md`](wiring.md), [`datasheets.md`](datasheets.md), `firmware/README.md`, `gateway/README.md`, `detection/README.md`
 
 > [!CAUTION]
 > **안전 및 적용 범위 필수 원칙 (`AGENTS.md` 2-6)**
@@ -34,12 +34,12 @@ flowchart LR
 2. **환경 노드 (`env`: `lab01/fr01/env`) 핀 배선 확인 ([`pinmap.md`](pinmap.md) 3.1절)**
    - `T`(냉장실 내부 방수 DS18B20): `VDD → 3V3`, `GND → GND`, `DATA → GPIO 25` (+ `DATA`–`3V3` 사이 `4.7 kΩ` 풀업; 프로브 내장 풀업 제품은 중복 생략).
    - `Te`(증발기 배관 표면 방수 DS18B20): `VDD → 3V3`, `GND → GND`, `DATA → GPIO 26` (+ `4.7 kΩ` 풀업).
-   - (선택) `Tc`(응축기 배관): `GPIO 27` (+ `4.7 kΩ` 풀업). 기생 전원(VDD 미연결) 모드는 사용하지 않습니다.
+   - *(선택)* `Tc`(응축기 배관, `GPIO 27`): **현재 펌웨어(#23) 미지원 — 펌웨어 변경 필요(GPT)**. 현행 펌웨어는 `GPIO 25`(`T`)와 `GPIO 26`(`Te`)만 읽습니다. 기생 전원(VDD 미연결) 모드는 사용하지 않습니다.
 3. **전력 노드 (`pwr`: `lab01/fr01/pwr`) 저전압 통신부 확인 ([`pinmap.md`](pinmap.md) 2절, [`wiring.md`](wiring.md) 2.2절)**
    - `BSS138` 4채널 레벨 시프터 기준 전압: `LV → ESP32 3V3`, `HV → +5V`, `GND` 공통 연결 확인.
    - UART 교차 및 감압 경로: `PZEM TX(5V) → BSS138 HV1 / LV1 → ESP32 GPIO 16(RX2)`, `ESP32 GPIO 17(TX2) → BSS138 LV2 / HV2 → PZEM RX(5V)`. **`PZEM TX`가 ESP32 GPIO에 직결되지 않았는지** 재확인합니다.
    - `PZEM-004T` 5V 급전 확인: 수동형 TTL 인터페이스([`datasheets.md`](datasheets.md) 2.1절, 매뉴얼 p. 7 `Section 5.1`)이므로 `5V, RX, TX, GND` 4핀이 모두 연결되어야 통신합니다.
-   - 외기 온도 `Ta`: DS18B20 사용 시 `DATA → GPIO 25`(+ `4.7 kΩ` → `3V3`), SHT31(`SEN0331`) 사용 시 `SDA → GPIO 21`, `SCL → GPIO 22`.
+   - 외기 온도 `Ta`: **DS18B20(`DATA → GPIO 25`, `4.7 kΩ` → `3V3`)만 사용합니다.** (`SHT31` I2C `GPIO 21/22`는 **현재 펌웨어(#23) 미지원 — 펌웨어 변경 필요(GPT)**).
 4. **AC 220V 계측부 무전원 안전 점검 (사람 직접 수행 — [`safety.md`](safety.md) 1~4장, 6장)**
    - 계측용 연장선의 `L–N`, `L–PE`, `N–PE` 간 단락이 없고, 녹/황 접지선(`PE`)이 절단 없이 냉장고 측까지 연속(`0 Ω` 도통)되는지 확인합니다.
    - `PZEM-004T` 전압 분기 `L`선에 **250V AC / 2A 유리관 퓨즈**가 직렬 장착되었는지 확인합니다.
@@ -66,7 +66,10 @@ flowchart LR
 ### 점검 절차
 1. **펌웨어 설정 및 빌드·업로드 (`firmware/README.md` 기준)**
    - 게이트웨이(`gateway/.env`)에서 생성된 노드별 계정 비밀번호와 32바이트 HMAC 키(64자리 hex)를 확인합니다(`gateway/README.md` 참조).
-   - `firmware/env-node/src/secrets.example.h` → `src/secrets.h` 복사 후 Wi-Fi, `MQTT_FR01_ENV`(계정 `fr01-env`), `BFT_KEY_LAB01_FR01_ENV`, (TLS 사용 시) `BFT_CA_PEM`을 입력합니다. `firmware/power-node/src/secrets.h`도 동일하게 `fr01-pwr` / `BFT_KEY_LAB01_FR01_PWR`로 작성합니다(`secrets.h`는 절대 커밋 금지).
+   - `firmware/env-node/src/secrets.example.h` → `src/secrets.h` 복사 후 실제 매크로 이름 5개(`BFT_SSID`, `BFT_WIFI_PASS`, `BFT_MQTT_PASS`, `BFT_KEY_HEX`, `BFT_CA_PEM`)를 채웁니다(`secrets.h`는 절대 커밋 금지):
+     - `env-node`: `BFT_MQTT_PASS` ← `gateway/.env`의 `MQTT_FR01_ENV` 값, `BFT_KEY_HEX` ← `BFT_KEY_LAB01_FR01_ENV` 값
+     - `power-node`: `BFT_MQTT_PASS` ← `gateway/.env`의 `MQTT_FR01_PWR` 값, `BFT_KEY_HEX` ← `BFT_KEY_LAB01_FR01_PWR` 값
+     - `BFT_SSID` / `BFT_WIFI_PASS`: 실험망 Wi-Fi 이름·비밀번호 / `BFT_CA_PEM`: TLS 사용 시 `gateway/certs/generated/ca.crt` PEM 전체를 `\n` 줄바꿈 C 문자열로 입력(평문 `esp32` 환경은 빈 문자열 `""`).
    - `firmware/common/config.h`의 `BFT_SITE`(`"lab01"`), `BFT_FRIDGE`(`"fr01"`), `BFT_GATEWAY`(격리망 게이트웨이 IP, 기본 `"10.42.0.1"`)를 확인합니다.
    - 각 노드 폴더(`firmware/env-node`, `firmware/power-node`)에서 업로드하고 직렬 모니터를 엽니다(평문 격리망 시험은 `-e esp32`, TLS 운영/실험은 `-e tls`):
      ```sh
@@ -80,7 +83,7 @@ flowchart LR
    - 동작 중 `Te`의 `DATA` 선(`GPIO 26`)만 잠시 분리해 최소 1~2개 발행 주기(10~20초) 동안 지켜본 뒤 다시 연결합니다.
    - 이어서 `T`의 `DATA` 선(`GPIO 25`)도 동일하게 분리 후 재연결합니다.
 4. **`pwr` 노드 저전압 단독 확인 (AC 미인가 상태)**
-   - 외기 온도 `Ta`(`GPIO 25` 또는 I2C)가 실내 온도로 정상 측정되는지 확인합니다.
+   - 외기 온도 `Ta`(`GPIO 25` DS18B20)가 실내 온도로 정상 측정되는지 확인합니다. *(참고: `SHT31` I2C 및 `Tc` `GPIO 27`은 현재 펌웨어(#23) 미지원이므로 펌웨어 변경(GPT) 전에는 사용하지 않습니다.)*
    - AC 220V 미인가 상태에서는 `PZEM-004T`의 AC 측 전원이 꺼져 있으므로([`datasheets.md`](datasheets.md) 2.1절 `Picture 3.2`: 계측부는 `AC POWER SUPPLY` 급전), `PZEM` 응답 타임아웃 시 펌웨어가 블로킹·재부팅 없이 `W, V, I, PF, Wh`를 결측(`null`) 처리하고 `Ta`만 정상 포함해 동작하는지 확인합니다.
 
 ### 통과 기준
@@ -88,7 +91,7 @@ flowchart LR
 - 단일 센서를 분리했을 때 보드가 패닉/재부팅하지 않고 분리된 키만 `null`(또는 생략)로 내보내며, 나머지 센서는 정상 값을 유지한다. 재연결 후 다음 10초 구간부터 정상 온도로 복귀한다.
 
 ### 실패하면 확인할 것
-- **`-127 °C` 또는 항상 `null`**: `DATA` 핀 번호(`T=25`, `Te=26`, `Ta=25`) 오배선, `4.7 kΩ` 풀업 누락, 또는 `VDD(3.3V)` 단선 확인.
+- **`-127 °C` 또는 항상 `null`**: `DATA` 핀 번호(`T=25`, `Te=26`, `Ta=25`) 오배선, `4.7 kΩ` 풀업 누락, 또는 `VDD(3.3V)` 단선 확인. *(특히 `pwr` 노드에 `SHT31`(I2C)을 달면 현재 펌웨어(#23)가 이를 읽지 못해 `Ta`가 계속 `null`로 나가며, 이후 `calibrate`를 할 수 없습니다.)*
 - **`85.00 °C` 고정 출력**: DS18B20 전원 인가 직후 변환 완료(12비트 최대 750 ms) 전에 읽었거나 전원 접촉이 불안정한 경우. `VDD`가 `3V3`에 확실히 연결되었는지(기생 전원 아님) 확인.
 - **센서 1개 분리 시 다른 센서까지 끊김**: 독립 핀(`GPIO 25`, `26`)이 아니라 같은 핀에 묶였거나 `3V3`–`GND`가 순간 단락되었는지 확인.
 
@@ -122,13 +125,13 @@ flowchart LR
    - 발행되는 `tele` 메시지의 `ts`(epoch ms)가 `10000`으로 나누어떨어지는 **UTC 10초 경계(`…:00, :10, :20, :30, :40, :50`)**인지, 1분 동안 정확히 **6건**이 도착하는지 확인합니다.
    - 봉투 형식이 `{"body":"{\"id\":\"lab01/fr01/env\",...}","tag":"<64자 소문자 hex>"}`인지 확인합니다.
 4. **네트워크 단절 보관(RAM 대기열) 후 재전송 시험**
-   - **짧은 단절 시험 (≤ 20초)**: 게이트웨이 브로커를 약 15초간 일시 중지(`docker compose pause broker` → 15초 후 `docker compose unpause broker`)하거나 Wi-Fi AP를 잠깐 끊었다가 복구합니다. 단절 중 측정된 1~2개 10초 표본이 복구 직후 원래 `ts`와 연속된 `seq` 순서대로 재전송되어 `verdict`에 **`ok`**로 기록되는지 확인합니다.
+   - **짧은 단절 시험 (≤ 20초)**: 게이트웨이 브로커를 약 15초간 중지(`docker compose stop broker` → 15초 후 `docker compose start broker`)하거나 Wi-Fi AP를 잠깐 끊었다가 복구합니다. 단절 중 측정된 1~2개 10초 표본이 복구 직후 원래 `ts`와 연속된 `seq` 순서대로 재전송되어 `verdict`에 **`ok`**로 기록되는지 확인합니다.
    - **긴 단절 시험 (> 30초, 예: 60초)**: 60초간 단절 후 복구합니다. #23 펌웨어는 RAM에 최대 360건(1시간)을 보관해 순서대로 재전송하며, 현행 게이트웨이 기본 `CLOCK=wall`에서는 30초가 지난 과거 `ts` 표본이 규약 6장에 따라 **`stale`**로 판정·기록되고 최신(30초 이내) 표본부터 다시 **`ok`**로 전환되는지 확인합니다. *(참고: 이슈 #27 `late` 저장 규약이 추후 승인·적용되면 1시간 이내 지연 표본은 `late`로 판정됩니다.)*
 
 ### 통과 기준
 - 부팅 시 `mbedTLS` 자체 검사를 통과하고, 재부팅 시 `boot`가 `+1` 단조 증가한다.
 - SNTP 미동기화 상태에서는 `tele`가 0건 발행되고, 동기화 후 모든 `tele`의 `ts % 10000 == 0`을 만족한다.
-- 20초 이내 단절 복구 시 누락된 `seq` 없이 재전송 표본이 `ok` 판정을 받으며, 30초 초과 단절 복구 시 과거 보관 표본은 `stale`로 기록된 뒤 실시간 표본이 즉시 `ok`로 정상화된다.
+- 20초 이내 단절 복구 시 **`ok`로 판정된 `seq`에 누락이 없다. 응답(PUBACK)을 못 받고 재전송한 표본은 `replay`로 기록될 수 있다.** 30초 초과 단절 복구 시 과거 보관 표본은 `stale`로 기록된 뒤 실시간 표본이 즉시 `ok`로 정상화된다.
 
 ### 실패하면 확인할 것
 - **SNTP 동기화 무한 대기 (`tele` 미발행)**: 게이트웨이 `chrony` 컨테이너 실행 상태(`docker compose ps`), 호스트 UDP `123` 방화벽 허용 여부, `gateway/.env`의 `NTP_NET` 대역에 노드 IP가 포함되는지 확인.
@@ -151,7 +154,7 @@ flowchart LR
    - `Ta`: 냉장고 측면 **30 cm 이상 이격**된 통기 공간에 고정(후면 응축기 열기·하이박스 내부 발열 회피).
 2. **통전 및 전력·온도 측정값 확인**
    - 계측 연장선에 실험용 냉장고를 꽂고 통전합니다.
-   - `gateway/`에서 수집기 로그와 SQLite `verdict` 판정 집계(토픽별·판정 코드별)를 확인합니다. `verdict` 테이블 열은 `received, topic, code`입니다(`gateway/collector/main.py`):
+   - `gateway/`에서 수집기 로그와 SQLite `verdict` 판정 집계(토픽별·판정 코드별)를 확인합니다. `verdict` 테이블 열은 `received, topic, code, id, boot, seq, ts, payload_sha256`입니다(`gateway/collector/main.py`, 기존 로그 행은 추가 열이 `NULL`):
      ```sh
      cd gateway
      docker compose logs --tail=30 collector
@@ -224,10 +227,11 @@ flowchart LR
 ### 통과 기준
 - `detection export` 실행 시 표준 오류(stderr)의 `저장: data/fr01_normal.csv (<N>분 = <D>일, 열 [...])` 줄에서 **`N ≥ 5760`(`D ≥ 4.0`)**이고, `"주의: calibrate --csv에는 정상 운전 4일 이상이 필요하다"` 경고가 나타나지 않는다. (4일 미만이면 `calibrate`가 `정상 운전 데이터가 최소 4일(5760분) 필요하다`로 종료한다.)
 - 내보낸 CSV의 결측 비율이 전체 분의 `1%` 미만이고, `T`가 목표 보관 범위(`1~6 °C`) 내에서 주기적 냉각 사이클을 보인다.
-- `detection calibrate --csv`가 오류 없이 `detection/artifacts/fr01.joblib`을 생성하며, 이어서 `detection run` 기동 후 예열 30분 뒤 `det/est`가 매분 정상 발행되고 정상 운전 상태에서 오경보(`det/alarm` `start`)가 발생하지 않는다.
+- `detection calibrate --csv`가 오류 없이 `detection/artifacts/fr01.joblib`을 생성하며, 이어서 `detection run` 기동 시 **`det/est`는 처음부터 매분 발행되고, 처음 30분은 경보만 억제**되며 이후 정상 운전 상태에서 오경보(`det/alarm` `start`)가 발생하지 않는다.
 
 ### 실패하면 확인할 것
 - **`export` 행 수가 `5760분(4.0일)` 미만 또는 0행**: `--start`/`--stop` 시간 범위(UTC 기준), `--site`/`--fridge` 이름(`lab01`/`fr01`), InfluxDB 주소(`--influx-url` 또는 `INFLUX_URL` 환경변수, 없으면 `http://127.0.0.1:8086`)와 `gateway/.env`의 `INFLUX_TOKEN` 확인.
+- **`Ta` 열이 전부 비어 `calibrate`가 실패**: `pwr` 노드에 `SHT31`(I2C)을 연결하지 않았는지 확인하세요. 현재 펌웨어(#23)는 `GPIO 25` DS18B20만 읽으므로 `SHT31`을 달면 `Ta`가 `null`로 나가 `calibrate`를 할 수 없습니다(펌웨어 변경 필요, GPT).
 - **`calibrate` 중 열모델/GMM 수렴 불량 또는 비정상 계수**:
   1. 수집 기간 중 냉장고 컴프레서가 인버터 연속 변조 방식으로 동작했는지 확인(현행 엔진은 정속형 `u ∈ {0,1}` 전제 — [`BOM.md`](BOM.md) 3장).
   2. `Ta` 센서가 응축기 배기열이나 하이박스 발열에 노출되어 외기 온도가 왜곡되지 않았는지 확인.
