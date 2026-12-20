@@ -211,6 +211,9 @@
   물리 계층의 교차 검증 없이 온도 센서 단독 측정값에 의존하므로, 냉장 설비 자체가 해킹되어 온도 센서가 정상 범위 값을 보고하도록 조작되면 스마트 컨트랙트도 정상으로 오판한다.
   본 연구는 전력·압력(증발기 온도)·표시 온도의 3중 교차 검증으로 물리적 진위를 판별하며, 블록체인 합의 오버헤드 대신 실시간 10초 주기 MQTT + HMAC/TLS 계층과 게이트웨이 시계열 저장을 사용한다.
 
+### [배경 공식 규정] 혈액제제(적혈구) 냉장 보관 온도 기준
+- **출처 (미국 연방규정)**: U.S. FDA, `21 CFR § 640.11(a)` (*Red Blood Cells — General requirements: Storage*), *"Immediately after processing, the Red Blood Cells shall be placed in storage and maintained at a temperature between 1 and 6 °C."* [https://www.law.cornell.edu/cfr/text/21/640.11](https://www.law.cornell.edu/cfr/text/21/640.11) *(2026-12-20 Cornell LII 원문 HTTP 200 직접 확인; 전혈 기준 `21 CFR § 640.4(h)` [https://www.law.cornell.edu/cfr/text/21/640.4](https://www.law.cornell.edu/cfr/text/21/640.4) 동일 범위. 참고로 유럽·네덜란드 기준은 [Dusseljee-Peute et al., 2019](https://doi.org/10.2196/medinform.9510) 원문 `PMC6699112` 기준 `2~6 °C` 및 `10 °C` 초과 시 다시 보관(재출고)할 수 없고 24시간 안에 수혈하지 않으면 폐기하는 규정)*
+
 ### [배경 공식 경보 및 실사례 보도] 2026년 10~12월 냉장설비 원격 제어기 침해 경보 및 슈퍼마켓·혈액원(EFS) 보도
 - **출처 1 (공식 보안 경보)**: CERT-FR (ANSSI), `CERTFR-2026-ALE-012`, *"Incident de sécurité ciblant les contrôleurs à distance des installations de réfrigération,"* 최초 발행 2026-10-12, 종료(최종 판) 2026-12-01, 대상 제품: `Danfoss série AK-SC`, `Danfoss série AK-SM`, `Copeland xweb`, `Dixell xweb` (냉장설비 원격 제어기), [https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/) *(2026-12-20 원문 직접 열람 확인)*
 - **출처 2 (보도 — 슈퍼마켓 사례)**: Sergiu Gatlan, *"Cyberattack shuts down refrigerators at French supermarkets,"* BleepingComputer, 2026-10-12, [https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/) *(2026-12-20 로컬 HTTP 200 원문 직접 열람·저자·발행일·본문 확인 완료)*
