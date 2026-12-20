@@ -33,7 +33,7 @@
 | M0 | #1 | 인터페이스 규약 v1 → v1.1 (`ts` 기준 명확화) | Claude + 사람 | ✅ 완료 (#12, #15) |
 | M1 | #2 | 하드웨어 설계 문서 (BOM, 핀맵, 배선도, 안전 수칙) | Gemini | ✅ 완료 (#16) |
 | M1 | #5 | 게이트웨이 (Mosquitto, 수집기, InfluxDB, chrony) | GPT | ✅ 완료 (#13) |
-| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18, #26) |
+| M1 | #10 | CI (폴더별 테스트, 펌웨어 빌드, 비밀정보 검사, 규칙 검사) | Claude | ✅ 완료 (#18, #26). 펌웨어 전체 빌드 환경·호스트 테스트 추가 (#53) |
 | M1 | #3 | 가상 노드 에뮬레이터 | Claude | ✅ 완료 (#14) |
 | M1 | #4 | ESP32 펌웨어 (전력·환경 노드) | GPT | ✅ 완료 (#23). 실물 검증은 부품 도착 후 |
 | M1 | #9 | 연구 문서 (선행연구, 위협 모델, 실험 설계, 논문 목차) | Gemini | ✅ 완료 (#24) |
@@ -47,14 +47,13 @@
 | M3 | #8 | 네트워크 측정 (오버헤드, 판정 비율), 실험 실행기 | GPT | 🔄 측정·실행기 완료 (#29). 손실률별 실험은 #32 이후 |
 | M3 | #32 | 네트워크 공격·손상 주입 (`network/attacks/`, `network/impair/`) | Claude | 🔄 Draft (#33). 담당 변경 승인 필요 |
 | M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | ✅ 완료 (#38) |
-| M3 | #49 | 전력 노드 `Ta` 센서로 SHT31(I2C) 지원 | GPT | ⏳ 예정 |
-| M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | 🔄 수정 요청 (#46) |
+| M3 | #49 | 전력 노드 `Ta` 센서로 SHT31(I2C) 지원 | GPT (문서 Gemini) | ✅ 완료 (#52, 하드웨어 문서 #54). 실물 검증은 부품 도착 후 |
+| M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ✅ 완료 (#46) |
 | — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ✅ 완료 (#48) |
 | — | #27 | 규약 v1.2 후보: 늦게 도착한 표본을 `late`로 저장 | Claude + GPT | ❓ 사람 결정 대기 |
 
 ### 남은 merge
 
-- **#46:** 수정을 반영하면 Claude가 다시 리뷰한 뒤 merge한다.
 - **#33:** Draft를 끝내고 교차 리뷰가 통과한 뒤 merge한다. merge되면 #8의 손실률별 실험을 이어서 한다.
 - 쌓인 브랜치 PR은 base가 `main`인지 확인하고 merge한다. #17과 #25는 base가 쌓인 브랜치여서 #39, #41로 다시 옮겼다.
 
@@ -173,7 +172,8 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 
 - 실제 브로커를 쓰는 통합 테스트는 mosquitto가 있어야 돈다. `MOSQUITTO_BIN`이나 PATH에서 찾고, 없으면 건너뛴다.
 - CI(`.github/workflows/ci.yml`)는 PR마다 다음을 실행한다. 바뀐 폴더에 따라 일부는 건너뛴다. 자세한 내용은 [`.github/CI.md`](.github/CI.md)에 있다.
-  - 폴더별 pytest(mosquitto 통합 테스트 포함), 펌웨어 빌드, compose 설정 검사
+  - 폴더별 pytest(mosquitto 통합 테스트 포함), compose 설정 검사
+  - 펌웨어: `platformio.ini`의 모든 빌드 환경(`[env:*]`) 빌드와 호스트 테스트(HMAC 벡터, 10초 구간, FIFO, SHT31)
   - 비밀정보 검사(gitleaks, PR 커밋 범위)
   - AGENTS.md 규칙 검사(담당 폴더, 규약 파일 변경 라벨)
 
@@ -186,7 +186,9 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
 | [`docs/research/paper-outline.md`](docs/research/paper-outline.md) | 논문 목차 |
+| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 1~2장 (서론, 관련 연구) |
 | [`hardware/README.md`](hardware/README.md) | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 목록 |
+| [`hardware/bringup.md`](hardware/bringup.md) | 실물 노드 점검과 정상 운전 데이터 수집 절차 |
 | [`docs/agent-assignments.md`](docs/agent-assignments.md) | 에이전트별 이슈 배정과 교차 리뷰 규칙 |
 
 
