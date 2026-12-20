@@ -8,9 +8,10 @@ from urllib.parse import quote
 
 from .config import ALLOWED_STATUS_NODES, DashboardConfig
 
-# docs/interfaces.md 6장 무결성 검증 결과 코드 전체
+# docs/interfaces.md 6장 무결성 검증 결과 코드 전체 (v1.2)
 VERDICT_CODES = (
     "ok",
+    "late",
     "malformed",
     "unknown_node",
     "id_mismatch",
