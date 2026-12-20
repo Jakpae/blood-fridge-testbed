@@ -13,6 +13,20 @@ common/config.h에서 사이트, 냉장고, 게이트웨이와 NTP 주소를 실
 TLS 빌드에는 게이트웨이의 공개 CA 인증서 PEM 전체를 BFT_CA_PEM에 넣는다.
 여러 줄이면 줄바꿈을 \n으로 표기한 C 문자열을 쓴다. 인증서에 등록된 게이트웨이 주소를 사용한다.
 
+## 전력 노드 외기 온도 센서 선택
+
+`firmware/`에서 빌드 환경을 하나 고른다. 한 빌드는 센서 하나만 읽는다.
+
+| 센서 | 1883 빌드 | TLS 빌드 | 배선 |
+| --- | --- | --- | --- |
+| DS18B20 (기본) | `pio run -d power-node` | `pio run -d power-node -e tls` | 3V3, GND, GPIO25 DATA와 3V3 사이 4.7 kΩ 풀업 |
+| SHT31 (SEN0331) | `pio run -d power-node -e sht31` | `pio run -d power-node -e sht31-tls` | 3V3, GND, GPIO21 SDA, GPIO22 SCL |
+
+SEN0331은 [제조사 예제](https://wiki.dfrobot.com/sen0331/docs/21259)에 따라 기본 주소 `0x45`를 쓴다.
+`0x44`로 설정한 모듈은 [전력 노드 설정](power-node/README.md)의 주소 변경 절차를 따른다.
+I2C 무응답·시간 초과·CRC 오류는 해당 초의 `Ta`만 결측으로 처리하고 다음 초에 다시 측정한다.
+전력 측정과 MQTT 전송은 계속한다. 10초 동안 유효한 외기 온도가 없으면 `"Ta":null`을 보낸다.
+
 ## 동작
 
 - 부팅 시 mbedTLS 고정 벡터 검사를 실행한다. 설정이 비어 있거나 NVS 카운터를 저장하지 못하면 중지한다.
@@ -37,8 +51,10 @@ g++ -std=c++11 -Icommon tests/host.cpp -lmbedcrypto -o /tmp/bft-test
 /tmp/bft-test
 pio run -d env-node
 pio run -d power-node
+pio run -d power-node -e sht31
 ```
 
 tests/test_vector.py는 emulator/tests/test_envelope.py와 같은 0x00부터 0x1f까지의 공개 시험 키와 body로
 Python 표준 라이브러리 결과를 계산한다. tests/host.cpp는 실제 펌웨어의 본문 생성과 서명이 같은 태그를
 만드는지 확인하고 결측, UTC 경계, 대기열 만료와 덮어쓰기도 검사한다.
+가상 I2C 버스로 SHT31의 두 주소, 온도 변환, CRC 오류 구간의 `null`, 응답 누락과 복구도 검사한다.
