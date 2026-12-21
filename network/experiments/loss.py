@@ -5,6 +5,7 @@ import secrets
 import statistics
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -15,11 +16,12 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
+from detection.binning import MinuteBinner
 from detection.calibrate import load_artifact
 from detection.engine import StreamingDetector
 from detection.evaluate import evaluate
 from emulator._simlib import ATTACKS, DAY, FRIDGES
-from emulator.runner import TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
+from emulator.runner import INTRA_MODES, TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
 from emulator.scenario import AttackSpec, build_scenario
 from emulator.state import BootCounter
 from gateway.collector.integrity import verify
@@ -41,9 +43,12 @@ class Case:
     scenario: str
     target: str
     profile: NetemScenario
+    intra: str = "hold"
+    noise: float = 0.0
+    burst_ticks: int = 1
 
 
-def cases(mode, targets, rates):
+def cases(mode, targets, rates, intra="hold", noise=0.0, burst_ticks=(1,)):
     if mode == "edge":
         base = NetemScenario.load(PROFILES / "delay_freshness_edge.yaml")
         return [Case("B-06", "env_only", p) for p in (
@@ -56,7 +61,9 @@ def cases(mode, targets, rates):
             raise ValueError(f"손실률 {rate}% 프로파일 불일치")
         for target in targets:
             scenario = "B-07" if target == "both" else f"B-{RATES.index(rate):02}"
-            result.append(Case("B-09" if mode == "replay" else scenario, target, profile))
+            for ticks in burst_ticks:
+                result.append(Case("B-09" if mode == "replay" else scenario, target, profile,
+                                   intra, noise, ticks))
     return result
 
 
@@ -68,26 +75,50 @@ def trajectory(kind, seed):
 
 
 def keep_mask(seed, minutes, case):
-    # 채널마다 독립인 난수열을 같은 시드의 모든 손실률에서 공유한다.
-    draws = np.random.default_rng(seed).random((2, minutes, TICKS_PER_MIN))
-    keep = draws >= case.profile.loss_pct / 100
+    # 1틱 조건은 기존 독립 드롭 난수열을 그대로 사용한다.
+    shape = (2, minutes, TICKS_PER_MIN)
+    probability = case.profile.loss_pct / 100
+    if case.burst_ticks == 1:
+        keep = np.random.default_rng(seed).random(shape) >= probability
+    else:
+        keep = np.ones(shape, dtype=bool)
+        for channel in range(2):
+            rng = np.random.default_rng([seed, channel, case.burst_ticks])
+            drop_bursts(keep[channel].reshape(-1), case.burst_ticks, probability, rng)
     if case.target == "env_only":
         keep[1] = True
     return keep
 
 
-def ideal_trace(data, seed):
+def drop_bursts(keep, ticks, probability, rng):
+    """분 경계와 무관하게 N틱을 연속으로 지우고 구간 사이에 최소 한 틱을 남긴다."""
+    # 정수 묶음으로 인한 편향을 피하려고 소수 부분만큼의 확률로 한 묶음을 더 뺀다.
+    # 같은 난수와 시작점 순서를 쓰므로 높은 손실률은 낮은 손실률의 구간을 포함한다.
+    remaining = math.floor(len(keep) * probability / ticks + rng.random())
+    if not remaining:
+        return
+    for begin in rng.permutation(len(keep) - ticks + 1):
+        end = begin + ticks
+        if keep[max(0, begin - 1):end + 1].all():
+            keep[begin:end] = False
+            remaining -= 1
+            if not remaining:
+                return
+    raise ValueError("연속 손실 구간을 배치할 수 없습니다")
+
+
+def ideal_trace(data, seed, intra="hold", noise=0.0):
     """B-09는 순서와 지연이 일정하므로 원본의 검증 결과를 모든 부분열에서 공유한다."""
     keys = {f"lab01/fr01/{node}": secrets.token_bytes(32) for node in ("env", "pwr")}
     codes = np.empty((2, len(data), TICKS_PER_MIN), dtype=object)
-    values, last = [], {}
+    values, last = np.empty_like(codes), {}
     period = TELE_PERIOD_S * 1000
     with TemporaryDirectory() as tmp:
-        fridge = VirtualFridge("lab01", "fr01", data, keys, BootCounter(tmp), publish_gt=False, seed=seed)
+        fridge = VirtualFridge("lab01", "fr01", data, keys, BootCounter(tmp),
+                               publish_gt=False, seed=seed, intra=intra, noise=noise)
         for tick in range(fridge.n_ticks):
             ts = tick * period
             minute, slot = divmod(tick, TICKS_PER_MIN)
-            sample = {}
             for msg in fridge.tick(tick, ts):
                 code, body = verify(msg.topic, msg.payload, keys, last, now_ms=ts + period)
                 if code not in ("ok", "late"):
@@ -95,28 +126,39 @@ def ideal_trace(data, seed):
                 last[body["id"]] = body["boot"], body["seq"]
                 channel = 0 if msg.topic.endswith("/env/tele") else 1
                 codes[channel, minute, slot] = code
-                sample.update(body["v"])
-            if slot == 0:
-                values.append((sample["T"], sample["P"] / 100, sample["W"], sample["Ta"]))
-    return pd.DataFrame(values, columns=["T", "P", "W", "Ta"]), codes
+                values[channel, minute, slot] = body["v"]
+    return values, codes
 
 
-def replay_input(values, counts):
-    # emulator/runner.py VirtualFridge.tick의 네 입력은 한 분 내 6회 동일하다.
-    # 한 건이라도 남으면 평균이 원래 값이고, 전부 빠진 채널만 그 분에 결측이다.
-    frame = values.copy()
-    frame.loc[counts[0] == 0, ["T", "P"]] = np.nan
-    frame.loc[counts[1] == 0, ["W", "Ta"]] = np.nan
-    return frame
+def replay_input(values, usable):
+    """남은 메시지만 실제 탐지기의 UTC 분 집계기에 넣는다. 빈 분도 유지한다."""
+    bins = MinuteBinner()
+    bins.next_min = 0
+    for channel, node in enumerate(("env", "pwr")):
+        for minute, slot in zip(*np.nonzero(usable[channel])):
+            ts = int(minute) * MINUTE + int(slot) * TELE_PERIOD_S * 1000
+            bins.add(node, ts, values[channel, minute, slot])
+    rows = bins.close(values.shape[1] * MINUTE + bins.grace_ms)
+    return pd.DataFrame([row for _, row in rows], dtype=float)
 
 
-def score(artifact, data, frame, start):
+def score(artifact, data, frame, start, prefixes=None):
     """detection replay와 같은 엔진에 연속된 분을 넣고 경보 이벤트까지 평가한다."""
     engine = StreamingDetector(artifact)
     gt = data[["T_true", "attack"]].copy()
     gt["ts"] = start + np.arange(len(gt)) * MINUTE
     estimates, alarms = [], []
-    for i, values in enumerate(frame.itertuples(index=False)):
+    # 첫 239분의 실제 입력이 같을 때만 상태를 이어 쓰고 경계 직전 분부터 다시 계산한다.
+    split = WARMUP - 1
+    key = frame.iloc[:split].to_numpy().tobytes() if prefixes is not None else None
+    first = 0
+    if prefixes is not None and key in prefixes:
+        state, estimates, alarms = deepcopy(prefixes[key])
+        engine.load_state(state)
+        first = split
+    for i, values in enumerate(frame.iloc[first:].itertuples(index=False), first):
+        if prefixes is not None and i == split and key not in prefixes:
+            prefixes[key] = deepcopy((engine.state_dict(), estimates, alarms))
         ts = start + i * MINUTE
         res = engine.process(ts, values.T, values.P, values.W, values.Ta)
         if res is None:
@@ -141,7 +183,10 @@ def score(artifact, data, frame, start):
 def label(case, kind, seed, trial):
     p = case.profile
     truth = ATTACKS[kind][2] if kind != "none" else None
-    return {"scenario_id": case.scenario, "loss_pct": p.loss_pct, "delay_ms": p.delay_ms,
+    return {"intra": case.intra, "noise": case.noise,
+            "loss_model": ("iid" if case.burst_ticks == 1 else "burst") if case.scenario == "B-09" else "netem",
+            "burst_ticks": case.burst_ticks if case.scenario == "B-09" else None,
+            "scenario_id": case.scenario, "loss_pct": p.loss_pct, "delay_ms": p.delay_ms,
             "jitter_ms": p.jitter_ms, "impair_target": case.target, "cps_attack": kind,
             "fridge_id": "fr01", "trial": trial, "seed": seed, "sensors_true": "T+P" if truth == "TP" else truth}
 
@@ -151,19 +196,23 @@ def model(path):
     return load_artifact(path)
 
 
-def replay_group(task):
+def replay_group(task, prefixes=None):
     path, kind, seed, trial, profiles = task
     data = trajectory(kind, seed)
-    values, codes = ideal_trace(data, seed)
+    values, codes = ideal_trace(data, seed, profiles[0].intra, profiles[0].noise)
     rows, cache = [], {}
     with threadpool_limits(limits=1):
         for case in profiles:
             keep = keep_mask(seed, len(data), case)
-            counts = (keep & (codes == "ok")).sum(axis=2)
-            # 동일 에피소드에서 결측 분이 완전히 같을 때만 탐지 계산을 재사용한다.
-            key = (counts == 0).tobytes()
+            usable = keep & (codes == "ok")
+            counts = usable.sum(axis=2)
+            if case.intra == "hold":
+                # 같은 값의 중복 덧셈으로 생기는 반올림 차이를 피하고 이전 대조군과 맞춘다.
+                usable &= usable.cumsum(axis=2) == 1
+            frame = replay_input(values, usable)
+            key = frame.to_numpy().tobytes()
             if key not in cache:
-                cache[key] = score(model(path), data, replay_input(values, counts), 0)
+                cache[key] = score(model(path), data, frame, 0, prefixes)
             expected = len(data) * TICKS_PER_MIN
             received = codes[keep]
             late, stale = (int((received == code).sum()) for code in ("late", "stale"))
@@ -178,8 +227,15 @@ def replay_group(task):
     return rows
 
 
+def replay_trial(tasks):
+    # 같은 시드와 모델 안에서만 예열 상태를 공유한다.
+    prefixes = {}
+    return [row for task in tasks for row in replay_group(task, prefixes)]
+
+
 def summarize(rows, *, by_kind=False):
     keys = ("mode", "scenario_id", "view", "impair_target", "loss_pct", "delay_ms", "jitter_ms")
+    keys += ("intra", "noise", "loss_model", "burst_ticks")
     if by_kind:
         keys += ("cps_attack",)
     groups = defaultdict(list)
@@ -199,7 +255,7 @@ def summarize(rows, *, by_kind=False):
 
 
 def run(args, artifact):
-    profiles = cases(args.mode, args.targets, args.rates)
+    profiles = cases(args.mode, args.targets, args.rates, args.intra, args.noise, args.burst_ticks)
     tasks = [(artifact, kind, args.seed + i, i + 1, profiles)
              for i in range(args.trials) for kind in args.kinds]
     args.output.mkdir(parents=True, exist_ok=False)
@@ -210,12 +266,13 @@ def run(args, artifact):
         rows.extend(batch)
 
     if args.mode == "replay":
+        trials = [tasks[i:i + len(args.kinds)] for i in range(0, len(tasks), len(args.kinds))]
         if args.jobs == 1:
-            for task in tasks:
-                save(replay_group(task))
+            for trial in trials:
+                save(replay_trial(trial))
         else:
             with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-                for batch in pool.map(replay_group, tasks):
+                for batch in pool.map(replay_trial, trials):
                     save(batch)
     else:
         from .live_loss import live_group
@@ -232,6 +289,10 @@ def main(argv):
     cli.add_argument("--output", required=True, type=Path)
     cli.add_argument("--artifact", type=Path, help="직접 학습한 fr01 모델")
     cli.add_argument("--mode", choices=("replay", "live", "edge"), default="replay")
+    cli.add_argument("--intra", choices=INTRA_MODES, default="hold")
+    cli.add_argument("--noise", type=float, help="interp 잡음 배율 (기본 1)")
+    cli.add_argument("--burst-ticks", type=int, nargs="+", default=[1],
+                     help="B-09 손실 길이. 1은 독립 손실, 2 이상은 연속 손실")
     cli.add_argument("--trials", type=int, default=30)
     cli.add_argument("--seed", type=int, default=2026)
     cli.add_argument("--jobs", type=int, default=1)
@@ -240,9 +301,17 @@ def main(argv):
     cli.add_argument("--kinds", nargs="+", choices=(*CORE, "none", "spike", "drift", "defrost_freeze"),
                      default=CORE)
     args = cli.parse_args(argv)
+    if args.noise is None:
+        args.noise = 1.0 if args.intra == "interp" else 0.0
+    if not math.isfinite(args.noise) or args.noise < 0 or (args.intra == "hold" and args.noise):
+        cli.error("잡음 배율은 유한한 음이 아닌 수이며 hold에서는 0이어야 합니다")
+    if args.mode != "replay" and (args.intra != "hold" or args.burst_ticks != [1]):
+        cli.error("보간과 연속 드롭은 B-09 replay에서만 지원합니다")
+    if min(args.burst_ticks) < 1 or max(args.burst_ticks) >= (WARMUP + DURATION) * TICKS_PER_MIN:
+        cli.error("손실 길이는 1틱 이상, 실험 전체 길이 미만이어야 합니다")
     if min(args.jobs, args.trials) < 1 or args.seed < 0:
         cli.error("반복·병렬 수는 양수, 시드는 0 이상이어야 합니다")
-    if any(len(v) != len(set(v)) for v in (args.kinds, args.rates, args.targets)):
+    if any(len(v) != len(set(v)) for v in (args.kinds, args.rates, args.targets, args.burst_ticks)):
         cli.error("같은 조건을 중복 지정할 수 없습니다")
     if args.output.exists():
         cli.error("새 출력 디렉터리를 지정하세요")
