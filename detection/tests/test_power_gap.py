@@ -59,7 +59,7 @@ def test_cooling_hidden_by_power_gap_is_not_an_alarm(art):
 
 @pytest.mark.parametrize("kind", ["defrost_replay", "compoff_replay"])
 def test_blocking_some_power_messages_does_not_hide_attack(art, kind):
-    """power_lost(연속 5분)가 울리지 않게 10분마다 4분씩 전력을 막아도 온도·압력 동시 위조를 잡는다."""
+    """power_lost(연속 5분, 또는 최근 30분의 절반)가 울리지 않게 10분마다 4분씩 전력을 막아도 온도·압력 동시 위조를 잡는다."""
     df = episode(kind)
     minute = np.arange(len(df))
     hits = [i for i, _ in starts(run(art, df, (minute >= PRE) & (minute % 10 < 4)))]
