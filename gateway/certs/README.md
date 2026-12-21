@@ -36,11 +36,12 @@ docker compose up -d --build
 ## 매월 점검
 
 ```sh
-sh certs/make_certs.sh check
+docker compose run --rm cert-init sh /certs/make_certs.sh check
 ```
 
-호스트에서 직접 실행하는 셸은 Compose의 `.env`를 읽지 않는다. 격리망에서는 실제 주소를 넣어
-`BIND_IP=10.42.0.1 sh certs/make_certs.sh check`처럼 실행한다. 생략하면 127.0.0.1을 검사한다.
+격리망 주소를 변경한 뒤에도 `docker compose run --rm cert-init sh /certs/make_certs.sh check`로 점검한다.
+`cert-init`은 Compose가 전달한 `BIND_IP`를 사용하고 컨테이너 안에서 root로 서버 키를 읽는다.
+호스트의 `server.key` 권한은 `600`으로 유지한다.
 인증서에서 해당 IP를 검증할 수 없으면 기동은 계속되지만 그 IP로 연결하는 노드의 TLS 검증이
 실패할 수 있다. 주소를 확인하고 아래 절차로 갱신한다. 서버 키와 인증서의 공개키가 다르면
 기동이 중단되므로 같은 백업에서 올바른 한 쌍을 복원하거나 갱신한다.
@@ -58,7 +59,7 @@ CA 개인키를 원래 `certs/private/ca.key`에 복원하고, 현재 인증서�
 ```sh
 docker compose stop broker
 docker compose run --rm cert-init sh /certs/make_certs.sh renew
-sh certs/make_certs.sh check
+docker compose run --rm cert-init sh /certs/make_certs.sh check
 docker compose up -d --force-recreate broker
 docker compose logs --tail 30 broker
 ```
