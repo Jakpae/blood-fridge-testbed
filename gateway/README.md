@@ -68,36 +68,71 @@ buckets는 재실행 시 저장한 권한 ID, 활성 상태, 값, 버킷별 권�
 
 ## 네트워크 설정
 
-기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
-격리망 IPv4 주소로 지정하고 NTP_NET과 방화벽 허용 범위를 확인한다.
-외부 노드의 MQTT 연결은 8883/TLS와 certs/generated/ca.crt를 사용한다.
-1883은 격리망 평문 실험과 내부 수집용이다. 브로커가 처음 시작될 때 실험용 CA와
+기본 구성에서는 `BIND_IP`를 바꿔도 호스트의 평문 MQTT 포트는 항상 `127.0.0.1:1883`이다.
+같은 호스트의 에뮬레이터와 탐지기는 기존처럼 이 주소로 연결한다. 격리망에서는 최초 기동 전에
+gateway/.env의 `BIND_IP`를 게이트웨이의 격리망 IPv4 주소로 지정하고 NTP_NET과 방화벽을 확인한다.
+주소를 지정하지 않으면 `BIND_IP`도 `127.0.0.1`이다.
+
+| 적용 파일 | 호스트의 1883 | 호스트의 8883 | Compose 내부 수집 |
+| --- | --- | --- | --- |
+| `compose.yaml` | 127.0.0.1 | BIND_IP | broker:1883 |
+| 기본 + `compose.plain.yaml` (EXP-C) | BIND_IP | BIND_IP | broker:1883 |
+| 기본 + `compose.tls.yaml` | 닫힘 | BIND_IP | broker:8883 (TLS) |
+
+두 추가 파일은 [`!override`를 지원하는 Compose](https://docs.docker.com/reference/compose-file/merge/#replace-value)에서
+하나씩만 적용한다. 기존 배포는 새 설정으로 `docker compose up -d --build`를 실행해 포트 매핑을 갱신한다.
+외부 노드는 8883/TLS와 certs/generated/ca.crt를 사용한다. 브로커가 처음 시작될 때 실험용 CA와
 서버 인증서를 만든다. IP를 변경하면 브로커를 중지하고 새 BIND_IP를 환경에 넣어
 `sh certs/make_certs.sh`를 실행한 뒤 다시 기동한다. 개인키는 공유하지 않는다.
 
 ### 격리망에서 8883만 열기
 
-기본 Compose는 두 포트를 유지한다. 운영 시에는 [`!override`를 지원하는 Compose](https://docs.docker.com/reference/compose-file/merge/#replace-value)
-에서 다음 환경을 지정한 뒤 시작한다. 이후 재생성할 때도 같은 설정을 유지한다.
+브로커 내부의 평문 리스너도 끄려면 다음 설정을 사용한다. 재생성할 때도 같은 설정을 유지한다.
+예시의 10.42.0.1은 실제 BIND_IP로 바꾼다.
 
 ```sh
 export COMPOSE_FILE=compose.yaml:compose.tls.yaml
 export MQTT_CA=certs/generated/ca.crt
+export MQTT_HOST=10.42.0.1
 docker compose config --quiet
 docker compose up -d --build
 docker compose ps broker
 LIVE=1 python -m pytest -q tests
 ```
 
-Windows PowerShell에서는 `$env:COMPOSE_FILE='compose.yaml;compose.tls.yaml'`과
-`$env:MQTT_CA='certs/generated/ca.crt'`를 설정한다. 새 셸에서도 설정하거나 두 값을
-gateway/.env에 기록한다. 호스트 도구의 MQTT_CA는 공개 CA 경로다. 별도 클라이언트도
+Windows PowerShell에서는 `$env:COMPOSE_FILE='compose.yaml;compose.tls.yaml'`,
+`$env:MQTT_CA='certs/generated/ca.crt'`, `$env:MQTT_HOST='10.42.0.1'`을 설정한다.
+호스트 도구의 MQTT_CA는 공개 CA 경로다. 별도 클라이언트도
 8883과 이 CA를 사용하고 인증서에 포함된 이름 또는 IP로 접속해야 한다.
 
 추가 설정은 1883 호스트 매핑을 제거하고 브로커 내부에서도 1883을 열지 않는다.
 수집기는 전용 볼륨에 복사된 공개 CA로 broker를 검증한다. TLS 연결에 실패하면 평문으로
 재시도하지 않는다. LIVE 검사는 내부·외부 1883 연결 거부와 8883 ACL, 표본 저장을 확인한다.
-EXP-C에서 평문을 비교할 때는 두 환경 설정을 해제하고 기본 Compose로 다시 기동한다.
+
+### EXP-C에서만 격리망 평문 열기
+
+격리된 실험망에서만 사용한다. 평문에서는 MQTT 비밀번호가 노출될 수 있으므로 실험 전용 계정을 쓴다.
+먼저 `BIND_IP`가 해당 인터페이스 주소인지 확인한다. TLS 전용 설정을 사용했다면 셸과 .env에서
+`COMPOSE_FILE`, `MQTT_CA`, `MQTT_HOST`를 해제한다. 아래 명령은 추가 파일을 명시해 실행한다.
+
+```sh
+docker compose -f compose.yaml -f compose.plain.yaml config --quiet
+docker compose -f compose.yaml -f compose.plain.yaml up -d --build
+docker compose -f compose.yaml -f compose.plain.yaml port broker 1883
+```
+
+출력이 `10.42.0.1:1883`처럼 지정한 격리망 주소인지 확인한 뒤 같은 주소의 1883과 8883을 비교한다.
+호스트 발행기에서 평문을 시험할 때도 `MQTT_HOST`를 이 주소로 설정한다. 실험 후에는 해당 변수를
+해제하고 다음 명령으로 기본 구성을 다시 적용한다. 셸을 닫아도 이미 열린 포트는 그대로 남는다.
+
+```sh
+docker compose -f compose.yaml up -d
+docker compose -f compose.yaml port broker 1883
+```
+
+`127.0.0.1:1883`으로 돌아왔는지 확인한다. TLS 전용으로 운영하던 환경은 위의 TLS 전용 절차로 복귀한다.
+
+### 시간 동기화
 
 chrony는 UDP 123에서 호스트 시계를 로컬 기준(stratum 10)으로 제공한다.
 -x 옵션으로 호스트 시계를 수정하지 않는다. 호스트 시각을 먼저 확인한 다음
@@ -193,8 +228,9 @@ LIVE=1 python -m pytest -q
 ```
 
 PowerShell에서는 `$env:LIVE='1'` 설정 후 `python -m pytest -q`를 실행한다.
-브로커와 DB 및 수집기가 준비된 후 실행한다. BIND_IP를 변경한 경우 호스트의
-MQTT_HOST도 같은 값으로 설정한다. 발행기는 10초 간격으로 env 표본 3건을 보낸다.
+브로커와 DB 및 수집기가 준비된 후 실행한다. 기본 구성에서는 BIND_IP를 바꿔도 호스트 발행기의
+MQTT_HOST는 127.0.0.1로 둔다. ACL 시험은 8883에 BIND_IP를 사용한다.
+발행기는 10초 간격으로 env 표본 3건을 보낸다.
 통합 테스트는 양쪽 포트에서 det의 구독·발행 권한을 확인하고 새 env 표본을
 발행해 같은 밀리초의 온도를 DB에서 조회한다. UDP 123의 NTP 응답과 시각도 검사한다. 테스트용 boot는 state/test_boot_{fridge}에
 보존된다. 동일 ID의 에뮬레이터와 카운터가 충돌하지 않도록 별도 실험 환경에서 실행한다.

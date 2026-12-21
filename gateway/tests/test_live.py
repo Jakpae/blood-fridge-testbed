@@ -25,7 +25,7 @@ def test_acl(port, fridge):
         client.tls_set(MQTT_CA or "certs/generated/ca.crt")
     client.on_subscribe = lambda c, u, mid, codes, p: replies.put([r.value for r in codes])
     client.on_publish = lambda c, u, mid, code, p: replies.put(code.value)
-    client.connect(HOST, port)
+    client.connect(os.getenv("BIND_IP", HOST) if port == 8883 else HOST, port)
     client.loop_start()
     try:
         base = f"bft/v1/{SITE}/{fridge}/"
