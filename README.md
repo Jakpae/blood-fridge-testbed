@@ -20,7 +20,7 @@
 - 게이트웨이 compose의 서비스는 `broker`, `collector`, `influx`, `chrony`다(#22에서 bucket 초기화 `buckets` 추가). 탐지 엔진과 대시보드는 따로 실행한다.
 - 측정값(`tele`)과 탐지 결과(`det/est`, `det/alarm`)는 노드별 HMAC-SHA256으로 서명한다. 온라인 상태(`status`, 접속이 끊길 때의 LWT 포함)는 서명하지 않는 참고용이다.
 - 수신 측은 서명, 재전송(`boot`·`seq`), 신선도를 검사한다.
-- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.4)에 있다.
+- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.5)에 있다.
 
 ## 진행 현황
 
