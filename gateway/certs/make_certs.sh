@@ -6,6 +6,13 @@ fail() { echo "$1" >&2; exit 1; }
 
 check_certs() {
   openssl verify -purpose sslserver -CAfile generated/ca.crt generated/server.crt
+  cert_pub=$(openssl x509 -in generated/server.crt -noout -pubkey)
+  key_pub=$(openssl pkey -in generated/server.key -passin pass: -pubout) ||
+    fail "서버 개인키를 읽을 수 없습니다."
+  [ "$cert_pub" = "$key_pub" ] || fail "서버 인증서와 개인키가 일치하지 않습니다."
+  if ! openssl verify -CAfile generated/ca.crt -verify_ip "${BIND_IP:-127.0.0.1}" generated/server.crt >/dev/null 2>&1; then
+    echo "경고: 서버 인증서에서 BIND_IP=${BIND_IP:-127.0.0.1} 검증에 실패했습니다. 주소를 확인하고 인증서를 갱신하세요." >&2
+  fi
   for cert in generated/ca.crt generated/server.crt; do
     openssl x509 -in "$cert" -noout -enddate
     openssl x509 -in "$cert" -noout -checkend 2592000 ||
