@@ -127,8 +127,8 @@ def test_stalled_node_does_not_block_forever(art, tmp_path):
     for m in pwr[60:]:
         svc.on_message(*m)
     est = _est(out)
-    # pwr 마지막 ts(19:50) - grace 15초 → 0~18분이 닫힌다
-    assert len(est) == 19
+    # env가 오지 않는 분은 grace를 다 기다린다: pwr 마지막 ts(19:50) - 90초 → 0~17분이 닫힌다
+    assert len(est) == 18
     assert "T_rep" in est[0] and all("T_rep" not in e for e in est[1:])
     assert svc.binner.late == 0
 
@@ -220,7 +220,7 @@ def test_wall_finish_does_not_publish_unfinished_minute(art, tmp_path):
 
 
 def test_wall_finish_after_grace_publishes_minute(art, tmp_path):
-    """같은 표본이라도 다음 분 15초(grace)가 지난 뒤에 끝내면 그 분을 정상 마감한다."""
+    """표본이 덜 온 분은 끝난 뒤 90초(grace)가 지나야 마감한다. 그때는 발행 시각으로 서명해 stale이 되지 않는다 (#154)."""
     ks, tele = _messages(tmp_path, n_min=2)
     clock = {"now": T0}
     out = []
@@ -229,9 +229,11 @@ def test_wall_finish_after_grace_publishes_minute(art, tmp_path):
         if _ts(m[1]) < T0 + 60_000 + 30_000:
             clock["now"] = _ts(m[1]) + 1_000
             svc.on_message(*m)
-    clock["now"] = T0 + 120_000 + 15_000
+    clock["now"] = T0 + 120_000 + 89_000
+    svc.finish()
+    assert [_ts(p) for t, p in out if t.endswith("/det/est")] == [T0 + 60_000]
+    clock["now"] = T0 + 120_000 + 90_000
     svc.finish()
     est = [p for t, p in out if t.endswith("/det/est")]
-    assert [_ts(p) for p in est] == [T0 + 60_000, T0 + 120_000]
-    assert set(_det_verdicts(ks, out, clock["now"])) <= {"ok", "stale"}   # 0분 est는 늦게 검증하면 stale일 수 있음
-    assert "future" not in _det_verdicts(ks, out, clock["now"])
+    assert [_ts(p) for p in est] == [T0 + 60_000, clock["now"]]
+    assert _det_verdicts(ks, out[-1:], clock["now"]) == ["ok"]

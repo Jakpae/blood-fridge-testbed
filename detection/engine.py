@@ -18,7 +18,7 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
    그 분의 운전 상태를 '모름'으로 둔다. 직전 상태를 사실로 보면 두절 중의 냉각 가동을 놓쳐 오경보가 난다.
    - thermal: 두절 내내 냉각한 경우와 내내 정지한 경우의 예측 사이를 가능한 범위로 본다. 범위 안이면 판단을 보류하고
      (NaN, CUSUM 유지) 벗어나면 벗어난 만큼만 잔차로 쓴다. 검사를 끄지 않으므로 전력 메시지를 드문드문 막는 것으로는
-     탐지를 피하기 어렵다. 전력을 완전히 막으면 이 검사는 힘을 잃고, 그 상황은 PowerWatch(power_lost)가 알린다.
+     탐지를 피하기 어렵다. 전력을 완전히 막으면 이 검사는 힘을 잃고, 그 상황은 ChannelWatch(power_lost)가 알린다.
    - switch: 두절과 맞닿은 전환은 실제 전환 시각을 모르므로 쓰지 않는다.
 """
 from __future__ import annotations
@@ -396,42 +396,44 @@ class StreamingDetector:
 
 
 POWER_LOST_MIN = 5   # 전력값(W)이 이 분 수만큼 연속으로 없으면 power_lost 경보 (#82)
+ENV_LOST_MIN = 5     # 표시 온도(T)가 이 분 수만큼 연속으로 없으면 env_lost 경보 (#154)
 POWER_LOST_WINDOW = 30   # 최근 이 분 수 가운데
 POWER_LOST_IN_WINDOW = 15   # 이만큼 없으면, 이어지지 않아도 power_lost 경보 (#136)
 
 
-class PowerWatch:
-    """전력 채널 두절 감시 (#82). 위변조 경보와 따로 동작한다.
+class ChannelWatch:
+    """채널 두절 감시. 전력(power_lost, #82)과 온도(env_lost, #154)에 하나씩 쓴다. 위변조 경보와 따로 동작한다.
 
     엔진은 W가 빠진 분의 운전 상태를 모르는 것으로 두므로, 전력이 끊길수록 위변조 검사가 약해진다.
     전력 채널이 독립 증거라는 전제가 깨진 상태이므로 따로 알린다.
+    온도가 끊기면 비교할 보고값이 없어 위변조 검사가 멈춘다. 메시지를 늦추기만 해도 생기는 상태라 역시 따로 알린다.
 
+    아래에서 '없다'는 그 채널의 값(W 또는 T)이 1분 구간에 하나도 없다는 뜻이다.
     - 시작: limit_min분 연속으로 없거나, 최근 30분 중 15분 이상 없을 때. 뒤의 조건은 4분 끊고 1분 통과시키는
       식으로 연속 조건만 피하는 방해를 잡는다 (#136).
-    - 끝: 전력이 들어온 분에서, 최근 30분 중 없는 분이 15분보다 적거나 limit_min분 연속으로 들어왔을 때.
+    - 끝: 값이 들어온 분에서, 최근 30분 중 없는 분이 15분보다 적거나 limit_min분 연속으로 들어왔을 때.
 
     step()은 경보 상태가 바뀔 때 "start" 또는 "end"를 돌려준다."""
 
-    MODULE = "power_lost"
-
-    def __init__(self, limit_min: int = POWER_LOST_MIN):
+    def __init__(self, limit_min: int = POWER_LOST_MIN, module: str = "power_lost"):
         if limit_min < 1:
-            raise ValueError("power_lost 기준은 1분 이상이어야 한다")
+            raise ValueError(f"{module} 기준은 1분 이상이어야 한다")
+        self.module = module
         self.limit = int(limit_min)
         self.limit_window = max(POWER_LOST_IN_WINDOW, self.limit)   # 연속 기준보다 먼저 울리지 않게 한다
-        self.run = 0             # 연속으로 W가 없던 분 수
-        self.ok_run = 0          # 연속으로 W가 있던 분 수
-        self.recent = deque(maxlen=POWER_LOST_WINDOW)   # 최근 분: W가 없으면 bin_ts, 있으면 None
+        self.run = 0             # 연속으로 값이 없던 분 수
+        self.ok_run = 0          # 연속으로 값이 있던 분 수
+        self.recent = deque(maxlen=POWER_LOST_WINDOW)   # 최근 분: 값이 없으면 bin_ts, 있으면 None
         self.onset_ts = None     # 이번 두절이 시작된 분 (bin_ts)
         self.active = False
 
-    def step(self, bin_ts: int, has_w: bool, outage: bool = False) -> str | None:
+    def step(self, bin_ts: int, has_value: bool, outage: bool = False) -> str | None:
         """outage=True: 탐지기가 꺼져 있던 공백을 메운 분. 두절로 세지도, 끊긴 상태를 풀지도 않는다."""
         if outage:
             return None
-        self.recent.append(None if has_w else int(bin_ts))
+        self.recent.append(None if has_value else int(bin_ts))
         lost = [ts for ts in self.recent if ts is not None]
-        if has_w:
+        if has_value:
             self.run = 0
             self.ok_run += 1
             if not self.active:
@@ -456,7 +458,7 @@ class PowerWatch:
         return None
 
     def event(self, kind: str, T_rep=None, T_est=None) -> dict:
-        ev = {"event": kind, "module": self.MODULE, "sensors": "?", "onset_ts": self.onset_ts,
+        ev = {"event": kind, "module": self.module, "sensors": "?", "onset_ts": self.onset_ts,
               "T_rep": T_rep, "T_est": T_est}
         if kind == "end":
             self.onset_ts = None
@@ -475,3 +477,6 @@ class PowerWatch:
         self.ok_run = int(st.get("ok_run", 0))
         self.recent.clear()
         self.recent.extend(None if x is None else int(x) for x in st.get("recent", ()))
+
+
+PowerWatch = ChannelWatch   # #154 이전 이름. 기본값이 전력 채널이라 그대로 쓸 수 있다 (network/experiments)

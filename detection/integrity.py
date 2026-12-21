@@ -5,7 +5,7 @@
 
     verify(topic, payload, keys, last, *, now_ms=None, clock="wall") -> (code, body | None)
     호출하는 쪽이 code가 "ok" 또는 "late"일 때 last[id] = (boot, seq)를 갱신한다 (v1.2).
-    "late"는 30 s~3600 s 늦게 도착한 tele로, 수용하지만 실시간 모델에는 넣지 않는다.
+    "late"는 30 s~3600 s 늦게 도착한 tele로, 수용한다. 자기 1분 구간이 닫히기 전에 왔으면 실시간 모델에도 넣는다 (v1.5).
 """
 from __future__ import annotations
 
