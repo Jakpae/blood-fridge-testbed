@@ -726,7 +726,7 @@ def test_coalesces_repeated_starts_via_disk_queue_without_false_delayed_label(tm
     assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=1, ts=t0), now_ms=t0) == "sent"
     assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", event="end", seq=2, ts=t0 + 60_000), now_ms=t0 + 60_000) == "ignored_non_start"
     assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=3, ts=t0 + 120_000), now_ms=t0 + 120_000) == "coalesced"
-    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=4, ts=t0 + 600_000), now_ms=t0 + 600_000) == "coalesced"
+    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=4, ts=t0 + 599_000), now_ms=t0 + 599_000) == "coalesced"
 
     # 다른 module(power_lost) 및 다른 냉장고(fr02)는 즉시 독립 발송
     assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="power_lost", seq=5, ts=t0 + 180_000), now_ms=t0 + 180_000) == "sent"
@@ -942,3 +942,161 @@ def test_coalesce_disabled_when_setting_is_zero():
     assert notifier.handle_mqtt(topic, _signed_custom_alarm(module="thermal", seq=1, ts=NOW_MS), now_ms=NOW_MS) == "sent"
     assert notifier.handle_mqtt(topic, _signed_custom_alarm(module="thermal", seq=2, ts=NOW_MS + 120_000), now_ms=NOW_MS + 120_000) == "sent"
     assert len(sent_mail) == 2
+
+
+def test_queue_overflow_preserves_first_alarm_and_drops_summary_then_repeats(tmp_path, monkeypatch):
+    """#109: 대기열 한도 초과 시 첫 경보와 _in_flight는 남기고 요약→중간 반복 순으로 버린다."""
+    import dashboard.notifier as notifier_mod
+
+    monkeypatch.setattr(notifier_mod, "MAX_QUEUE_ITEMS", 3)
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01,fr02",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "BFT_KEY_LAB01_FR02_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(
+        cfg,
+        email_sender=lambda c, subj, txt: (_ for _ in ()).throw(OSError("smtp down")),
+    )
+    t0 = NOW_MS
+    t_fr1 = "bft/v1/lab01/fr01/det/alarm"
+    t_fr2 = "bft/v1/lab01/fr02/det/alarm"
+
+    # 1) fr01/thermal 첫 경보 (seq=1)
+    assert notifier.handle_mqtt(t_fr1, _signed_custom_alarm(module="thermal", seq=1, ts=t0), now_ms=t0) == "send_failed"
+    # 2) fr01/thermal 반복 (seq=2) → summary 적재
+    assert notifier.handle_mqtt(t_fr1, _signed_custom_alarm(module="thermal", seq=2, ts=t0 + 60_000), now_ms=t0 + 60_000) == "coalesced"
+    # 3) fr01/power_lost 첫 경보 (seq=3) → 3건(한도 도달)
+    assert notifier.handle_mqtt(t_fr1, _signed_custom_alarm(module="power_lost", seq=3, ts=t0 + 90_000), now_ms=t0 + 90_000) == "send_failed"
+    assert notifier.pending_retries() == 3
+
+    # 4) fr01/thermal 다음 창 반복 경보(seq=4) → 4건째 추가 시 summary가 먼저 버려져야 함
+    assert notifier.handle_mqtt(t_fr1, _signed_custom_alarm(module="thermal", seq=4, ts=t0 + 700_000), now_ms=t0 + 700_000) == "send_failed"
+    kinds = [(it["id"], it["module"], it["kind"], it["seq"]) for it in notifier._queue]
+    assert len(kinds) == 3
+    assert ("lab01/fr01/det", "thermal", "summary", 1) not in kinds
+    assert ("lab01/fr01/det", "thermal", "alarm", 1) in kinds
+    assert ("lab01/fr01/det", "power_lost", "alarm", 3) in kinds
+
+    # 5) fr02/thermal 첫 경보(seq=1) 추가 → 중간 반복(seq=4)이 버려지고 첫 경보 3개가 모두 남는다.
+    assert notifier.handle_mqtt(t_fr2, _signed_custom_alarm(node_id="lab01/fr02/det", module="thermal", seq=1, ts=t0 + 720_000), now_ms=t0 + 720_000) == "send_failed"
+    kinds2 = {(it["id"], it["module"], it["seq"]) for it in notifier._queue}
+    assert kinds2 == {
+        ("lab01/fr01/det", "thermal", 1),
+        ("lab01/fr01/det", "power_lost", 3),
+        ("lab01/fr02/det", "thermal", 1),
+    }
+    assert notifier._dropped["email"] == 2
+
+    # 전송 중(_in_flight) 항목은 한도 초과 시에도 절대 버려지지 않는다.
+    all_keys = {notifier_mod._item_key(it) for it in notifier._queue}
+    kept, dropped = notifier_mod._trim_queue(
+        notifier._queue + [{
+            "id": "lab01/fr02/det", "boot": 1, "seq": 9, "ts": t0 + 800_000,
+            "channel": "email", "kind": "summary", "module": "thermal",
+            "subject": "s", "text": "t", "attempts": 0, "created_ms": t0 + 800_000, "next_retry_ms": t0 + 800_000,
+        }],
+        in_flight=all_keys,
+        max_items=3,
+    )
+    assert len(kept) == 3
+    assert len(dropped) == 1 and dropped[0]["seq"] == 9
+
+
+def test_queue_overflow_on_restart_load_and_recovery_notice(tmp_path, monkeypatch):
+    """#109: 재시작 로드 때도 동일 규칙으로 첫 경보를 남기고, 복구 시 '장애 중 N건 생략'을 1회 알린다."""
+    import dashboard.notifier as notifier_mod
+
+    monkeypatch.setattr(notifier_mod, "MAX_QUEUE_ITEMS", 2)
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    state_file = tmp_path / "alarm_state.json"
+    raw_items = [
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 1, "ts": NOW_MS, "channel": "email",
+         "kind": "alarm", "module": "thermal", "subject": "first", "text": "first",
+         "attempts": 1, "created_ms": NOW_MS, "next_retry_ms": NOW_MS},
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 1, "ts": NOW_MS + 600_000, "channel": "email",
+         "kind": "summary", "module": "thermal", "subject": "sum", "text": "sum",
+         "attempts": 0, "created_ms": NOW_MS + 600_000, "next_retry_ms": NOW_MS},
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 2, "ts": NOW_MS + 700_000, "channel": "email",
+         "kind": "alarm", "module": "thermal", "subject": "rep", "text": "rep",
+         "attempts": 1, "created_ms": NOW_MS + 700_000, "next_retry_ms": NOW_MS},
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 3, "ts": NOW_MS + 800_000, "channel": "email",
+         "kind": "alarm", "module": "power_lost", "subject": "pl", "text": "pl",
+         "attempts": 1, "created_ms": NOW_MS + 800_000, "next_retry_ms": NOW_MS},
+    ]
+    queue_file.write_text(json.dumps(raw_items), encoding="utf-8")
+
+    env = {
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    }
+    sent_mail = []
+    mail_ok = {"ready": False}
+
+    def mail_sender(c, subj, txt):
+        if not mail_ok["ready"]:
+            raise OSError("still down")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(load_config(env), email_sender=mail_sender)
+    # 요약과 중간 반복(seq=2)이 버려지고 두 첫 경보(seq=1 thermal, seq=3 power_lost)가 남아야 한다.
+    assert {(it["module"], it["seq"]) for it in notifier._queue} == {("thermal", 1), ("power_lost", 3)}
+    assert notifier._dropped == {"email": 2}
+    dropped_file = tmp_path / "alarm_retry_queue.dropped.json"
+    assert dropped_file.exists()
+
+    # 재시작 뒤에도 생략 건수가 유지된다.
+    notifier2 = AlarmNotifier(load_config(env), email_sender=mail_sender)
+    assert notifier2._dropped == {"email": 2}
+
+    # 복구 시 대기 중인 첫 경보 2건 + "장애 중 2건 생략" 안내 1건이 발송되고, 재호출 시 중복 없음
+    mail_ok["ready"] = True
+    res = notifier2.process_retry_queue(now_ms=NOW_MS + 900_000)
+    assert res["sent"] == 2
+    assert len(sent_mail) == 3
+    assert any("장애 중 2건 생략" in subj for subj, _ in sent_mail)
+    assert not dropped_file.exists()
+    assert notifier2.process_retry_queue(now_ms=NOW_MS + 910_000) == {"sent": 0, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 3
+
+
+def test_coalesce_boundary_exact_window_end_starts_new_window(tmp_path):
+    """반복 묶기 창 판정이 < (미만)이므로 창 끝 정각에 온 start는 새 창으로 시작한다."""
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(cfg, email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)))
+    t0 = NOW_MS
+    topic = "bft/v1/lab01/fr01/det/alarm"
+
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=1, ts=t0), now_ms=t0) == "sent"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=2, ts=t0 + 120_000), now_ms=t0 + 120_000) == "coalesced"
+    # 창 끝 정각(t0 + 600s)에 온 start는 이전 창이 아닌 새 창으로 즉시 발송되어야 한다.
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=3, ts=t0 + 600_000), now_ms=t0 + 600_000) == "sent"
+    assert len(sent_mail) == 2
+    # 이전 창의 요약은 정확히 1건(2회 발생)만 남아 발송되고 중복 요약이 없다.
+    assert notifier.process_retry_queue(now_ms=t0 + 600_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 3
+    assert "10분 안에 2회 발생" in sent_mail[2][0]
+    assert notifier.pending_retries() == 0
