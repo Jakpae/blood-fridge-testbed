@@ -67,6 +67,12 @@ buckets는 재실행 시 저장한 권한 ID, 활성 상태, 값, 버킷별 권�
 읽기 토큰을 바꾸면 평가 프로세스의 사본도 갱신한다.
 
 ## 네트워크 설정
+> [!WARNING]
+> 평문 MQTT 포트(1883)를 `127.0.0.1`에 바인딩해 호스트에서만 접근하도록 하려면 **Docker Engine 28.0.0 이상**이 필요하다.
+> `docker version --format '{{.Server.Version}}'`으로 서버 버전을 확인한다.
+> [Docker 공식 문서](https://docs.docker.com/engine/network/port-publishing/#publishing-ports)에 따르면
+> 28.0.0 미만에서는 같은 L2 네트워크의 다른 장비도 `127.0.0.1`에 공개한 포트에 접근할 수 있다.
+> 이 경우 [격리망에서 8883만 열기](#격리망에서-8883만-열기)에 따라 `compose.tls.yaml`을 적용해 1883을 닫는다.
 
 기본 바인딩은 127.0.0.1이다. 격리망에서는 최초 기동 전에 BIND_IP를 게이트웨이의
 격리망 IPv4 주소로 지정하고 NTP_NET과 방화벽 허용 범위를 확인한다.
