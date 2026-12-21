@@ -10,6 +10,8 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
+from gateway.collector.topology import client_id
+
 from .metrics import Observations, topics, verdicts
 
 
@@ -29,7 +31,9 @@ def measure(args, selected):
     port = args.port if args.port is not None else (8883 if args.cafile else 1883)
     if not 1 <= port <= 65535:
         raise ValueError("포트 범위를 확인하세요")
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, reconnect_on_failure=False)
+    identity = client_id(args.site, args.username) if args.username else ""
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=identity,
+                         clean_session=args.username != "collector", reconnect_on_failure=False)
     if args.cafile:
         client.tls_set(ca_certs=args.cafile)
     if args.username:

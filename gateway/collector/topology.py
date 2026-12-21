@@ -17,6 +17,9 @@ def client_id(site, account):
     """브로커 계정별 고정 ID를 펌웨어·탐지기·대시보드와 맞춘다."""
     if account in ("collector", "dashboard", "eval"):
         return {"collector": "gateway", "dashboard": "bft-dashboard-bridge", "eval": "eval"}[account]
+    if not re.fullmatch(r"fr[0-9]+-(pwr|env|gt|det)", account):
+        # 외부 시험 브로커의 별도 관측 계정에는 게이트웨이 ID를 할당하지 않는다.
+        return ""
     fridge, node = account.split("-")
     if node == "det":
         return f"det-{site}-{fridge}"

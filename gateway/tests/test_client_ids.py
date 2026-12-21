@@ -5,6 +5,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -74,6 +75,19 @@ def session(port, user, identity, *, denied=False):
     finally:
         client.disconnect()
         client.loop_stop()
+
+
+@pytest.mark.parametrize("account,expected", [("fr01-det", "구독 준비 완료"), ("eval", "구독 거절")])
+def test_live_observe_authentication_and_acl(broker, account, expected):
+    # eval은 인증에는 성공하지만 관측기의 두 tele 토픽을 구독할 수 없다.
+    password = os.environ["MQTT_" + account.upper().replace("-", "_")]
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", "-m", "network", "observe", "--username", account,
+         "--clock", "wall", "--port", str(broker), "--seconds", "1"],
+        cwd=Path(__file__).resolve().parents[2], env=dict(os.environ, BFT_OBSERVER_PASSWORD=password),
+        capture_output=True, text=True, encoding="utf-8", timeout=15)
+    assert result.returncode == (0 if account == "fr01-det" else 2), result.stderr
+    assert expected in result.stderr
 
 
 def test_live_power_connection_survives_wrong_account(broker):

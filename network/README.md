@@ -23,7 +23,8 @@ python -m emulator --broker 127.0.0.1 --port 18883 --keys-file .env --no-gt --sp
 
 - 기본 대상 `localhost`는 DNS 조회 없이 `127.0.0.1`로 고정한다. `--host`는 이 주소와 `::1`, `10.42.0.0/24`의 IPv4 리터럴만 받는다. 외부 주소와 다른 호스트 이름은 MQTT 클라이언트 생성 전에 거부한다.
 - 기본 `--site lab01 --fridge fr01`에서 `bft/v1/lab01/fr01/pwr/tele`, `bft/v1/lab01/fr01/env/tele`만 QoS 1로 구독한다. retain 표본은 제외한다. 발행, 토픽 와일드카드, 원문 저장 기능은 없다.
-- 기본 포트는 1883이다. `--cafile`에 CA 인증서를 주면 TLS와 기본 포트 8883을 사용한다. 인증서는 대상 IP와 일치해야 한다. 인증이 필요한 경우 두 토픽을 읽을 수 있는 별도 계정 이름을 `--username`으로 주고 비밀번호는 환경변수 `BFT_OBSERVER_PASSWORD`에 둔다. 대시보드 계정은 이 용도로 쓰지 않는다.
+- 기본 포트는 1883이다. `--cafile`에 CA 인증서를 주면 TLS와 기본 포트 8883을 사용한다. 인증서는 대상 IP와 일치해야 한다. 인증이 필요한 경우 두 토픽을 읽을 수 있는 계정을 `--username`으로 주고 비밀번호는 환경변수 `BFT_OBSERVER_PASSWORD`에 둔다.
+- `observe`는 `--site`와 계정 이름으로 [게이트웨이의 고정 client ID](../gateway/README.md#계정과-수집)를 선택한다. 익명 연결과 별도 시험 브로커의 사용자 정의 계정은 자동 ID를 유지한다. `eval`과 `dashboard`에는 두 tele 토픽의 구독 권한이 없다. 격리된 시험 환경에서 해당 탐지기를 중지한 뒤 `--username fr01-det --fridge fr01`처럼 사용한다. 같은 ID를 쓰면 기존 연결이 끊기므로 운용 중인 계정이나 수집기 계정을 사용하지 않는다.
 - `connect_ms`는 구독자 연결 시작부터 CONNACK까지의 시간이다. 한 연결의 값이 두 행에 반복된다. `sec_mode`는 v1 봉투와 구독 구간 TLS 설정에 따라 `hmac` 또는 `hmac_tls`로 표시한다. 관측기는 봉투 형식만 확인하며 서명 판정은 게이트웨이가 담당한다.
 - `body_bytes_mean`은 원래 body 문자열의 평균 UTF-8 바이트 수, `payload_bytes_mean`은 MQTT 페이로드 평균, `envelope_bytes_mean`은 둘의 차이다. MQTT 헤더와 TCP·TLS 전송 바이트는 포함하지 않는다. 형식 오류는 `invalid`에만 센다.
 - `duplicates`는 같은 토픽에서 (boot, seq)가 중복된 횟수다. `seq_missing_ratio`는 부팅별 최소~최대 순번 범위 길이의 합을 분모로, 그 안에서 관측되지 않은 순번 수를 분자로 쓴다. 순서가 뒤바뀐 표본도 반영한다. 양 끝 누락이나 TCP 재전송은 알 수 없으므로 패킷 손실률로 해석하지 않는다.
