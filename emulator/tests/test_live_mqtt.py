@@ -53,9 +53,11 @@ def test_publish_through_broker(broker, tmp_path):
     pub = MqttPublisher([f], "127.0.0.1", broker)
     run([f], pub, 1_797_724_800_000, speed=0, log=None)
 
+    # 종료 status는 tele 뒤에 오므로 노드 3개의 것까지 받은 뒤에 검사한다.
     expected = 3 * 5 * 6
+    offline = json.dumps({"online": False}, separators=(",", ":")).encode()
     for _ in range(200):
-        if sum(t.endswith("/tele") for t, _ in got) >= expected:
+        if sum(t.endswith("/tele") for t, _ in got) >= expected and sum(p == offline for _, p in got) >= 3:
             break
         time.sleep(0.05)
     sub.loop_stop()
@@ -67,7 +69,7 @@ def test_publish_through_broker(broker, tmp_path):
     for t, p in tele:
         assert v.check(t, p, None) == "ok"
     st = [json.loads(p) for t, p in got if t.endswith("/status")]
-    assert any(s.get("online") for s in st) and {"online": False} in st
+    assert any(s.get("online") for s in st) and st.count({"online": False}) == 3
 
 
 def test_status_restored_after_reconnect(broker, tmp_path):
