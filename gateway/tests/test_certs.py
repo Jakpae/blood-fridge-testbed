@@ -1,0 +1,71 @@
+"""임시 CA로 최초 발급, 재기동, 만료 확인과 갱신을 검증한다."""
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "certs" / "make_certs.sh"
+
+
+@pytest.fixture
+def issue(tmp_path):
+    if not shutil.which("sh") or not shutil.which("openssl"):
+        pytest.skip("sh와 OpenSSL 필요")
+    shutil.copyfile(SCRIPT, tmp_path / SCRIPT.name)
+
+    def run(action, *, ok=True, ip="127.0.0.1"):
+        result = subprocess.run(["sh", SCRIPT.name, action], cwd=tmp_path,
+                                env=dict(os.environ, BIND_IP=ip), capture_output=True,
+                                text=True, encoding="utf-8", timeout=45)
+        assert (result.returncode == 0) == ok, result.stderr
+        return result
+
+    return run
+
+
+def test_ca_separation_and_renewal(tmp_path, issue):
+    issue("init")
+    public = tmp_path / "generated"
+    private = tmp_path / "private" / "ca.key"
+    assert private.is_file() and not (public / "ca.key").exists()
+    ca = (public / "ca.crt").read_bytes()
+    before = (public / "server.crt").read_bytes()
+    issue("init")
+    assert (public / "server.crt").read_bytes() == before
+    private.rename(tmp_path / "offline.key")
+    issue("check")
+    issue("init")
+    issue("renew", ok=False)
+    assert (public / "server.crt").read_bytes() == before
+    (tmp_path / "offline.key").rename(private)
+    issue("renew", ip="10.42.0.1")
+    assert (public / "ca.crt").read_bytes() == ca
+    assert (public / "server.crt").read_bytes() != before
+    subprocess.run(["openssl", "verify", "-verify_ip", "10.42.0.1", "-CAfile", "generated/ca.crt",
+                    "generated/server.crt"], cwd=tmp_path, check=True)
+
+
+def test_expiry_and_legacy_key(tmp_path, issue):
+    issue("init")
+    private = tmp_path / "private" / "ca.key"
+    legacy = tmp_path / "generated" / "ca.key"
+    private.rename(legacy)
+    issue("init", ok=False)
+    issue("check", ok=False)
+    legacy.rename(private)
+    subprocess.run(["openssl", "req", "-new", "-key", "generated/server.key",
+                    "-subj", "/CN=broker", "-out", "short.csr"], cwd=tmp_path, check=True)
+    for days in (1, 0):
+        subprocess.run(["openssl", "x509", "-req", "-in", "short.csr", "-CA", "generated/ca.crt",
+                        "-CAkey", "private/ca.key", "-set_serial", "42", "-days", str(days),
+                        "-out", "short.crt"], cwd=tmp_path, check=True)
+        (tmp_path / "short.crt").replace(tmp_path / "generated" / "server.crt")
+        if days:
+            assert "30일" in issue("check").stderr
+        else:
+            issue("check", ok=False)
+            issue("init", ok=False)
+    issue("renew")
+    issue("check")

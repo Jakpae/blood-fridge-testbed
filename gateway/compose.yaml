@@ -7,10 +7,22 @@ x-no-influx-secrets: &no-influx-secrets
   INFLUX_WRITE_TOKEN: ""
 
 services:
-  broker:
-    build:
+  cert-init:
+    build: &broker-build
       context: .
       dockerfile: broker/Dockerfile
+    command: ["sh", "/certs/make_certs.sh", "init"]
+    network_mode: none
+    environment:
+      BIND_IP: ${BIND_IP:-127.0.0.1}
+    volumes:
+      - ./certs/private:/certs/private
+      - ./certs/generated:/certs/generated
+  broker:
+    build: *broker-build
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
     env_file: .env
     environment:
       <<: *no-influx-secrets
@@ -19,7 +31,7 @@ services:
       - "127.0.0.1:1883:1883"
       - "${BIND_IP:-127.0.0.1}:8883:8883"
     volumes:
-      - ./certs/generated:/certs/generated
+      - ./certs/generated:/certs/generated:ro
   influx:
     image: influxdb:2.7.11
     environment:

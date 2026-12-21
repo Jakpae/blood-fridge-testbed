@@ -22,6 +22,11 @@ LAB = "10.42.0.1"
 def test_broker_bindings(tmp_path, overlay, bind, plain, tls):
     services = compose_services(tmp_path, overlay, f"BIND_IP={bind}\n" if bind else "")
     broker = services["broker"]
+    assert broker["depends_on"]["cert-init"]["condition"] == "service_completed_successfully"
+    assert services["cert-init"]["network_mode"] == "none"
+    mounts = {v["target"]: v for v in broker["volumes"]}
+    assert mounts["/certs/generated"]["read_only"]
+    assert "/certs/private" not in mounts and "/certs" not in mounts
     expected = [(tls, 8883, 8883, "tcp")]
     if plain:
         expected.append((plain, 1883, 1883, "tcp"))
