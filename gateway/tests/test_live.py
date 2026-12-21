@@ -120,7 +120,7 @@ def test_chrony():
     struct.pack_into("!Q", request, 40, int((sent + 2208988800) * 2**32))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
         client.settimeout(5)
-        client.connect((os.getenv("BIND_IP", "127.0.0.1"), 123))
+        client.connect((os.getenv("BIND_IP") or "127.0.0.1", int(os.getenv("NTP_PORT") or "123")))
         client.send(request)
         reply = client.recv(512)
     assert len(reply) >= 48

@@ -5,6 +5,21 @@ Python 3.12 이상과 Linux 컨테이너를 실행할 수 있는 Docker Compose 
 
 ## 시작
 
+**실물 ESP32 노드를 연결하는 게이트웨이는 Linux PC를 쓴다.** ESP32는 표준 NTP 포트인
+UDP 123으로 요청하는데, Windows에서는 시간 서비스(`W32Time`)가 이 포트를 선점할 수 있다.
+Windows에서 에뮬레이터로 개발·시험할 때만 [대체 포트 설정](#windows에서-udp-123이-이미-사용-중일-때)을 사용한다.
+
+Linux 게이트웨이에서 Compose를 처음 기동하기 전에 다음 두 명령을 실행한다.
+
+```sh
+sudo ss -lunp 'sport = :123'
+docker version --format '{{.Server.Version}}'
+```
+
+UDP 123을 사용하는 프로세스가 표시되면 포트 충돌을 해소한 뒤 진행한다.
+[네트워크 설정](#네트워크-설정)에 따라 Docker Engine 서버 버전이 28.0.0 이상인지 확인한다.
+실물 게이트웨이에서는 `NTP_PORT`를 기본값 123으로 유지한다.
+
 ```sh
 python -m pip install -r requirements.txt
 python tools/init_env.py
@@ -146,6 +161,23 @@ chrony는 UDP 123에서 호스트 시계를 로컬 기준(stratum 10)으로 제�
 기본 루프백 바인딩에서만 Docker 브리지 게이트웨이의 전달 요청도 허용한다.
 예시 주소는 실제 게이트웨이 주소로 교체한다. 호스트 NTP 서비스와 포트가 겹치지 않아야 한다.
 
+#### Windows에서 UDP 123이 이미 사용 중일 때
+
+Windows 시간 서비스(`W32Time`)가 UDP 123을 사용하면 Docker Desktop에서
+`ports are not available` 오류로 chrony가 시작되지 않고 수집기도 `Created` 상태에 머물 수 있다.
+Windows에서 에뮬레이터로 개발·시험할 때만 `gateway/.env`에 `NTP_PORT=11123`을 설정하고
+`gateway/`에서 다시 기동한다.
+호스트의 공개 포트만 바뀐다. 기본값과 컨테이너 내부 포트는 UDP 123이다.
+
+```powershell
+docker compose up -d
+docker compose port --protocol udp chrony 123
+$env:LIVE = '1'
+python -m pytest -q tests/test_live.py::test_chrony
+```
+
+실물 ESP32는 대체 포트로 요청하지 않는다. 실물 노드를 연결할 때는 [Linux 기동 전 점검](#시작)을 따른다.
+
 ## 계정과 수집
 
 Mosquitto Dynamic Security의 기본 정책은 거부다. 실제 토픽 앞에는
@@ -238,7 +270,7 @@ PowerShell에서는 `$env:LIVE='1'` 설정 후 `python -m pytest -q`를 실행�
 MQTT_HOST는 127.0.0.1로 둔다. ACL 시험은 8883에 BIND_IP를 사용한다.
 발행기는 10초 간격으로 env 표본 3건을 보낸다.
 통합 테스트는 양쪽 포트에서 det의 구독·발행 권한을 확인하고 새 env 표본을
-발행해 같은 밀리초의 온도를 DB에서 조회한다. UDP 123의 NTP 응답과 시각도 검사한다. 테스트용 boot는 state/test_boot_{fridge}에
+발행해 같은 밀리초의 온도를 DB에서 조회한다. `NTP_PORT`(기본 UDP 123)의 NTP 응답과 시각도 검사한다. 테스트용 boot는 state/test_boot_{fridge}에
 보존된다. 동일 ID의 에뮬레이터와 카운터가 충돌하지 않도록 별도 실험 환경에서 실행한다.
 
 전용 테스트 프로젝트에서만 LIVE와 LIVE_OUTAGE를 모두 1로 설정하고 같은 Compose

@@ -20,19 +20,7 @@ LAB = "10.42.0.1"
     ("compose.tls.yaml", LAB, None, LAB),
 ])
 def test_broker_bindings(tmp_path, overlay, bind, plain, tls):
-    if not shutil.which("docker"):
-        pytest.skip("Docker Compose CLI 필요")
-    env = {k: v for k, v in os.environ.items() if k != "BIND_IP" and not k.startswith("COMPOSE_")}
-    (tmp_path / ".env").write_text(f"BIND_IP={bind}\n" if bind else "", encoding="utf-8")
-    cmd = ["docker", "compose", "-p", "bft-ports"]
-    for name in ["compose.yaml", overlay]:
-        if name:
-            shutil.copyfile(GATEWAY / name, tmp_path / name)
-            cmd.extend(["-f", name])
-    result = subprocess.run([*cmd, "config", "--format", "json"], cwd=tmp_path, env=env,
-                            capture_output=True, text=True, encoding="utf-8", timeout=30)
-    assert result.returncode == 0, result.stderr
-    services = json.loads(result.stdout)["services"]
+    services = compose_services(tmp_path, overlay, f"BIND_IP={bind}\n" if bind else "")
     broker = services["broker"]
     expected = [(tls, 8883, 8883, "tcp")]
     if plain:
@@ -42,3 +30,27 @@ def test_broker_bindings(tmp_path, overlay, bind, plain, tls):
     assert broker["environment"]["BIND_IP"] == tls
     assert broker["environment"].get("MQTT_TLS_ONLY", "0") == ("0" if plain else "1")
     assert bool(services["collector"]["environment"].get("MQTT_CA")) == (plain is None)
+
+
+@pytest.mark.parametrize("config,expected", [("", 123), ("NTP_PORT=", 123), ("NTP_PORT=11123", 11123)])
+def test_chrony_host_port(tmp_path, config, expected):
+    services = compose_services(tmp_path, None, config)
+    port, = services["chrony"]["ports"]
+    assert (port["host_ip"], int(port["published"]), port["target"], port["protocol"]) == (
+        LOCAL, expected, 123, "udp")
+
+
+def compose_services(tmp_path, overlay, config):
+    if not shutil.which("docker"):
+        pytest.skip("Docker Compose CLI 필요")
+    env = {k: v for k, v in os.environ.items() if k not in ("BIND_IP", "NTP_PORT") and not k.startswith("COMPOSE_")}
+    (tmp_path / ".env").write_text(config, encoding="utf-8")
+    cmd = ["docker", "compose", "-p", "bft-ports"]
+    for name in ["compose.yaml", overlay]:
+        if name:
+            shutil.copyfile(GATEWAY / name, tmp_path / name)
+            cmd.extend(["-f", name])
+    result = subprocess.run([*cmd, "config", "--format", "json"], cwd=tmp_path, env=env,
+                            capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)["services"]
