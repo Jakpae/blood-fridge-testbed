@@ -41,6 +41,8 @@ python -m emulator --keys-file gateway/.env --auth-file gateway/.env --tls --caf
 python -m emulator --stdout --keys-file .env --speed 0 --duration-min 5
 ```
 
+**실물 노드와 동시에 실행하지 않는다.** 게이트웨이는 계정마다 client ID를 하나로 정해 둔다(#135). 에뮬레이터의 `pwr`·`env`는 펌웨어와 같은 ID(`lab01-fr01-pwr`)를 쓰므로, 같은 냉장고 이름의 실물 노드가 접속해 있으면 서로 연결을 끊는다. 에뮬레이터를 두 개 띄울 때도 마찬가지다. `gt`는 에뮬레이터에만 있어 `emu-lab01-fr01-gt`를 쓴다.
+
 ### 주요 옵션
 
 | 옵션 | 기본값 | 설명 |

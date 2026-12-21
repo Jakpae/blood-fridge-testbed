@@ -43,7 +43,7 @@ flowchart LR
 4. **AC 220V 계측부 무전원 안전 점검 (사람 직접 수행 — [`safety.md`](safety.md) 1~4장, 6장)**
    - **기본안 (시판 AC 라인 분리기, [`BOM.md`](BOM.md) 2장)**: 제품 정격이 **AC 220V/230V 이상, 16A(Schuko)**인지 확인합니다(북미 120V/15A NEMA 제품 사용 금지). 외함 균열·파손이 없고, `L–N`, `L–PE`, `N–PE` 간 단락이 없으며, 접지극(`PE`)이 입력 플러그에서 출력 소켓까지 연속(`0 Ω` 도통)되는지 확인합니다.
    - *(대안 — 연장선 외피 탈피 방식, **전기 안전 담당자 점검 필수**)*: 시판 라인 분리기가 없어 연장선 외피를 벗겨 분리한 경우, 내부 절연 피복(L/N/PE) 손상 여부·단락 없음·녹/황 `PE` 연속 도통을 확인하고 **전기 안전 담당자의 사전 승인**을 받은 뒤 사용합니다.
-   - `PZEM-004T` 전압 분기 `L`선에 **250V AC / 2A 유리관 퓨즈**가 직렬 장착되었는지 확인합니다.
+   - `PZEM-004T` 전압 입력 **두 선(`L`·`N`) 각각에 250V AC / 2A 퓨즈(총 2개)**가 직렬 장착되었는지 확인합니다 *(한국 무극성 콘센트 반전 삽입 대비; 퓨즈 종류(`50F` 유리관 35A vs `55T` 세라믹 1,500A)와 홀더 최종 선택은 전기 안전 담당자 확인 — [`BOM.md`](BOM.md) 2장, [`safety.md`](safety.md) 3장)*.
    - 100A 분리형 CT가 **라인 분리기의 `A×1` 루프(또는 대안 연장선의 `L`선 한 가닥)**에만 체결되고(L+N 동시 체결 금지; **데이터 수집 때는 `A×1`만 사용 — 펌웨어에 배율 설정이 없어 `A×10`을 쓰면 전력이 10배로 저장됨**), CT 2차 리드선이 `PZEM` CT 단자에 단단히 고정되었는지(개방 금지) 확인합니다.
    - 하이박스 뚜껑 밀폐 전에 AC 측과 DC 저압선이 분리 고정되었는지 확인합니다.
 
@@ -121,10 +121,10 @@ flowchart LR
      python -m pip install -r requirements.txt
      python tools/init_env.py
      # 최초 기동 전 gateway/.env의 BIND_IP(예: 10.42.0.1)와 NTP_NET(예: 10.42.0.0/24) 확인
-     # BIND_IP를 변경했다면: sh certs/make_certs.sh
      docker compose config --quiet
      docker compose up --build -d
      ```
+     *(기존 배포에서 `BIND_IP`를 변경했다면 `sh certs/make_certs.sh`를 직접 실행하지 말고—`.env`의 `BIND_IP`를 읽지 않음—[`gateway/certs/README.md` — 서버 인증서 갱신](../gateway/certs/README.md#서버-인증서-갱신) 절차를 따르세요.)*
      *(기본 설정에서는 `1883`이 `127.0.0.1:1883`에만 열리므로 ESP32 평문 빌드(`-e esp32`, `-e sht31`)로는 접속할 수 없습니다. 평문 시험이 필요할 때만 [`gateway/README.md` — EXP-C에서만 격리망 평문 열기](../gateway/README.md#exp-c에서만-격리망-평문-열기) 절차로 열고, 시험이 끝나면 위 2단계 경고 상자대로 `docker compose -f compose.yaml up -d`로 기본 설정에 되돌린 뒤 `port broker 1883`이 `127.0.0.1:1883`인지 확인하세요.)*
    - 같은 격리망 PC에서 NTP 응답을 확인합니다(주소는 실제 게이트웨이 IP로 교체):
      ```sh

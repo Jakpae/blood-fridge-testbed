@@ -249,3 +249,60 @@ def test_from_influx_relative_window_mid_minute(now):
     assert list(a["ts"]) == [60_000]
     r = evaluate(g, e, a)
     assert r["summary"]["detected"] == 1
+
+
+def _case(attack=(10, 20), alarm=(), starts=(), n=30, rep_nan=(), est_nan=()):
+    """분 단위 합성 자료 (#137). 실제 온도 5, 보고값 3(오차 2), 복원값 4.5(오차 0.5)."""
+    M = 60_000
+    gt = pd.DataFrame({"ts": [m * M for m in range(n)], "T_true": 5.0,
+                       "attack": ["offset" if attack and attack[0] <= m < attack[1] else None for m in range(n)]})
+    est = pd.DataFrame({"bin_ts": [m * M for m in range(n)],
+                        "T_rep": [float("nan") if m in rep_nan else 3.0 for m in range(n)],
+                        "T_est": [float("nan") if m in est_nan else 4.5 for m in range(n)],
+                        "alarm": [m in alarm for m in range(n)]})
+    al = pd.DataFrame([{"ts": (m + 1) * M, "event": "start", "onset_ts": m * M, "sensors": "T", "module": mod}
+                       for m, mod in starts], columns=["ts", "event", "onset_ts", "sensors", "module"])
+    return gt, est, al
+
+
+def test_missed_attack_keeps_whole_interval_error():
+    """미탐 회차는 기존 MAE가 비지만, 전체 구간 오차와 관측 지연(공격 길이)은 남는다."""
+    ep = evaluate(*_case())["episodes"][0]
+    assert ep["detected"] is False and ep["delay_min"] is None and ep["MAE_restored"] is None
+    assert ep["MAE_reported_all"] == 2.0 and ep["MAE_restored_all"] == 0.5
+    assert ep["delay_obs_min"] == 10 and ep["alarm_before"] is False
+
+
+def test_whole_interval_error_counts_valid_minutes():
+    ep = evaluate(*_case(alarm=range(14, 20), starts=[(14, "level")], rep_nan=(12, 15), est_nan=(11,)))["episodes"][0]
+    assert ep["detected"] is True and ep["delay_min"] == ep["delay_obs_min"] == 4
+    assert (ep["reported_min"], ep["restored_min"]) == (8, 9)
+    assert ep["MAE_reported"] == 2.0 and ep["MAE_reported_all"] == 2.0
+
+
+def test_all_missing_values_give_none():
+    ep = evaluate(*_case(alarm=range(10, 20), starts=[(10, "level")], rep_nan=range(10, 20)))["episodes"][0]
+    assert ep["MAE_reported"] is None and ep["MAE_reported_all"] is None and ep["reported_min"] == 0
+    assert ep["MAE_restored_all"] == 0.5
+
+
+def test_alarm_already_on_before_attack():
+    """공격 전에 켜진 경보가 이어지면 미탐으로 세되 `alarm_before`로 구별한다."""
+    r = evaluate(*_case(alarm=range(5, 20), starts=[(5, "level")]))
+    ep = r["episodes"][0]
+    assert ep["detected"] is False and ep["alarm_before"] is True
+    assert r["summary"]["false_alarms"] == 1
+    assert evaluate(*_case(attack=(0, 5)))["episodes"][0]["alarm_before"] is None     # 앞선 분이 없음
+
+
+def test_control_window_counts_alarms_without_attack():
+    M = 60_000
+    gt, est, al = _case(attack=None, starts=[(9, "level"), (10, "level"), (19, "switch"), (20, "level"), (12, "power_lost")])
+    s = evaluate(gt, est, al, control_window=(10 * M, 20 * M))["summary"]
+    assert s["control_alarms"] == 2 and s["control_detected"] is True      # 끝 분과 power_lost는 빼고 센다
+    assert s["false_alarms"] == 4
+    assert evaluate(gt, est, al)["summary"]["control_alarms"] is None
+    empty = evaluate(gt, est, al.iloc[:0], control_window=(10 * M, 20 * M))["summary"]
+    assert empty["control_alarms"] == 0 and empty["control_detected"] is False
+    with pytest.raises(ValueError):
+        evaluate(*_case(), control_window=(10 * M, 20 * M))

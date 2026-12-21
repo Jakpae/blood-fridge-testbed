@@ -162,3 +162,14 @@ def test_cli_replays_have_true_expectations(gateway_verify, keys, monkeypatch, c
     last = {nid: (3, 7) for nid in NODES}
     codes = [gateway_verify(t, p, keys, dict(last), now_ms=NOW, clock="wall")[0] for t, p in sent]
     assert codes == expected and codes.count("replay") == 2 * len(NODES)
+
+
+@pytest.mark.parametrize("username, expected", [
+    ("fr01-pwr", "lab01-fr01-pwr"), ("fr02-env", "lab01-fr02-env"), ("fr01-gt", "emu-lab01-fr01-gt"),
+    ("fr01-det", "det-lab01-fr01"), ("collector", "gateway"), ("eval", "eval"),
+    ("dashboard", "bft-dashboard-bridge")])
+def test_account_client_id(username, expected):
+    """게이트웨이가 계정마다 정한 ID를 쓴다 (#135). 다른 ID로는 접속이 거부된다."""
+    from network.attacks.__main__ import account_client_id
+
+    assert account_client_id("lab01", username) == expected

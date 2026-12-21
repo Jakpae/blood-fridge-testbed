@@ -1,4 +1,5 @@
 certs/generated/
+certs/private/
 influx-secrets/
 state/
 dynsec.json

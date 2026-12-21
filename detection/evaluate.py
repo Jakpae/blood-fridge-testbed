@@ -7,6 +7,12 @@
 - 탐지 지연: 공격 시작 ~ 그 이후 첫 경보 시작(det/alarm event=start)까지 [분]. 공격 구간 안에 경보가 없으면 미탐
 - 오경보: 공격 구간 밖에서 시작된 경보 (하루당 횟수). 공격 종료 후 60분 안의 경보는 `aftermath_alarms`로 따로 센다
 - 복원 오차: 공격 구간에서 경보가 켜진 분의 |T_est - T_true| 평균 (보고값 오차 |T_rep - T_true|와 비교)
+  (`MAE_*`). 미탐이 많은 조건이 좋아 보이지 않도록, 경보와 관계없이 공격 구간 전체로 잰 값(`MAE_*_all`)도 함께 낸다.
+  값이 빈 분은 빼고 평균하므로, 실제로 쓴 분 수(`reported_min`, `restored_min`)를 같이 본다
+- 관측 지연(`delay_obs_min`): 탐지했으면 탐지 지연, 미탐이면 공격 길이. `detected`와 함께 중도절단 자료로 쓴다
+- 공격 전부터 켜져 있던 경보(`alarm_before`): 새 경보가 없어 미탐으로 세는 회차를 구별한다
+- 대조군: 공격이 없는 기록에서 `control_window`로 준 구간 안에 시작된 경보 수 (`control_alarms`, `control_detected`).
+  같은 시드의 공격 회차와 비교해, 공격이 없어도 울렸을 경보를 가려낸다
 - 결측 복원: gt.attack == "missing" 구간에서 T_rep이 없는 분의 |T_est - T_true|
 - 6°C 여유: 실제 온도가 처음 6°C를 넘은 분 - 첫 경보 분 (`margin_6c_min`, 음수면 넘은 뒤 경보)
 """
@@ -55,10 +61,20 @@ def attack_segments(gt: pd.DataFrame) -> list[dict]:
 POWER_LOST = "power_lost"
 
 
-def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
+def _mean_abs(e, g, col, mins):
+    """분 목록에서 |추정 - 정답|의 평균과 평균에 쓴 분 수. 값이 있는 분이 하나도 없으면 (None, 0)."""
+    x = np.array([abs(e.at[m, col] - g[m]) for m in mins], dtype=float)
+    x = x[~np.isnan(x)]
+    return (float(x.mean()) if len(x) else None), len(x)
+
+
+def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_window=None) -> dict:
     """gt: ts, T_true, attack / est: bin_ts, T_rep, T_est, alarm / alarms: ts(또는 bin), event, onset_ts, sensors.
-    est의 bin_ts는 1분 구간 시작 시각(ms). alarms의 시각은 발행 시각(구간 끝)이라 1분을 빼서 구간에 맞춘다."""
+    est의 bin_ts는 1분 구간 시작 시각(ms). alarms의 시각은 발행 시각(구간 끝)이라 1분을 빼서 구간에 맞춘다.
+    control_window: (시작 ms, 끝 ms). 공격이 없는 기록에서 공격 회차와 같은 구간의 경보를 센다 (끝은 포함하지 않음)."""
     segs = attack_segments(gt)
+    if control_window is not None and any(s["kind"] != "missing" for s in segs):
+        raise ValueError("control_window는 공격이 없는 기록에만 쓴다")
     g = gt.assign(minute=_minute(gt["ts"])).groupby("minute")["T_true"].mean()
     e = (est.assign(minute=_minute(est["bin_ts"])).drop_duplicates("minute", keep="last")
          .set_index("minute").sort_index())
@@ -80,6 +96,8 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
         delay = int(hit["minute"].iloc[0] - s["start_min"]) if len(hit) else None
         mins = [m for m in range(s["start_min"], s["end_min"]) if m in e.index and m in g.index]
         al = [m for m in mins if bool(e.at[m, "alarm"])]
+        rep_all, rep_n = _mean_abs(e, g, "T_rep", mins)
+        est_all, est_n = _mean_abs(e, g, "T_est", mins)
         # 6°C 여유: 실제 온도가 SAFE_LIMIT를 처음 넘은 분 - 첫 경보 분 (음수면 넘은 뒤에 경보)
         over = [m for m in range(s["start_min"], s["end_min"]) if m in g.index and g[m] > SAFE_LIMIT]
         cross = over[0] if over else None
@@ -89,8 +107,12 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
             "detected": delay is not None, "delay_min": delay,
             "sensors": hit["sensors"].iloc[0] if len(hit) and "sensors" in hit else None,
             "onset_err_min": (int(_minute([hit["onset_ts"].iloc[0]])[0]) - s["start_min"]) if len(hit) and "onset_ts" in hit else None,
-            "MAE_reported": float(np.nanmean([abs(e.at[m, "T_rep"] - g[m]) for m in al])) if al else None,
-            "MAE_restored": float(np.nanmean([abs(e.at[m, "T_est"] - g[m]) for m in al])) if al else None,
+            "MAE_reported": _mean_abs(e, g, "T_rep", al)[0],
+            "MAE_restored": _mean_abs(e, g, "T_est", al)[0],
+            "MAE_reported_all": rep_all, "reported_min": rep_n,
+            "MAE_restored_all": est_all, "restored_min": est_n,
+            "delay_obs_min": delay if delay is not None else s["end_min"] - s["start_min"],
+            "alarm_before": bool(e.at[s["start_min"] - 1, "alarm"]) if s["start_min"] - 1 in e.index else None,
             "cross_6c_min": (cross - s["start_min"]) if cross is not None else None,
             "margin_6c_min": margin,
         })
@@ -115,6 +137,11 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
         false_starts = int((outside & ~starts["minute"].isin(after)).sum())
     normal_days = max(1e-9, (last_min - first_min + 1 - len(attack_mins & set(range(first_min, last_min + 1)))) / 1440)
 
+    control = None
+    if control_window is not None:
+        lo, hi = (int(x) for x in _minute(control_window))
+        control = 0 if starts.empty else int(((starts["minute"] >= lo) & (starts["minute"] < hi)).sum())
+
     # 결측 복원
     miss = []
     for s in segs:
@@ -136,6 +163,8 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame) -> dict:
             "minutes_evaluated": last_min - first_min + 1,
             "missing_MAE": float(np.mean(miss)) if miss else None,
             "power_lost_alarms": power_lost,
+            "control_alarms": control,
+            "control_detected": None if control is None else control > 0,
         },
     }
 
