@@ -39,6 +39,19 @@ def run_serve() -> None:
 
     http_thread = threading.Thread(target=server.serve_forever, daemon=True)
     http_thread.start()
+    stop_event = threading.Event()
+    retry_interval_s = min(max(cfg.alarm_retry_base_s / 2.0, 1.0), 5.0)
+
+    def _retry_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                notifier.process_retry_queue()
+            except Exception as exc:
+                print(f"[dashboard] 재시도 루프 예외 차단: {type(exc).__name__}", flush=True)
+            stop_event.wait(retry_interval_s)
+
+    retry_thread = threading.Thread(target=_retry_loop, daemon=True, name="bft-alarm-retry")
+    retry_thread.start()
     print(
         f"[dashboard] Prometheus /metrics 대기 중: http://{cfg.metrics_host}:{cfg.metrics_port}/metrics",
         flush=True,
@@ -77,6 +90,7 @@ def run_serve() -> None:
     try:
         client.loop_forever(retry_first_connection=True)
     except KeyboardInterrupt:
+        stop_event.set()
         server.shutdown()
 
 

@@ -9,6 +9,10 @@ services:
       MQTT_PORT: ${MQTT_PORT:-1883}
       VERDICT_DB_PATH: /state/gateway.db
       ALARM_STATE_PATH: ${ALARM_STATE_PATH:-/var/lib/bft-bridge/alarm_state.json}
+      ALARM_QUEUE_PATH: ${ALARM_QUEUE_PATH:-/var/lib/bft-bridge/alarm_retry_queue.json}
+      ALARM_RETRY_BASE_S: ${ALARM_RETRY_BASE_S:-10}
+      ALARM_RETRY_MAX_S: ${ALARM_RETRY_MAX_S:-600}
+      ALARM_QUEUE_MAX_AGE_S: ${ALARM_QUEUE_MAX_AGE_S:-86400}
       METRICS_HOST: 0.0.0.0
       METRICS_PORT: 9108
     volumes:

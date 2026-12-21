@@ -331,3 +331,325 @@ def test_all_channels_fail_returns_send_failed_without_raising_and_protects_mqtt
     err_out = capsys.readouterr().out
     assert "RuntimeError" in err_out
     assert "unexpected crash" not in err_out
+
+
+def test_failed_alarm_queues_and_retries_with_exponential_backoff(tmp_path):
+    """전송 실패 시 디스크 대기열에 저장하고 지수 백오프(10s→20s→40s)로 재시도해 성공 후 제거한다."""
+    state_file = tmp_path / "alarm_state.json"
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_RETRY_MAX_S": "60",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    fail_now = {"tg": True, "mail": True}
+    sent_tg = []
+    sent_mail = []
+
+    def tg_sender(tok, cid, txt):
+        if fail_now["tg"]:
+            raise OSError("tg down")
+        sent_tg.append(txt)
+
+    def mail_sender(c, subj, txt):
+        if fail_now["mail"]:
+            raise TimeoutError("smtp down")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(cfg, telegram_sender=tg_sender, email_sender=mail_sender)
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    msg = _signed_alarm(event="start", seq=1, ts=NOW_MS)
+
+    assert notifier.handle_mqtt(topic, msg, now_ms=NOW_MS) == "send_failed"
+    assert notifier.pending_retries() == 2
+    saved = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert {item["channel"] for item in saved} == {"telegram", "email"}
+    assert all(item["next_retry_ms"] == NOW_MS + 10_000 for item in saved)
+
+    # 9.999초 경과 시 아직 백오프 기간이므로 재시도하지 않는다.
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 9_999) == {"sent": 0, "retried": 0, "dropped": 0}
+    assert not sent_tg and not sent_mail
+
+    # 10초 경과 시 첫 재시도 실패 → 다음 백오프는 20초 증가(attempts=2)
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 10_000) == {"sent": 0, "retried": 2, "dropped": 0}
+    saved2 = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert all(item["attempts"] == 2 and item["next_retry_ms"] == NOW_MS + 30_000 for item in saved2)
+
+    # 29초 경과 시 아직 재시도하지 않음
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 29_999) == {"sent": 0, "retried": 0, "dropped": 0}
+
+    # 30초 경과 시 전송 복구 → 양 채널 성공 및 대기열 비움 (5분 이하이므로 [지연 전송] 없음)
+    fail_now["tg"] = False
+    fail_now["mail"] = False
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 30_000) == {"sent": 2, "retried": 0, "dropped": 0}
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+    assert "[지연 전송]" not in sent_tg[0]
+    assert "[지연 전송]" not in sent_mail[0][0]
+    assert notifier.pending_retries() == 0
+
+    # 이후 재호출 및 동일 MQTT 재전달에도 중복 전송이 없다.
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 120_000) == {"sent": 0, "retried": 0, "dropped": 0}
+    assert notifier.handle_mqtt(topic, msg, now_ms=NOW_MS + 40_000) == "replay"
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+
+
+def test_partial_channel_failure_retries_only_failed_channel(tmp_path):
+    """텔레그램 성공 + 메일 실패 시 메일만 대기열에 넣어 재시도하며 텔레그램 중복 전송이 없다."""
+    state_file = tmp_path / "alarm_state.json"
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_RETRY_BASE_S": "5",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    sent_tg = []
+    sent_mail = []
+    mail_ok = {"ready": False}
+
+    def mail_sender(c, subj, txt):
+        if not mail_ok["ready"]:
+            raise OSError("smtp temp failure")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=mail_sender,
+    )
+    msg = _signed_alarm(event="start", seq=3, ts=NOW_MS)
+    assert notifier.handle_mqtt("bft/v1/lab01/fr01/det/alarm", msg, now_ms=NOW_MS) == "sent"
+    assert len(sent_tg) == 1 and len(sent_mail) == 0
+
+    queued = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert len(queued) == 1 and queued[0]["channel"] == "email"
+
+    mail_ok["ready"] = True
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 5_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+    assert notifier.pending_retries() == 0
+
+
+def test_retry_queue_persists_across_restart_and_stores_no_secrets(tmp_path):
+    """재시작 후에도 대기열이 유지되어 실패한 채널만 재전송하고, MQTT 재전달은 replay로 차단한다."""
+    state_file = tmp_path / "state" / "alarm_state.json"
+    queue_file = tmp_path / "state" / "alarm_retry_queue.json"
+    env = {
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_RETRY_BASE_S": "10",
+        "TELEGRAM_BOT_TOKEN": "super-secret-tg-token",
+        "TELEGRAM_CHAT_ID": "99999",
+        "SMTP_HOST": "smtp.local",
+        "SMTP_PASSWORD": "super-secret-smtp-pass",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    }
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    msg = _signed_alarm(event="start", boot=2, seq=7, ts=NOW_MS)
+
+    sent_tg = []
+    sent_mail = []
+    notifier1 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: (_ for _ in ()).throw(OSError("smtp down")),
+    )
+    assert notifier1.handle_mqtt(topic, msg, now_ms=NOW_MS) == "sent"
+    assert len(sent_tg) == 1
+
+    raw_queue = queue_file.read_text(encoding="utf-8")
+    assert "super-secret-tg-token" not in raw_queue
+    assert "super-secret-smtp-pass" not in raw_queue
+    assert "api.telegram.org" not in raw_queue
+
+    # 재시작 모사: 새 인스턴스가 상태 파일과 재시도 대기열을 디스크에서 복원
+    notifier2 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    assert notifier2.pending_retries() == 1
+    # 브로커 QoS 1 재전달은 replay로 차단(텔레그램 중복 방지)
+    assert notifier2.handle_mqtt(topic, msg, now_ms=NOW_MS + 15_000) == "replay"
+    assert len(sent_tg) == 1
+    # 대기열 처리 시 실패했던 메일만 1회 재전송됨
+    assert notifier2.process_retry_queue(now_ms=NOW_MS + 15_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+    assert notifier2.pending_retries() == 0
+
+
+def test_retry_delayed_label_after_5min_and_drop_after_24h(tmp_path, capsys):
+    """5분~24시간 지연 재시도는 [지연 전송] 표시를 붙이고, 24시간 초과는 폐기·경고 로그를 남긴다."""
+    state_file = tmp_path / "alarm_state.json"
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_MAX_AGE_MS": "300000",
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_RETRY_MAX_S": "30",
+        "ALARM_QUEUE_MAX_AGE_S": "86400",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+    })
+    sent_tg = []
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: (_ for _ in ()).throw(
+            OSError(f"https://api.telegram.org/bot{tok}/fail")
+        ),
+    )
+    msg1 = _signed_alarm(event="start", seq=1, ts=NOW_MS)
+    assert notifier.handle_mqtt("bft/v1/lab01/fr01/det/alarm", msg1, now_ms=NOW_MS) == "send_failed"
+    capsys.readouterr()
+
+    # 10분 경과 시 재시도 실패 → 토큰 비노출 및 백오프 상한(30초) 적용 확인
+    notifier.process_retry_queue(now_ms=NOW_MS + 600_000)
+    out = capsys.readouterr().out
+    assert "[alarm] 텔레그램 전송 실패: OSError" in out
+    assert "dummy-bot" not in out
+    q_after_fail = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert q_after_fail[0]["next_retry_ms"] == NOW_MS + 600_000 + 20_000
+
+    # 3차 실패 시 지수 백오프(40초)가 상한(30초)으로 제한됨을 확인
+    notifier.process_retry_queue(now_ms=NOW_MS + 620_000)
+    q_after_cap = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert q_after_cap[0]["attempts"] == 3
+    assert q_after_cap[0]["next_retry_ms"] == NOW_MS + 620_000 + 30_000
+
+    # 11분 경과 시 성공 → [지연 전송] 표시 포함
+    notifier_ok = AlarmNotifier(cfg, telegram_sender=lambda tok, cid, txt: sent_tg.append(txt))
+    assert notifier_ok.process_retry_queue(now_ms=NOW_MS + 660_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_tg) == 1
+    assert sent_tg[0].startswith("[지연 전송] ")
+    assert "11분 지연" in sent_tg[0]
+
+    # 24시간 초과 항목은 폐기하고 경고 로그를 남긴다.
+    notifier_expire = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: (_ for _ in ()).throw(
+            OSError(f"https://api.telegram.org/bot{tok}/fail")
+        ),
+    )
+    msg2 = _signed_alarm(event="start", seq=2, ts=NOW_MS + 1_000_000)
+    assert notifier_expire.handle_mqtt("bft/v1/lab01/fr01/det/alarm", msg2, now_ms=NOW_MS + 1_000_000) == "send_failed"
+    capsys.readouterr()
+    res = notifier_expire.process_retry_queue(now_ms=NOW_MS + 1_000_000 + 86_401_000)
+    assert res == {"sent": 0, "retried": 0, "dropped": 1}
+    assert notifier_expire.pending_retries() == 0
+    drop_out = capsys.readouterr().out
+    assert "만료 경보 폐기" in drop_out
+    assert "dummy-bot" not in drop_out
+
+
+def test_corrupted_retry_queue_recovers_cleanly(tmp_path):
+    """손상된 대기열 JSON 파일이 있어도 기동 시 예외 없이 빈 대기열로 복구한다."""
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    queue_file.write_text("{corrupt-json", encoding="utf-8")
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "ALARM_QUEUE_PATH": str(queue_file),
+    })
+    notifier = AlarmNotifier(cfg)
+    assert notifier.pending_retries() == 0
+
+
+def test_write_ahead_survives_crash_during_send_and_resends_on_restart(tmp_path, monkeypatch):
+    """write-ahead 순서(대기열→_last→성공 채널 삭제)를 지키며, 전송 도중 종료 후 재시작 시 재전송된다."""
+    import dashboard.notifier as notifier_mod
+
+    state_file = tmp_path / "state" / "alarm_state.json"
+    queue_file = tmp_path / "state" / "alarm_retry_queue.json"
+    env = {
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_RETRY_BASE_S": "10",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    }
+    write_order = []
+    orig_save_queue = notifier_mod._save_retry_queue
+    orig_save_state = notifier_mod._save_alarm_state
+
+    def spy_save_queue(path, queue):
+        write_order.append(("queue", len(queue)))
+        return orig_save_queue(path, queue)
+
+    def spy_save_state(path, state):
+        write_order.append(("state", len(state)))
+        return orig_save_state(path, state)
+
+    monkeypatch.setattr(notifier_mod, "_save_retry_queue", spy_save_queue)
+    monkeypatch.setattr(notifier_mod, "_save_alarm_state", spy_save_state)
+
+    class SimulatedCrash(BaseException):
+        pass
+
+    def crash_during_tg(tok, cid, txt):
+        # 전송 시점에 이미 대기열과 _last가 모두 디스크에 기록되어 있어야 한다.
+        assert queue_file.exists() and state_file.exists()
+        raise SimulatedCrash("killed mid-send")
+
+    notifier1 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=crash_during_tg,
+        email_sender=lambda c, subj, txt: None,
+    )
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    msg = _signed_alarm(event="start", boot=1, seq=9, ts=NOW_MS)
+
+    try:
+        notifier1.handle_mqtt(topic, msg, now_ms=NOW_MS)
+        raise AssertionError("SimulatedCrash가 발생해야 합니다.")
+    except SimulatedCrash:
+        pass
+
+    # 저장 순서 확인: (a) 대기열 선저장(2채널) → (b) _last 저장
+    assert write_order[:2] == [("queue", 2), ("state", 1)]
+    persisted = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert {item["channel"] for item in persisted} == {"telegram", "email"}
+    assert all(item["next_retry_ms"] == NOW_MS for item in persisted)
+
+    # 재시작 모사: 브로커 재전달은 replay로 차단되고, 대기열에 남은 2채널이 즉시 재전송된다.
+    sent_tg = []
+    sent_mail = []
+    notifier2 = AlarmNotifier(
+        load_config(env),
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    assert notifier2.pending_retries() == 2
+    assert notifier2.handle_mqtt(topic, msg, now_ms=NOW_MS + 1_000) == "replay"
+    assert notifier2.process_retry_queue(now_ms=NOW_MS + 1_000) == {"sent": 2, "retried": 0, "dropped": 0}
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+    assert notifier2.pending_retries() == 0
