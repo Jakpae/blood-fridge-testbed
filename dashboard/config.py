@@ -25,6 +25,7 @@ class DashboardConfig:
     det_verifiers: dict[str, bytes] = field(default_factory=dict)
     allow_unsigned_alarms: bool = False
     alarm_max_age_ms: int = 300_000
+    alarm_coalesce_s: float = 600.0
     alarm_state_path: str = ""
     alarm_queue_path: str = ""
     alarm_retry_base_s: float = 10.0
@@ -89,6 +90,7 @@ def load_config(env: dict[str, str] | None = None) -> DashboardConfig:
         det_verifiers=det_verifiers,
         allow_unsigned_alarms=src.get("NOTIFY_ALLOW_UNSIGNED", "0").strip() == "1",
         alarm_max_age_ms=int(src.get("ALARM_MAX_AGE_MS", "300000")),
+        alarm_coalesce_s=max(0.0, float(src.get("ALARM_COALESCE_S", "600"))),
         alarm_state_path=src.get("ALARM_STATE_PATH", "").strip(),
         alarm_queue_path=src.get("ALARM_QUEUE_PATH", "").strip(),
         alarm_retry_base_s=max(0.1, float(src.get("ALARM_RETRY_BASE_S", "10"))),

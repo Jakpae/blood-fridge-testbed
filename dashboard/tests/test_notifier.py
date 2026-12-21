@@ -235,11 +235,11 @@ def test_alarm_notifier_persists_counters_across_restart(tmp_path):
     assert notifier2.handle_mqtt(topic, first_msg, now_ms=NOW_MS + 20_000) == "replay"
     assert len(sent_after) == 0
 
-    # 새 시퀀스(seq=2)나 탐지기 재부팅(boot=2, seq=0)은 정상 알림 전송
+    # 새 시퀀스(seq=2)나 탐지기 재부팅(boot=2, seq=0, 묶기 창 10분 이후)은 정상 알림 전송
     next_msg = _signed_alarm(event="start", boot=1, seq=2, ts=NOW_MS + 60_000)
     assert notifier2.handle_mqtt(topic, next_msg, now_ms=NOW_MS + 60_000) == "sent"
-    reboot_msg = _signed_alarm(event="start", boot=2, seq=0, ts=NOW_MS + 120_000)
-    assert notifier2.handle_mqtt(topic, reboot_msg, now_ms=NOW_MS + 120_000) == "sent"
+    reboot_msg = _signed_alarm(event="start", boot=2, seq=0, ts=NOW_MS + 700_000)
+    assert notifier2.handle_mqtt(topic, reboot_msg, now_ms=NOW_MS + 700_000) == "sent"
     assert len(sent_after) == 2
 
 
@@ -653,3 +653,292 @@ def test_write_ahead_survives_crash_during_send_and_resends_on_restart(tmp_path,
     assert notifier2.process_retry_queue(now_ms=NOW_MS + 1_000) == {"sent": 2, "retried": 0, "dropped": 0}
     assert len(sent_tg) == 1 and len(sent_mail) == 1
     assert notifier2.pending_retries() == 0
+
+
+def _signed_custom_alarm(
+    *,
+    module="thermal",
+    event="start",
+    boot=1,
+    seq=1,
+    node_id="lab01/fr01/det",
+    ts=NOW_MS,
+    include_temps=True,
+) -> bytes:
+    v = {"event": event, "module": module, "sensors": "?" if module == "power_lost" else "T+P", "onset_ts": ts - 300_000}
+    if include_temps:
+        v["T_rep"] = 4.05
+        v["T_est"] = 8.20
+    body_obj = {"id": node_id, "boot": boot, "seq": seq, "ts": ts, "v": v}
+    body_raw = json.dumps(body_obj, separators=(",", ":"))
+    tag = hmac.new(SAMPLE_MAC_BYTES, body_raw.encode("utf-8"), hashlib.sha256).hexdigest()
+    return json.dumps({"body": body_raw, "tag": tag}, separators=(",", ":")).encode("utf-8")
+
+
+def test_power_lost_alarm_uses_distinct_title_and_handles_missing_temps():
+    """규약 v1.3: module='power_lost'는 '위변조 경보' 대신 '전력 채널 두절 경보' 제목으로 발송한다."""
+    sent_mail = []
+    sent_tg = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    msg = _signed_custom_alarm(module="power_lost", seq=1, include_temps=False)
+    assert notifier.handle_mqtt("bft/v1/lab01/fr01/det/alarm", msg, now_ms=NOW_MS) == "sent"
+    assert len(sent_mail) == 1 and len(sent_tg) == 1
+    assert "전력 채널 두절 경보" in sent_mail[0][0]
+    assert "위변조 경보" not in sent_mail[0][0]
+    assert "전력 채널 두절 경보 시작" in sent_tg[0]
+    assert "N/A" in sent_tg[0]
+
+
+def test_coalesces_repeated_starts_via_disk_queue_without_false_delayed_label(tmp_path):
+    """반복 start는 디스크 대기열의 summary 항목으로 묶이며 창 끝 발송 시 [지연 전송]이 붙지 않는다."""
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01,fr02",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "BFT_KEY_LAB01_FR02_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(cfg, email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)))
+    t0 = NOW_MS
+    topic1 = "bft/v1/lab01/fr01/det/alarm"
+    topic2 = "bft/v1/lab01/fr02/det/alarm"
+
+    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=1, ts=t0), now_ms=t0) == "sent"
+    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", event="end", seq=2, ts=t0 + 60_000), now_ms=t0 + 60_000) == "ignored_non_start"
+    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=3, ts=t0 + 120_000), now_ms=t0 + 120_000) == "coalesced"
+    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="thermal", seq=4, ts=t0 + 600_000), now_ms=t0 + 600_000) == "coalesced"
+
+    # 다른 module(power_lost) 및 다른 냉장고(fr02)는 즉시 독립 발송
+    assert notifier.handle_mqtt(topic1, _signed_custom_alarm(module="power_lost", seq=5, ts=t0 + 180_000), now_ms=t0 + 180_000) == "sent"
+    assert notifier.handle_mqtt(topic2, _signed_custom_alarm(node_id="lab01/fr02/det", module="thermal", seq=1, ts=t0 + 180_000), now_ms=t0 + 180_000) == "sent"
+    assert len(sent_mail) == 3
+
+    # 창 종료 전에는 summary가 나가지 않음
+    assert notifier.process_retry_queue(now_ms=t0 + 599_999) == {"sent": 0, "retried": 0, "dropped": 0}
+    # 창 끝(t0 + 600s)에 summary 1건만 발송되며, [지연 전송]이 잘못 붙지 않고 "10분 안에 3회 발생" 표시
+    assert notifier.process_retry_queue(now_ms=t0 + 600_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 4
+    assert "10분 안에 3회 발생" in sent_mail[-1][0]
+    assert "10분 안에 3회 발생" in sent_mail[-1][1]
+    assert "[지연 전송]" not in sent_mail[-1][0]
+    assert notifier.pending_retries() == 0
+
+
+def test_first_send_failure_then_second_start_delivers_both(tmp_path):
+    """첫 start 전송이 실패한 뒤 두 번째 start가 와도 첫 경보 재시도와 요약 알림이 모두 전달된다."""
+    sent_mail = []
+    mail_ok = {"ready": False}
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_COALESCE_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+
+    def mail_sender(c, subj, txt):
+        if not mail_ok["ready"]:
+            raise OSError("network down")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(cfg, email_sender=mail_sender)
+    t0 = NOW_MS
+    topic = "bft/v1/lab01/fr01/det/alarm"
+
+    # 첫 start 실패 → 대기열 적재
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=1, ts=t0), now_ms=t0) == "send_failed"
+    assert notifier.pending_retries() == 1
+
+    # 2분 뒤 네트워크 복구 상태에서 두 번째 start 도착 → coalesced(요약도 대기열에 별도 적재)
+    mail_ok["ready"] = True
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=2, ts=t0 + 120_000), now_ms=t0 + 120_000) == "coalesced"
+    assert notifier.pending_retries() == 2
+
+    # 즉시 재시도 루프가 첫 경보를 먼저 전달
+    assert notifier.process_retry_queue(now_ms=t0 + 120_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 1
+    assert "위변조 경보" in sent_mail[0][0]
+    assert "회 발생" not in sent_mail[0][0]
+
+    # 창 끝(t0 + 600s)에 요약 알림("10분 안에 2회 발생") 전달
+    assert notifier.process_retry_queue(now_ms=t0 + 600_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 2
+    assert "10분 안에 2회 발생" in sent_mail[1][0]
+    assert notifier.pending_retries() == 0
+
+
+def test_coalesced_summary_survives_restart_and_delivers_at_window_end(tmp_path):
+    """묶는 중 재시작해도 디스크 대기열의 요약 알림이 유실되지 않고 창 끝 시각에 발송된다."""
+    env = {
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    }
+    t0 = NOW_MS
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    msg1 = _signed_custom_alarm(seq=1, ts=t0)
+    msg2 = _signed_custom_alarm(seq=2, ts=t0 + 120_000)
+
+    sent1 = []
+    notifier1 = AlarmNotifier(load_config(env), email_sender=lambda c, subj, txt: sent1.append((subj, txt)))
+    assert notifier1.handle_mqtt(topic, msg1, now_ms=t0) == "sent"
+    assert notifier1.handle_mqtt(topic, msg2, now_ms=t0 + 120_000) == "coalesced"
+    assert len(sent1) == 1
+
+    # 재시작 모사: msg2 재전달은 replay로 차단, 창 끝 시각에 요약 알림 발송
+    sent2 = []
+    notifier2 = AlarmNotifier(load_config(env), email_sender=lambda c, subj, txt: sent2.append((subj, txt)))
+    assert notifier2.pending_retries() == 1
+    assert notifier2.handle_mqtt(topic, msg2, now_ms=t0 + 150_000) == "replay"
+    assert notifier2.process_retry_queue(now_ms=t0 + 600_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent2) == 1
+    assert "10분 안에 2회 발생" in sent2[0][0]
+    assert "[지연 전송]" not in sent2[0][0]
+    assert notifier2.pending_retries() == 0
+
+
+def test_summary_send_failure_retries_with_backoff(tmp_path):
+    """요약 알림 전송이 실패하면 대기열에 남아 지수 백오프로 재시도 후 성공한다."""
+    sent_mail = []
+    mail_ok = {"ready": False}
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_COALESCE_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+
+    def mail_sender(c, subj, txt):
+        if not mail_ok["ready"]:
+            raise TimeoutError("smtp down")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(cfg, email_sender=mail_sender)
+    t0 = NOW_MS
+    topic = "bft/v1/lab01/fr01/det/alarm"
+
+    # 첫 start는 성공, 두 번째 start는 coalesced 요약 대기열 적재
+    mail_ok["ready"] = True
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=1, ts=t0), now_ms=t0) == "sent"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=2, ts=t0 + 120_000), now_ms=t0 + 120_000) == "coalesced"
+
+    # 창 끝 시점에 요약 전송 실패 → 10초 백오프
+    mail_ok["ready"] = False
+    assert notifier.process_retry_queue(now_ms=t0 + 600_000) == {"sent": 0, "retried": 1, "dropped": 0}
+    assert notifier.process_retry_queue(now_ms=t0 + 609_999) == {"sent": 0, "retried": 0, "dropped": 0}
+
+    # 10초 뒤 복구 → 요약 재전송 성공
+    mail_ok["ready"] = True
+    assert notifier.process_retry_queue(now_ms=t0 + 610_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 2
+    assert "10분 안에 2회 발생" in sent_mail[1][0]
+    assert notifier.pending_retries() == 0
+
+
+def test_load_retry_queue_rejects_missing_or_invalid_subject(tmp_path):
+    """#76 후속: 대기열 JSON에서 subject가 누락되거나 문자열이 아닌 항목은 버린다."""
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    bad_items = [
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 1, "channel": "email", "text": "no subject",
+         "attempts": 1, "created_ms": NOW_MS, "next_retry_ms": NOW_MS},
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 2, "channel": "email", "subject": 123, "text": "bad subject",
+         "attempts": 1, "created_ms": NOW_MS, "next_retry_ms": NOW_MS},
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 3, "channel": "email", "subject": "ok", "text": "valid",
+         "attempts": 1, "created_ms": NOW_MS, "next_retry_ms": NOW_MS},
+    ]
+    queue_file.write_text(json.dumps(bad_items), encoding="utf-8")
+    cfg = load_config({"SITE": "lab01", "FRIDGES": "fr01", "ALARM_QUEUE_PATH": str(queue_file)})
+    notifier = AlarmNotifier(cfg)
+    assert notifier.pending_retries() == 1
+
+
+def test_in_flight_released_even_on_unexpected_exception(tmp_path):
+    """#76 후속: 전송 중 예상치 못한 예외(BaseException)가 나도 _in_flight가 반드시 해제된다."""
+    sent_mail = []
+    should_crash = {"on": True}
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+
+    class UnexpectedCrash(BaseException):
+        pass
+
+    def mail_sender(c, subj, txt):
+        if should_crash["on"]:
+            raise UnexpectedCrash("fatal")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(cfg, email_sender=mail_sender)
+    try:
+        notifier.handle_mqtt("bft/v1/lab01/fr01/det/alarm", _signed_custom_alarm(seq=1, ts=NOW_MS), now_ms=NOW_MS)
+        raise AssertionError("UnexpectedCrash가 발생해야 합니다.")
+    except UnexpectedCrash:
+        pass
+
+    assert not notifier._in_flight
+    should_crash["on"] = False
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 1_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 1
+
+
+def test_coalesce_disabled_when_setting_is_zero():
+    """ALARM_COALESCE_S=0이면 반복 start를 묶지 않고 매번 즉시 발송한다."""
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_COALESCE_S": "0",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(cfg, email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)))
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(module="thermal", seq=1, ts=NOW_MS), now_ms=NOW_MS) == "sent"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(module="thermal", seq=2, ts=NOW_MS + 120_000), now_ms=NOW_MS + 120_000) == "sent"
+    assert len(sent_mail) == 2
