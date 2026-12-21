@@ -42,6 +42,17 @@ def capture(client: mqtt.Client, site: str, fridge: str, seconds: float) -> dict
     return grabbed
 
 
+def account_client_id(site: str, username: str) -> str:
+    """게이트웨이가 계정마다 정한 client ID (#135, gateway/README.md의 표). 다른 ID로는 접속이 거부된다."""
+    fixed = {"collector": "gateway", "dashboard": "bft-dashboard-bridge", "eval": "eval"}
+    if username in fixed:
+        return fixed[username]
+    fridge, _, node = username.rpartition("-")
+    if node == "det":
+        return f"det-{site}-{fridge}"
+    return f"{'emu-' if node == 'gt' else ''}{site}-{username}"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m network.attacks", description=__doc__)
     p.add_argument("--host", default="localhost", help="localhost 또는 10.42.0.0/24 주소만 허용")
@@ -53,6 +64,8 @@ def main(argv=None) -> int:
     p.add_argument("--capture-seconds", type=float, default=0.0,
                    help="재전송 공격용으로 정상 표본을 가로채는 시간. 0이면 주입 공격만 보낸다")
     p.add_argument("--username", help="브로커 계정 (비밀번호는 환경변수 BFT_ATTACK_PASSWORD)")
+    p.add_argument("--client-id", help="MQTT client ID. 기본은 --username 계정에 정해진 ID. "
+                                       "같은 계정을 쓰는 노드가 접속 중이면 그 연결이 끊긴다")
     p.add_argument("--clock-skew", action="store_true",
                    help="시계가 틀어진 정상 노드(NTP 위조 등)를 모사한다 (future_ts, past_stale). --keys-file 필요")
     p.add_argument("--keys-file", help="시험 환경의 노드 키 파일 (python -m emulator keygen). --clock-skew에서만 쓴다")
@@ -84,7 +97,8 @@ def main(argv=None) -> int:
         return 0
 
     import os
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, reconnect_on_failure=False)
+    client_id = args.client_id or (account_client_id(args.site, args.username) if args.username else "")
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id, reconnect_on_failure=False)
     if args.username:
         password = os.environ.get("BFT_ATTACK_PASSWORD")
         if not password:
@@ -106,7 +120,7 @@ def main(argv=None) -> int:
             info = client.publish(a.topic, a.payload, qos=1)
             info.wait_for_publish(5)
             if not info.is_published():
-                raise SystemExit(f"브로커가 {a.name}의 수신을 확인하지 않았습니다. 계정과 포트를 확인하세요")
+                raise SystemExit(f"브로커가 {a.name}의 수신을 확인하지 않았습니다. 계정, client ID, 포트를 확인하세요")
             print(f"보냄 {a.name:16s} → 기대 {a.expected:12s} {a.topic}")
     finally:
         client.loop_stop()

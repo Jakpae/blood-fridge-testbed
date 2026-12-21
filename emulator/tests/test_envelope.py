@@ -55,3 +55,12 @@ def test_key_env_name_matches_gateway():
     gateway_rule = lambda node: "BFT_KEY_" + node.upper().replace("/", "_")
     for nid in ("lab01/fr01/pwr", "lab-01/fr-02/env", "lab_1/fr01/gt"):
         assert env_name(nid) == gateway_rule(nid)
+
+
+def test_client_ids_match_gateway_accounts():
+    """게이트웨이가 계정마다 정한 ID (#135). pwr·env는 firmware/common/node.h와 같은 형식이다."""
+    from emulator.publishers import mqtt_client_id
+
+    assert mqtt_client_id("lab01/fr01/pwr") == "lab01-fr01-pwr"
+    assert mqtt_client_id("lab01/fr02/env") == "lab01-fr02-env"
+    assert mqtt_client_id("lab01/fr01/gt") == "emu-lab01-fr01-gt"
