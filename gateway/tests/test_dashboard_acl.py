@@ -42,7 +42,7 @@ def connection(name, port):
     client.on_subscribe = lambda c, u, mid, codes, p: replies.put([r.value for r in codes])
     client.on_publish = lambda c, u, mid, code, p: replies.put(code.value)
     client.on_message = lambda c, u, m: None if m.retain else messages.put(m.topic)
-    client.connect(HOST, port)
+    client.connect(os.getenv("BIND_IP", HOST) if port == 8883 else HOST, port)
     client.loop_start()
     try:
         yield client, replies, messages

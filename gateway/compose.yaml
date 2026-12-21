@@ -12,9 +12,11 @@ services:
       context: .
       dockerfile: broker/Dockerfile
     env_file: .env
-    environment: *no-influx-secrets
+    environment:
+      <<: *no-influx-secrets
+      BIND_IP: ${BIND_IP:-127.0.0.1}
     ports:
-      - "${BIND_IP:-127.0.0.1}:1883:1883"
+      - "127.0.0.1:1883:1883"
       - "${BIND_IP:-127.0.0.1}:8883:8883"
     volumes:
       - ./certs/generated:/certs/generated
