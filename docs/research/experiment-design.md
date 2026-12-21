@@ -15,7 +15,7 @@
 | RQ | 연구 질문 | 연구 가설 (H) |
 | --- | --- | --- |
 | **RQ1 (전송 무결성·차단)** | `docs/interfaces.md`의 2계층 전송 보안(TLS 8883 + ACL + HMAC-SHA256 + `(boot,seq)` 영속 카운터 + `ts` 신선도 검사)은 제어망 네트워크 공격을 정상 트래픽 오차단 없이 차단할 수 있는가? | **H1**: 미서명·위조 서명·ID 사칭·재전송·`boot` 되감기·미래 시각 주입·신선도 만료 지연 재전송(`tele`는 **3,600초 초과**, `det/*`는 **30초 초과**) 공격은 각각 규약(v1.2)상 정확한 실패 코드(`malformed`, `unknown_node`, `id_mismatch`, `auth_fail`, `replay`, `stale`, `future`)로 **100% 차단**된다. *(단, `tele`가 30초~3,600초 늦은 경우는 거부가 아니라 `late`로 수락·저장되며, 이미 수신한 `(boot, seq)`의 재전송은 시각과 무관하게 `replay`로 차단된다.)* 정상 동기화(NTP) 환경에서 정상 메시지 오차단율은 **0%**를 유지한다. |
-| **RQ2 (통신 손실·지연과 물리 탐지·복원)** | 네트워크 패킷 손실(0~20%), 지연, 지터가 실시간 스트리밍 탐지 엔진(`detection/`, 10초→1분 집계, `grace-ms=15000`, `tele` 30~3,600초 `late` / 3,600초 초과 `stale`, `det/*` 30초 초과 `stale`)의 탐지율·탐지 지연·온도 복원 오차·오경보율에 어떤 영향을 미치는가? | **H2a**: 10초 발행·1분 평균 집계 및 결측 유지 CUSUM 구조 덕분에 **패킷 손실률 1~5% 구간에서는 손실 0% 대비 탐지율 저하가 없고** 탐지 지연 증가도 1~2분 이내로 제한된다. *(#68의 0~20% 결과는 한 분 안 표본이 모두 같은 조건(`hold`)에서 나온 것이라 H2a의 근거로 쓰지 않는다. `intra=interp` 조건(#94)으로 재측정한 뒤 판단한다.)*<br>**H2b**: 손실률 10~20% 또는 지연이 `grace-ms`(15 s) 및 `late`/`stale` 경계(`tele` 30 s·3,600 s)에 근접하면 유효 표본 감소 및 구간 결측이 증가하여 탐지 지연과 복원 MAE가 유의하게 상승한다.<br>**H2c**: `pwr` 계측 채널을 손상 없는 독립 경로로 분리한 조건이 양 채널 동시 손상 조건보다 높은 손실률에서도 복원 오차와 탐지 지연을 유의하게 낮게 유지한다. |
+| **RQ2 (통신 손실·지연과 물리 탐지·복원)** | 네트워크 패킷 손실(0~20%), 지연, 지터가 실시간 스트리밍 탐지 엔진(`detection/`, 10초→1분 집계, `grace-ms=15000`, `tele` 30~3,600초 `late` / 3,600초 초과 `stale`, `det/*` 30초 초과 `stale`)의 탐지율·탐지 지연·온도 복원 오차·오경보율에 어떤 영향을 미치는가? | **H2a**: 10초 발행·1분 평균 집계 및 결측 유지 CUSUM 구조 덕분에 **패킷 손실률 1~5% 구간에서는 손실 0% 대비 탐지율 저하가 없고** 탐지 지연 증가도 1~2분 이내로 제한된다. *(#68의 0~20% 결과는 한 분 안 표본이 모두 같은 조건(`hold`)에서 나온 것이라 H2a의 근거로 쓰지 않는다. `intra=interp` 조건(#94, 보간 수정 #103 이후)으로 재측정한 [PR #99](https://github.com/Jakpae/blood-fridge-testbed/pull/99)(리뷰 통과, merge 대기)에서 0%·1%·5%의 `env_only`·`both`, 독립·120초 연속 손실 모두 **공격 4종 각각 30/30건 탐지, 오경보 0건**(종류별 95% 신뢰 하한 약 90%)이었다. 단, PR #99 본문에 1~5%의 종류별 TTD·MAE 세부표는 실려 있지 않으며, 연속 손실 120초·공격 4종만 시험한 범위의 결과다.)*<br>**H2b**: 손실률 10~20% 또는 지연이 `grace-ms`(15 s) 및 `late`/`stale` 경계(`tele` 30 s·3,600 s)에 근접하면 유효 표본 감소 및 구간 결측이 증가하여 탐지 지연과 복원 MAE가 유의하게 상승한다. *([PR #99](https://github.com/Jakpae/blood-fridge-testbed/pull/99) `intra=interp`(#94, 보간 수정 #103 이후), 양 채널 20% 120초 연속 vs 0%, **종류별 30건** 기준: 4종 모두 30/30 탐지(95% 신뢰 하한 약 90%)·오경보 0건이었으나, 시드별 차이(20% 연속 − 0%) 평균은 `offset` MAE `+0.027°C`·TTD `+0.13분`, `multi` MAE `+0.011°C`·TTD `+0.13분`, `defrost_replay` MAE `+0.059°C`·TTD `+0.50분`, `compoff_replay` MAE `+0.038°C`·TTD `+0.80분`으로 재생 계열을 중심으로 오차·지연이 소폭 증가했다. 4종 합산 MAE 중앙값은 두 무리(`offset`·`multi` vs 재생 계열) 사이의 빈틈에 놓이므로 쓰지 않으며, 상세 종류별 표와 한계(120초 연속·4종만 시험)는 5.2.1절 참조.)*<br>**H2c**: `pwr` 계측 채널을 손상 없는 독립 경로로 분리한 조건이 양 채널 동시 손상 조건보다 높은 손실률에서도 복원 오차와 탐지 지연을 유의하게 낮게 유지한다. |
 | **RQ3 (보안 전송 오버헤드)** | 4가지 보안 전송 모드(`평문`, `HMAC`, `TLS`, `HMAC+TLS`) 간 바이트 오버헤드, 종단 간 지연, 연결 수립 시간, ESP32 CPU·전력 비용*(측정 장비 `D7` 확정 후 측정)*의 트레이드오프는 어떠한가? | **H3a**: 지속 연결(persistent MQTT QoS 1)에서 `HMAC` 단독은 `평문` 대비 고정 바이트 증가(봉투 + 64자 hex 태그 + 메타데이터)와 1 ms 미만의 연산 비용만 추가한다.<br>**H3b**: `TLS` 및 `HMAC+TLS`는 초기 핸드셰이크 수립 시간과 재연결 시 에너지 비용이 크게 증가하나, 지속 연결 정상상태의 10초 주기 발행에서는 ESP32 CPU·대역폭 여유 범위 내에서 1분 탐지 주기에 영향을 주지 않는다. |
 | **RQ4 (실물 테스트베드 타당성 — 1차 논문 범위 밖, 후속 확장)** | 시뮬레이션에서 검증한 전력 기반 열모델·가상 온도 센서(증발기 배관 온도 `Te` 대체)·실시간 CUSUM 파이프라인이 실물 소형 냉장고와 ESP32 노드에서도 유효하게 동작하는가? | **H4**: 실물 정상 운전 데이터로 보정한 `ThermalModel`과 `VirtualTemp`(`Te` → `psat_r134a(Te)`)는 실제 센서 위조 및 냉각 차단 시나리오에서 기준 통계 탐지기보다 유의하게 높은 탐지율과 낮은 복원 MAE를 달성한다. *(후속 확장 EXP-D에서 검증)* |
 
@@ -148,10 +148,57 @@
 | `B-06` | `delay_freshness_edge.yaml` | `delay 5000ms 1000ms` / `20000ms 5000ms` / `35000ms 2000ms` (**확정 `[D3]`**) | `env_only` | `none`, `defrost_replay`, `compoff_replay` | `grace-ms`(15 s) 지연 누락, **`late` 비율(`tele` `30 s~3600 s` 지연 수용·저장)**, `stale` 비율(`tele` `>3600 s` / `det/*` `>30 s`), TTD·MAE 급변 구간. **`late` 저장(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨 / [이슈 #27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)) 비교 포함** — "저장 후 전달 vs 신선도" 트레이드오프 분석 |
 | `B-07` | `loss_both_channels.yaml` | `loss 5%`, `10%`, `20%` (**확정 `[D2]`**) | `both` (`env`+`pwr`) | `none`, `defrost_replay`, `compoff_replay` | `env_only` 대비 `pwr` 분리 효과(H2c 검증) |
 | `B-08` | `burst_loss_gilbert.yaml` | `loss gemodel 2% 20%` (버스트 손실, 선택) | `env_only` | `defrost_replay`, `compoff_replay` | 연속 결측(1~5분 단절) 시 `gap_thermal` 복원 오차 및 TTD |
-| `B-09` | `offline_msg_drop.yaml` | 메시지 단위 순수 드롭 0, 1, 5, 10, 20% (`detection replay`, **확정 `[D6]`**) | `env_only` / `both` | 전체 7종 | TCP 재전송 효과를 제거한 순수 결측 민감도. *(#68의 0~20% 결과는 한 분 안 표본이 모두 같은 조건(`hold`)에서 나온 것이라 H2a의 근거로 쓰지 않는다. `intra=interp` 조건(#94)으로 재측정한 뒤 판단한다.)* |
+| `B-09` | `offline_msg_drop.yaml` | 메시지 단위 순수 드롭 0, 1, 5, 10, 20% (`detection replay`, **확정 `[D6]`**) | `env_only` / `both` | 전체 7종 | TCP 재전송 효과를 제거한 순수 결측 민감도. *(#68의 0~20% 결과는 한 분 안 표본이 모두 같은 조건(`hold`)에서 나온 것이라 H2a의 근거로 쓰지 않는다. `intra=interp` 조건(#94, 보간 수정 #103 이후)으로 [PR #99](https://github.com/Jakpae/blood-fridge-testbed/pull/99)에서 4종·120초 연속까지 우선 재측정했으며(5.2.1절), 나머지 3종(`spike`, `drift`, `defrost_freeze`)과 더 긴 연속 손실은 후속으로 측정한다.)* |
 
 > **시간 모드 주의 (`docs/interfaces.md` 5장, `detection/README.md`)**:
 > `B-05`/`B-06`처럼 `late`/`stale`(규약 v1.2: `tele` 30~3,600 s `late`, `>3600 s` `stale`, `det/*` `>30 s` `stale`)과 `grace-ms`(15 s) 같은 벽시계 기반 동작을 검증하는 시나리오는 반드시 `--clock wall`, `speed=1` 실시간으로 수행한다. 반면 `B-09`(오프라인 재생)나 장시간 정상 오경보율 측정은 가속 모드(`--clock message`)를 활용해 실행 시간을 단축할 수 있으며, 두 모드의 결과를 혼용하지 않고 별도 표기한다.
+
+#### 5.2.1 `B-09` 오프라인 순수 결측 재측정 결과 ([PR #99](https://github.com/Jakpae/blood-fridge-testbed/pull/99), `intra=interp` #94·보간 수정 #103 이후)
+
+- **실행 조건**: `main` `f306066` 위 `9ef90ca`([PR #103](https://github.com/Jakpae/blood-fridge-testbed/pull/103) `intra_minute_attacked()` 적용 확인), `VirtualFridge(intra="interp", noise=1)`, 시드 `2026~2055`(**공격 종류별 `n = 30`건**), 손실률 `0/1/5/10/20%`, 독립 vs `12틱(120초)` 연속 손실, `env_only`·`both`.
+- **집계 원칙**: `offset`·`multi`(MAE 약 `0.07~0.09°C`)와 재생 계열 `defrost_replay`·`compoff_replay`(MAE 약 `0.56~0.86°C`)는 오차 분포가 두 무리로 갈린다. 4종을 합친 MAE·TTD 중앙값은 두 무리 사이의 빈틈에 놓여 한두 건만 바뀌어도 값이 튀므로 **여기서는 쓰지 않고 공격 종류별 결과와 표본 수(종류별 `30건`)만 보고한다**([Claude 리뷰](https://github.com/Jakpae/blood-fridge-testbed/pull/99#issuecomment-7905084000)).
+- **탐지율과 오경보**: 20개 조건 모두 **공격 종류별 `30/30` 탐지, 오경보 `0건`**이었다. 표본 `30/30`의 95% 신뢰 하한은 약 `90%`(`0.05^(1/30)`)다.
+
+**표 1. 양 채널(`both`) 20% 120초 연속 손실 vs 0% 대응 비교 (종류별 `n = 30`, [Claude 리뷰 표](https://github.com/Jakpae/blood-fridge-testbed/pull/99#issuecomment-7905084000))**
+
+| 종류 | 탐지 (0% / 20% 연속) | MAE 중앙값 0% → 20% 연속 (°C) | 시드별 MAE 차이 중앙값 / 평균 (°C) | 시드별 TTD 차이 평균 (분) |
+| --- | :---: | :---: | ---: | ---: |
+| `offset` | 30/30 / 30/30 | 0.066 → 0.091 | +0.024 / +0.027 | +0.13 |
+| `multi` | 30/30 / 30/30 | 0.085 → 0.085 | +0.002 / +0.011 | +0.13 |
+| `defrost_replay` | 30/30 / 30/30 | 0.774 → 0.856 | +0.012 / +0.059 | +0.50 |
+| `compoff_replay` | 30/30 / 30/30 | 0.562 → 0.579 | +0.003 / +0.038 | +0.80 |
+
+**표 2. 무손실 및 20% 손실의 공격 종류별 요약 (각 행 `n = 30`, TTD·MAE는 중앙값, [PR #99 본문](https://github.com/Jakpae/blood-fridge-testbed/pull/99))**
+
+| 종류 | 조건 | 탐지 건수 (`n=30`) | TTD 중앙값 (분) | 복원 MAE 중앙값 (°C) |
+| --- | --- | :---: | ---: | ---: |
+| `offset` | 0% | 30/30 | 0 | 0.0656 |
+| `offset` | `env_only` 독립 | 30/30 | 0 | 0.0676 |
+| `offset` | `env_only` 12틱(120초) 연속 | 30/30 | 0 | 0.0931 |
+| `offset` | `both` 독립 | 30/30 | 0 | 0.0676 |
+| `offset` | `both` 12틱(120초) 연속 | 30/30 | 0 | 0.0913 |
+| `multi` | 0% | 30/30 | 0 | 0.0850 |
+| `multi` | `env_only` 독립 | 30/30 | 0 | 0.0849 |
+| `multi` | `env_only` 12틱(120초) 연속 | 30/30 | 0 | 0.0860 |
+| `multi` | `both` 독립 | 30/30 | 0 | 0.0877 |
+| `multi` | `both` 12틱(120초) 연속 | 30/30 | 0 | 0.0848 |
+| `defrost_replay` | 0% | 30/30 | 12 | 0.7740 |
+| `defrost_replay` | `env_only` 독립 | 30/30 | 12 | 0.7648 |
+| `defrost_replay` | `env_only` 12틱(120초) 연속 | 30/30 | 12 | 0.8557 |
+| `defrost_replay` | `both` 독립 | 30/30 | 12 | 0.7746 |
+| `defrost_replay` | `both` 12틱(120초) 연속 | 30/30 | 12 | 0.8563 |
+| `compoff_replay` | 0% | 30/30 | 16 | 0.5621 |
+| `compoff_replay` | `env_only` 독립 | 30/30 | 16 | 0.5430 |
+| `compoff_replay` | `env_only` 12틱(120초) 연속 | 30/30 | 17.5 | 0.5716 |
+| `compoff_replay` | `both` 독립 | 30/30 | 16 | 0.5457 |
+| `compoff_replay` | `both` 12틱(120초) 연속 | 30/30 | 17 | 0.5793 |
+
+- **한계 및 범위**:
+  - **연속 손실은 `12틱(120초)` 한 가지**만 시험했다. 5~30분 등 더 긴 두절 구간에서의 탐지·복원 성능은 이 결과로 말할 수 없다.
+  - **공격은 4종(`offset`, `multi`, `defrost_replay`, `compoff_replay`)만** 시험했다. 본 표 `B-09`의 "전체 7종" 중 나머지 3종(`spike`, `drift`, `defrost_freeze`)은 미포함이다.
+  - PR #99 본문에는 0%와 20%의 종류별 표만 실려 있으므로, 1~5%·10% 구간의 종류별 TTD·MAE는 후속으로 `summary_by_kind.csv`와 0% 대비 시드별 차이를 확보한 뒤 보강한다.
+  - 오프라인 순수 결측 실험으로 잡음 배율 1은 가정값이며, 도착 시각은 `ts + 10초`로 고정되어 `late`·`stale` 비율은 0이다. 실시간 `tc netem`·QoS 1 재전송·실물 환경은 검증하지 않았다.
+  - *(PR #99는 리뷰 통과·merge 대기 상태 기준 수치이다.)*
 
 ### 5.3 EXP-C: 보안 전송 오버헤드 측정 실험 (`network/overhead/`)
 
