@@ -96,7 +96,6 @@ def replay_attacks(captured: dict[str, bytes], now_ms: int) -> list[Attack]:
 
     captured: 노드 ID → 가로챈 정상 tele 페이로드(bytes). 토픽은 그 ID에서 만든다.
     게이트웨이가 이미 그 (boot, seq)를 받았다고 가정하므로 재전송은 replay로 막힌다.
-    stale_replay는 ts가 오래된(>3600초) 프레임을 가정한다.
     """
     out = []
     for nid, payload in captured.items():
@@ -108,6 +107,8 @@ def replay_attacks(captured: dict[str, bytes], now_ms: int) -> list[Attack]:
 
 
 def stale_replay_attack(nid: str, old_payload: bytes) -> Attack:
-    """ts가 3600초 넘게 지난 프레임을 재전송 → stale. 신선도 경계(interfaces.md 6장 6단계) 시험."""
+    """게이트웨이가 받지 못한(유실된) 프레임을 3600초 넘게 지나 재전송 → stale (interfaces.md 6장 6단계).
+
+    이미 받은 프레임이면 순번 검사가 먼저라서 replay로 막힌다. 그래서 명령줄 도구는 이 공격을 보내지 않는다."""
     return Attack("stale_replay", f"{PREFIX}/{nid}/tele", old_payload, "stale",
                   "ts가 3600초를 초과한 프레임 재전송")
