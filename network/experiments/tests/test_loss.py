@@ -42,12 +42,126 @@ def test_physical_episode_and_complete_minute_loss(kind):
     assert (data.attack.iloc[240:] == kind).all()
     values, codes = loss.ideal_trace(data.head(3), 2026)
     assert (codes == "ok").all()
-    means = loss.replay_input(values, np.array([[6, 0, 1], [6, 2, 0]]))
-    assert means.iloc[0].equals(values.iloc[0])
+    usable = codes == "ok"
+    usable[0, 1] = usable[1, 2] = False
+    usable[0, 2, :-1] = False
+    means = loss.replay_input(values, usable)
+    assert means.iloc[0].notna().all()
     assert means.iloc[1].isna().tolist() == [True, True, False, False]
     assert means.iloc[2].isna().tolist() == [False, False, True, True]
-    assert means.at[2, "T"] == values.at[2, "T"]
-    assert not values.isna().any().any()
+    assert means.at[2, "T"] == values[0, 2, -1]["T"]
+
+
+def test_interp_averages_only_received_ticks_per_channel():
+    data = loss.trajectory("multi", 2026).head(8)
+    values, codes = loss.ideal_trace(data, 2026, "interp", 1)
+    usable = codes == "ok"
+    full = loss.replay_input(values, usable)
+    # 가상 노드가 각 표본을 전송 단위로 반올림하기 전의 분 평균과 비교한다.
+    for field, original, tol in (("T", "T_rep", .005), ("P", "P_rep", .0005),
+                                 ("W", "W", .05), ("Ta", "Ta", .005)):
+        np.testing.assert_allclose(full[field], data[original], atol=tol)
+    usable[0, :, [0, 2, 5]] = False
+    usable[1, :, [1, 3, 4, 5]] = False
+    partial = loss.replay_input(values, usable)
+    for minute in range(len(data)):
+        env = values[0, minute, [1, 3, 4]]
+        pwr = values[1, minute, [0, 2]]
+        assert partial.at[minute, "T"] == pytest.approx(sum(v["T"] for v in env) / 3)
+        assert partial.at[minute, "P"] == pytest.approx(sum(v["P"] for v in env) / 300)
+        assert partial.at[minute, "W"] == pytest.approx(sum(v["W"] for v in pwr) / 2)
+        assert partial.at[minute, "Ta"] == pytest.approx(sum(v["Ta"] for v in pwr) / 2)
+    assert (partial["T"] - full["T"]).abs().max() > .01
+    usable[:, [0, 3, -1]] = False
+    empty = loss.replay_input(values, usable)
+    assert len(empty) == len(data) and empty.iloc[[0, 3, -1]].isna().all().all()
+
+
+def test_burst_length_pairing_and_rate():
+    profiles = loss.cases("replay", loss.TARGETS, loss.RATES, "interp", 1, (12,))
+    previous = None
+    for env, both in zip(profiles[::2], profiles[1::2]):
+        mask = loss.keep_mask(2026, 330, both)
+        one = loss.keep_mask(2026, 330, env)
+        assert np.array_equal(one[0], mask[0]) and one[1].all()
+        assert np.array_equal(mask, loss.keep_mask(2026, 330, both))
+        if previous is not None:
+            assert np.all(mask <= previous)
+        for channel in mask.reshape(2, -1):
+            edges = np.flatnonzero(np.diff(np.r_[True, channel, True]))
+            assert np.all(edges[1::2] - edges[::2] == 12)
+            assert abs((~channel).mean() - both.profile.loss_pct / 100) < 12 / len(channel)
+        previous = mask
+    assert not np.array_equal(mask[0], mask[1])
+    assert not np.array_equal(mask, loss.keep_mask(2027, 330, both))
+    assert (~mask[0].any(axis=1)).any() and (mask[0].sum(axis=1) == 3).any()
+
+
+def test_interp_cache_and_summary_use_actual_inputs(monkeypatch):
+    frames = []
+
+    def score(artifact, data, frame, *args):
+        frames.append(frame)
+        return dict(detected=True, delay_min=0, MAE_restored=0, MAE_reported=1)
+
+    monkeypatch.setattr(loss, "model", lambda path: None)
+    monkeypatch.setattr(loss, "score", score)
+    profiles = loss.cases("replay", ["env_only"], [0, 1], "interp", 1, (1, 12))
+    rows = loss.replay_group((None, "offset", 2026, 1, profiles))
+    assert len(frames) == 3
+    assert rows[0]["env_missing_min"] == rows[2]["env_missing_min"] == 0
+    assert not frames[0].equals(frames[1])
+    assert frames[0][["W", "Ta"]].equals(frames[1][["W", "Ta"]])
+    groups = list(loss.summarize(rows))
+    assert len(groups) == 4
+    assert {(g["loss_model"], g["burst_ticks"]) for g in groups} == {("iid", 1), ("burst", 12)}
+    assert all(g["intra"] == "interp" and g["noise"] == 1 for g in groups)
+
+
+def test_only_identical_warmup_is_reused(monkeypatch):
+    starts = []
+
+    class Detector:
+        def __init__(self, artifact):
+            self.count = 0
+
+        def state_dict(self):
+            return {"count": self.count}
+
+        def load_state(self, state):
+            self.count = state["count"]
+            starts.append(self.count)
+
+        def process(self, ts, t, p, w, ta):
+            assert ts == self.count * loss.MINUTE
+            self.count += 1
+            return SimpleNamespace(T_rep=t, T_est=t, alarm=False, events=[])
+
+    monkeypatch.setattr(loss, "StreamingDetector", Detector)
+    data = loss.trajectory("offset", 2026)
+    values, codes = loss.ideal_trace(data, 2026, "interp", 1)
+    frame = loss.replay_input(values, codes == "ok")
+    cache = {}
+    loss.score(None, data, frame, 0, cache)
+    frame.at[239, "T"] += .1
+    expected = loss.score(None, data, frame, 0)
+    assert loss.score(None, data, frame, 0, cache) == expected
+    assert starts == [239]
+    frame.at[238, "T"] += .1
+    assert loss.score(None, data, frame, 0, cache) == loss.score(None, data, frame, 0)
+    assert starts == [239]
+
+
+@pytest.mark.parametrize("options", [
+    ["--burst-ticks", "0"], ["--burst-ticks", "12", "12"], ["--burst-ticks", "1980"],
+    ["--noise", "1"], ["--intra", "interp", "--noise", "-1"],
+    ["--intra", "interp", "--noise", "nan"], ["--mode", "live", "--intra", "interp"],
+    ["--mode", "edge", "--burst-ticks", "12"],
+])
+def test_replay_options_rejected_before_output(tmp_path, options):
+    with pytest.raises(SystemExit) as error:
+        main(["loss", "--output", str(tmp_path / "out"), *options])
+    assert error.value.code == 2 and not (tmp_path / "out").exists()
 
 
 def test_measured_freshness_and_stored_view():

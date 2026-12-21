@@ -12,13 +12,15 @@ python -m network.experiments loss --trials 1 --kinds offset --output network/ex
 
 ### B-09 순수 메시지 드롭
 
-아래는 5개 손실률 × 2개 채널 조건 × 4개 시나리오 × 30회로 총 1,200개 에피소드를 실행하는 예다.
+아래 예는 보간 표본에서 독립 손실과 12틱 연속 손실을 비교한다.
+5개 손실률 × 2개 채널 조건 × 2개 손실 방식 × 4개 시나리오 × 30회로 2,400행을 만든다.
+0%에서는 같은 기준 에피소드를 반복 표기하므로 두 방식의 행을 독립 표본으로 합치지 않는다.
 모델을 생략하면 실행마다 fr01용 모델을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
 직접 만든 신뢰할 수 있는 joblib 파일만 지정한다. 모든 실행에서 새 출력 폴더를 지정한다.
 
 ```sh
 python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
-python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --targets env_only both --jobs 4 --output network/experiments/results/b09
+python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --intra interp --noise 1 --burst-ticks 1 12 --targets env_only both --jobs 4 --output network/experiments/results/b09-interp
 ```
 
 - `--rates 0 1 5 10 20`이 기본값이다. [기존 YAML](../impair/scenarios/)에서 설정을 읽는다.
@@ -28,11 +30,27 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
   가상 냉장고의 전날 기록을 먼저 생성하고 정상 240분과 시나리오 90분을 평가한다.
   `gt`는 평가에만 사용한다. 실제 장비와 연결하지 않는다.
 - `--seed 2026 --trials 30`은 2026~2055의 대응 시드다. 같은 시나리오와 시드에서는 물리 궤적을
-  고정한다. 드롭은 10초 메시지마다 독립적으로 추첨한다. 같은 시드의 조건끼리는 채널별 난수열을 재사용해
-  손실률만 높이면 앞서 빠진 표본도 계속 빠진다. `--jobs`는 오프라인 병렬 작업 수다(기본 1).
-- 에뮬레이터의 한 분 안에서는 T·P·W·Ta가 각각 여섯 번 동일하다. 한 건 이상 남으면 그 값이 분 평균이다.
-  한 채널의 여섯 건이 모두 빠지면 그 채널을 결측으로 둔다. 분 자체는 삭제하지 않는다.
-  같은 에피소드에서 결측 분과 채널이 같을 때만 탐지 결과를 재사용한다. 수신 건수는 조건별로 계산한다.
+  고정한다. 같은 손실 방식과 길이에서는 두 채널의 난수열을 따로 생성하고, 환경 채널 손실 위치는
+  `env_only`와 `both`에서 같다. 손실률을 높이면 앞서 빠진 표본도 계속 빠진다.
+  `--jobs`는 시드 단위 병렬 작업 수다(기본 1).
+- 기본값 `--intra hold --noise 0 --burst-ticks 1`은 기존 B-09의 분 안 고정값과 독립 손실을 유지한다.
+  `--intra interp`는 [에뮬레이터](../../emulator/README.md)의 보간과 센서 잡음을 사용한다.
+  잡음 배율은 이때 기본 1이며 실측값이 아니다. 0을 주면 잡음 없이 보간한다.
+  전력 W는 계단을 유지하고 잡음만 더한다. 에뮬레이터가 분 평균을 보정한 후 전송 단위 반올림과
+  음수 전력 제한을 적용하므로 무손실에서도 hold와 작은 차이가 생길 수 있다.
+- `--burst-ticks`에는 공백으로 구분한 길이를 준다. 1은 10초 메시지마다 독립 추첨하는 `iid`다.
+  N ≥ 2는 N틱 묶음을 통째로 빼는 `burst`다. 12틱은 120초이며 분 경계를 넘을 수 있다.
+  채널당 묶음 수는 1,980틱 × 설정 손실률(0~1) ÷ N의 정수 부분에 소수 부분만큼의 확률로
+  1을 더한다. 시작점을 무작위 순서로 뽑아 묶음 사이에 최소 한 틱을 남긴다. 실현 손실률은
+  `1 - env_received / 1980`, `1 - pwr_received / 1980`으로 채널별 확인한다.
+  보간과 연속 손실 옵션은 오프라인 B-09 전용이다.
+- 검증한 10초 메시지를 채널별로 선별한 뒤 탐지기의 `MinuteBinner`로 UTC 분 평균을 낸다.
+  환경의 T·P와 전력의 W·Ta는 각각 살아남은 표본만 사용한다. P는 kPa에서 bar로 변환한다.
+  한 분 전체가 빠진 채널은 결측으로 두고 빈 분도 유지한다. hold는 동일값의 반복 덧셈 오차를
+  피하려고 살아남은 첫 값만 쓴다. 수신 건수는 모든 표본을 센다.
+- 같은 에피소드에서 네 필드의 분별 값과 결측이 모두 같을 때만 평가 결과를 재사용한다.
+  같은 시드 안에서 처음 239분의 입력이 일치하면 탐지기 상태와 해당 구간 출력을 복사해 이어 간다.
+  마지막 정상 분은 다음 분의 보간 영향을 받을 수 있어 다시 계산한다.
 - `detection replay`와 같은 `StreamingDetector.process`를 호출한다. 경보 발생·해제 이벤트를 보존하고
   `detection.evaluate`로 평가한다. 오프라인 시각은 시작 분을 0으로 둔 상대 시각이다.
 - `clock=ideal`은 이 실험 CSV의 표기다. 순서가 유지되고 살아남은 메시지가 10초 구간 종료와 동시에
@@ -72,6 +90,7 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   `late_ratio`와 `stale_ratio`는 각각 수신 판정 전체에 대한 비율이다. 분모가 없으면 비워 둔다.
   `grace_drops`는 분이 이미 닫힌 뒤 도착한 `ok` 건수다.
 - `summary.csv`는 전송 방식·시나리오·집계 방법·채널·손실률·지연·지터별 요약이다.
+  `intra`, `noise`, `loss_model`, `burst_ticks`도 에피소드와 두 요약 파일에 기록하고 구분한다.
   `summary_by_kind.csv`는 같은 조건을 시나리오 종류(`cps_attack`)별로 더 나눈다.
   탐지율은 정상 대조군을 제외한 에피소드 중 탐지된 비율이다. 수신·판정 비율은 산술평균,
   탐지 지연(`delay_min`, 분)과 보고·복원 MAE(°C)는 중앙값이다. 미탐의 지연과 경보 활성 구간이
