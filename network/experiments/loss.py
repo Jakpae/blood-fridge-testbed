@@ -48,12 +48,16 @@ class Case:
     burst_ticks: int = 1
 
 
-def cases(mode, targets, rates, intra="hold", noise=0.0, burst_ticks=(1,)):
+def cases(mode, targets, rates, intra="hold", noise=0.0, burst_ticks=(1,), edge_delay_ms=None):
     if mode == "edge":
         base = NetemScenario.load(PROFILES / "delay_freshness_edge.yaml")
-        return [Case("B-06", "env_only", p) for p in (
-            replace(base, delay_ms=5000, jitter_ms=1000), base,
-            replace(base, delay_ms=35000, jitter_ms=2000))]
+        profiles = (replace(base, delay_ms=5000, jitter_ms=1000), base,
+                    replace(base, delay_ms=35000, jitter_ms=2000))
+        selected = [Case("B-06", "env_only", p) for p in profiles
+                    if edge_delay_ms is None or p.delay_ms == edge_delay_ms]
+        if edge_delay_ms is not None and len(selected) != 1:
+            raise ValueError("선택한 B-06 지연 조건과 YAML 설정이 일치하지 않습니다")
+        return selected
     result = []
     for rate in rates:
         profile = NetemScenario.load(PROFILES / f"loss_{rate:02}.yaml")
@@ -281,7 +285,8 @@ def summarize(rows, *, by_kind=False):
 
 
 def run(args, artifact):
-    profiles = cases(args.mode, args.targets, args.rates, args.intra, args.noise, args.burst_ticks)
+    profiles = cases(args.mode, args.targets, args.rates, args.intra, args.noise, args.burst_ticks,
+                     args.edge_delay_ms)
     tasks = [(artifact, kind, args.seed + i, i + 1, profiles)
              for i in range(args.trials) for kind in args.kinds]
     args.output.mkdir(parents=True, exist_ok=False)
@@ -315,6 +320,8 @@ def main(argv):
     cli.add_argument("--output", required=True, type=Path)
     cli.add_argument("--artifact", type=Path, help="직접 학습한 fr01 모델")
     cli.add_argument("--mode", choices=("replay", "live", "edge"), default="replay")
+    cli.add_argument("--edge-delay-ms", type=int, choices=(5000, 20000, 35000),
+                     help="edge에서 실행할 지연 조건 하나(ms). 생략하면 세 조건을 모두 실행")
     cli.add_argument("--intra", choices=INTRA_MODES, default="hold")
     cli.add_argument("--noise", type=float, help="interp 잡음 배율 (기본 1)")
     cli.add_argument("--burst-ticks", type=int, nargs="+", default=[1],
@@ -327,6 +334,8 @@ def main(argv):
     cli.add_argument("--kinds", nargs="+", choices=(*CORE, "none", "spike", "drift", "defrost_freeze"),
                      default=CORE)
     args = cli.parse_args(argv)
+    if args.edge_delay_ms is not None and args.mode != "edge":
+        cli.error("--edge-delay-ms는 --mode edge에서만 지원합니다")
     if args.noise is None:
         args.noise = 1.0 if args.intra == "interp" else 0.0
     if not math.isfinite(args.noise) or args.noise < 0 or (args.intra == "hold" and args.noise):

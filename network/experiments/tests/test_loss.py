@@ -35,6 +35,60 @@ def test_paired_masks_and_yaml():
         (5000, 1000), (20000, 5000), (35000, 2000)]
 
 
+@pytest.mark.parametrize("delay,jitter", [(5000, 1000), (20000, 5000), (35000, 2000)])
+def test_single_edge_profile(tmp_path, monkeypatch, delay, jitter):
+    seen = []
+    monkeypatch.setattr(live_loss, "preflight", lambda args: None)
+
+    def capture(task):
+        seen.extend(task[-1])
+        return []
+
+    monkeypatch.setattr(live_loss, "live_group", capture)
+    assert main(["loss", "--mode", "edge", "--edge-delay-ms", str(delay), "--trials", "1",
+                 "--artifact", "unused", "--kinds", "offset", "--output", str(tmp_path / "edge")]) == 0
+    case, = seen
+    assert (case.profile.delay_ms, case.profile.jitter_ms) == (delay, jitter)
+
+
+def test_namespace_loopbacks_and_permanent_neighbors(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    current = 0
+    commands = []
+
+    def unshare(flag):
+        nonlocal current
+        current += 1
+
+    def setns(fd, flag):
+        nonlocal current
+        current = fd
+
+    def namespace(path):
+        fd = current
+        return nullcontext(SimpleNamespace(fileno=lambda: fd))
+
+    monkeypatch.setattr(live_loss, "open", namespace, raising=False)
+    monkeypatch.setattr(os, "CLONE_NEWNET", 1, raising=False)
+    monkeypatch.setattr(os, "unshare", unshare, raising=False)
+    monkeypatch.setattr(os, "setns", setns, raising=False)
+    broker = SimpleNamespace(pid=42, terminate=lambda: None, poll=lambda: None)
+    monkeypatch.setattr(live_loss.subprocess, "Popen", lambda cmd: nullcontext(broker))
+    monkeypatch.setattr(live_loss, "ip", lambda *args: commands.append((current, args)))
+    with live_loss.links(tmp_path):
+        assert current == 2
+    assert current == 0
+    for ns in (1, 2):
+        assert next(args for n, args in commands if n == ns) == ("link", "set", "lo", "up")
+    macs = {args[2]: args[4] for _, args in commands if args[:2] == ("link", "set") and args[3] == "address"}
+    assert len(set(macs.values())) == 4
+    for i in range(2):
+        tx, rx = f"bft{i}", f"rx{i}"
+        for ns, dev, other, peer in [(1, rx, tx, 2 + 4*i), (2, tx, rx, 1 + 4*i)]:
+            assert (ns, ("neigh", "replace", f"10.42.0.{peer}", "lladdr", macs[other],
+                         "dev", dev, "nud", "permanent")) in commands
+
+
 @pytest.mark.parametrize("kind", (*loss.CORE, "spike", "drift", "defrost_freeze"))
 def test_physical_episode_and_complete_minute_loss(kind):
     data = loss.trajectory(kind, 2026)
@@ -156,6 +210,8 @@ def test_only_identical_warmup_is_reused(monkeypatch):
 
 
 @pytest.mark.parametrize("options", [
+    ["--edge-delay-ms", "5000"], ["--mode", "live", "--edge-delay-ms", "20000"],
+    ["--mode", "edge", "--edge-delay-ms", "10000"],
     ["--burst-ticks", "0"], ["--burst-ticks", "12", "12"], ["--burst-ticks", "1980"],
     ["--noise", "1"], ["--intra", "interp", "--noise", "-1"],
     ["--intra", "interp", "--noise", "nan"], ["--mode", "live", "--intra", "interp"],
