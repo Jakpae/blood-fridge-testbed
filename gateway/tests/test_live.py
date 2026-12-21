@@ -11,6 +11,7 @@ import pytest
 from dotenv import dotenv_values
 
 from collector.settings import DB, FRIDGES, HOST, MQTT_CA, SITE
+from collector.topology import client_id
 
 pytestmark = pytest.mark.skipif(os.getenv("LIVE") != "1", reason="실행 중인 게이트웨이 필요")
 
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.skipif(os.getenv("LIVE") != "1", reason="실행 중인 
 @pytest.mark.parametrize("fridge", FRIDGES)
 def test_acl(port, fridge):
     replies = Queue()
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id(SITE, f"{fridge}-det"), protocol=mqtt.MQTTv5)
     client.username_pw_set(f"{fridge}-det", os.environ[f"MQTT_{fridge.upper()}_DET"])
     if port == 8883:
         client.tls_set(MQTT_CA or "certs/generated/ca.crt")

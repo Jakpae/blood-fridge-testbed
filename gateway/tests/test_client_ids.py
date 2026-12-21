@@ -1,0 +1,102 @@
+"""임시 루프백 브로커에서 계정별 ID 거부와 정상 세션 보존을 확인한다."""
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from queue import Queue
+
+import paho.mqtt.client as mqtt
+import pytest
+
+from broker.policy import policy
+
+HOST = "127.0.0.1"
+TOPIC = "bft/v1/lab01/fr01/pwr/tele"
+POWER = "lab01-fr01-pwr"
+
+
+@pytest.fixture
+def broker(tmp_path, monkeypatch):
+    # LIVE와 Linux CI 모두 실제 게이트웨이 대신 이 시험의 새 계정과 빈 세션만 쓴다.
+    if os.getenv("LIVE") != "1" and not os.getenv("MOSQUITTO_BIN"):
+        pytest.skip("LIVE=1 또는 CI의 MOSQUITTO_BIN 필요")
+    binary = shutil.which(os.getenv("MOSQUITTO_BIN") or "mosquitto")
+    plugin = os.getenv("MOSQUITTO_DYNSEC") or next(Path("/usr/lib").glob("*/mosquitto_dynamic_security.so"), None)
+    if not binary or not plugin:
+        pytest.skip("로컬 Mosquitto와 Dynamic Security 플러그인 필요")
+    monkeypatch.setenv("SITE", "lab01")
+    monkeypatch.setenv("FRIDGES", "fr01")
+    for user in ("FR01_ENV", "FR01_PWR", "FR01_GT", "FR01_DET", "COLLECTOR", "EVAL", "DASHBOARD"):
+        monkeypatch.setenv("MQTT_" + user, secrets.token_hex(16))
+    (tmp_path / "policy.json").write_text(json.dumps(policy()), encoding="utf-8")
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        port = sock.getsockname()[1]
+    (tmp_path / "broker.conf").write_text(
+        f"listener {port} {HOST}\nallow_anonymous false\nplugin {plugin}\n"
+        "plugin_opt_config_file policy.json\n", encoding="utf-8")
+    with subprocess.Popen([binary, "-c", "broker.conf"], cwd=tmp_path) as proc:
+        try:
+            for _ in range(100):
+                assert proc.poll() is None
+                try:
+                    with socket.create_connection((HOST, port), timeout=.2):
+                        break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                pytest.fail("임시 브로커 시작 시간 초과")
+            yield port
+        finally:
+            proc.terminate()
+
+
+@contextmanager
+def session(port, user, identity, *, denied=False):
+    connected, packets = Queue(), Queue()
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, identity, clean_session=user != "collector",
+                         reconnect_on_failure=False)
+    client.username_pw_set(user, os.environ["MQTT_" + user.upper().replace("-", "_")])
+    client.on_connect = lambda c, u, flags, reason, props: connected.put((reason.value, flags.session_present))
+    client.on_subscribe = lambda c, u, mid, codes, props: packets.put(codes[0].value)
+    client.on_message = lambda c, u, msg: packets.put(msg.payload)
+    client.connect(HOST, port)
+    client.loop_start()
+    try:
+        code, present = connected.get(timeout=5)
+        assert code == (135 if denied else 0)
+        yield client, packets, present
+    finally:
+        client.disconnect()
+        client.loop_stop()
+
+
+def test_live_power_connection_survives_wrong_account(broker):
+    with session(broker, "fr01-pwr", POWER) as (power, _, _):
+        with session(broker, "fr01-env", POWER, denied=True):
+            pass
+        # 자동 재접속 없이 원래 연결에서 PUBACK를 받아야 한다.
+        ack = power.publish(TOPIC, b"connected", qos=1)
+        ack.wait_for_publish(timeout=5)
+        assert ack.is_published()
+
+
+def test_live_offline_collector_keeps_queued_sample(broker):
+    with session(broker, "collector", "gateway") as (collector, events, _):
+        collector.subscribe(TOPIC, qos=1)
+        assert events.get(timeout=5) == 1
+    sample = secrets.token_bytes(12)
+    with session(broker, "fr01-pwr", POWER) as (power, _, _):
+        ack = power.publish(TOPIC, sample, qos=1)
+        ack.wait_for_publish(timeout=5)
+        assert ack.is_published()
+    with session(broker, "fr01-env", "gateway", denied=True):
+        pass
+    with session(broker, "collector", "gateway") as (_, events, present):
+        assert present
+        assert events.get(timeout=5) == sample
