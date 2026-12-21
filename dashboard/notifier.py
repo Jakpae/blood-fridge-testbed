@@ -274,17 +274,126 @@ def _resolve_queue_path(cfg: DashboardConfig) -> str:
     return ""
 
 
-def _load_retry_queue(path: str) -> list[dict]:
-    """디스크에 저장된 채널별 경보 재시도 대기열을 불러온다 (비밀정보 미포함)."""
+def _resolve_dropped_path(queue_path: str) -> str:
+    if not queue_path:
+        return ""
+    target = Path(queue_path)
+    return str(target.with_name(f"{target.stem}.dropped.json"))
+
+
+def _load_dropped_counts(path: str) -> dict[str, int]:
+    """디스크에 저장된 채널별 대기열 생략(초과 폐기) 건수를 불러온다."""
     if not path:
-        return []
+        return {}
     target = Path(path)
     if not target.exists():
-        return []
+        return {}
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {}
+        loaded: dict[str, int] = {}
+        for ch, cnt in raw.items():
+            if ch in ("telegram", "email") and type(cnt) is int and cnt > 0:
+                loaded[ch] = cnt
+        return loaded
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"[alarm][WARNING] 생략 건수 파일 읽기 실패 ({target}): {type(exc).__name__}", flush=True)
+        return {}
+
+
+def _save_dropped_counts(path: str, counts: dict[str, int]) -> None:
+    """채널별 대기열 생략 건수를 원자적으로 저장한다(모두 0이면 파일 정리)."""
+    if not path:
+        return
+    target = Path(path)
+    active = {ch: int(cnt) for ch, cnt in counts.items() if ch in ("telegram", "email") and cnt > 0}
+    try:
+        if not active:
+            if target.exists():
+                target.unlink()
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f"{target.name}.tmp")
+        tmp.write_text(json.dumps(active, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        print(f"[alarm][WARNING] 생략 건수 파일 저장 실패 ({target}): {type(exc).__name__}", flush=True)
+
+
+def _trim_queue(
+    queue: list[dict],
+    *,
+    in_flight: set[tuple[str, int, int, str, str]] | None = None,
+    max_items: int | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """대기열이 max_items를 넘으면 첫 경보와 전송 중(_in_flight) 항목을 남기고 정리한다.
+
+    버리는 순서:
+      1순위: 요약 항목 (kind == 'summary', 오래된 순)
+      2순위: 냉장고·module·채널별 첫 경보를 제외한 중간 반복 경보 (오래된 순)
+      3순위: 위 항목이 없을 때만 전송 중이 아닌 가장 오래된 항목
+    """
+    limit = MAX_QUEUE_ITEMS if max_items is None else max_items
+    if len(queue) <= limit:
+        return list(queue), []
+
+    protected_keys = in_flight or set()
+    working = list(enumerate(queue))
+    dropped: list[dict] = []
+
+    while len(working) > limit:
+        # 각 (id, module, channel)에서 가장 이른 kind='alarm' 항목을 첫 경보로 보호한다.
+        first_alarm_indices: set[int] = set()
+        earliest_by_group: dict[tuple[str, str, str], tuple[tuple[int, int, int, int], int]] = {}
+        for idx, item in working:
+            if item.get("kind", "alarm") != "alarm":
+                continue
+            gkey = (item["id"], str(item.get("module", "unknown")), item["channel"])
+            order = (item["created_ms"], item["boot"], item["seq"], idx)
+            prev = earliest_by_group.get(gkey)
+            if prev is None or order < prev[0]:
+                earliest_by_group[gkey] = (order, idx)
+        for _, idx in earliest_by_group.values():
+            first_alarm_indices.add(idx)
+
+        def _evict_priority(entry: tuple[int, dict]) -> tuple[int, int, int, int, int] | None:
+            idx, item = entry
+            if _item_key(item) in protected_keys:
+                return None
+            is_summary = item.get("kind", "alarm") == "summary"
+            if is_summary:
+                tier = 0
+            elif idx not in first_alarm_indices:
+                tier = 1
+            else:
+                tier = 2
+            return (tier, item["created_ms"], item["boot"], item["seq"], idx)
+
+        candidates = [(_evict_priority(e), pos) for pos, e in enumerate(working)]
+        evictable = [(prio, pos) for prio, pos in candidates if prio is not None]
+        if not evictable:
+            # 남은 항목이 모두 전송 중이면 지금 버리지 않는다.
+            break
+        _, drop_pos = min(evictable, key=lambda pair: pair[0])
+        _, dropped_item = working.pop(drop_pos)
+        dropped.append(dropped_item)
+
+    return [item for _, item in working], dropped
+
+
+def _load_retry_queue(path: str, *, max_items: int | None = None) -> tuple[list[dict], dict[str, int]]:
+    """디스크에 저장된 채널별 경보 재시도 대기열을 불러온다 (비밀정보 미포함)."""
+    limit = MAX_QUEUE_ITEMS if max_items is None else max_items
+    if not path:
+        return [], {}
+    target = Path(path)
+    if not target.exists():
+        return [], {}
     try:
         raw = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(raw, list):
-            return []
+            return [], {}
         loaded: list[dict] = []
         for item in raw:
             if not isinstance(item, dict):
@@ -296,10 +405,21 @@ def _load_retry_queue(path: str) -> list[dict]:
             if any(type(item.get(k)) is not int for k in ("boot", "seq", "attempts", "created_ms", "next_retry_ms")):
                 continue
             loaded.append(item)
-        return loaded[-MAX_QUEUE_ITEMS:]
+        kept, dropped = _trim_queue(loaded, max_items=limit)
+        dropped_counts: dict[str, int] = {}
+        for item in dropped:
+            ch = item["channel"]
+            dropped_counts[ch] = dropped_counts.get(ch, 0) + 1
+            print(
+                f"[alarm][WARNING] 재시도 대기열 한도({limit}) 초과로 로드 시 생략: "
+                f"{item.get('kind', 'alarm')} {ch} {item['id']} "
+                f"boot={item['boot']} seq={item['seq']}",
+                flush=True,
+            )
+        return kept, dropped_counts
     except (OSError, ValueError, TypeError) as exc:
         print(f"[alarm][WARNING] 재시도 대기열 읽기 실패 ({target}): {type(exc).__name__}", flush=True)
-        return []
+        return [], {}
 
 
 def _save_retry_queue(path: str, queue: list[dict]) -> None:
@@ -348,9 +468,17 @@ class AlarmNotifier:
         self._email_sender = email_sender
         self._lock = threading.Lock()
         self._in_flight: set[tuple[str, int, int, str, str]] = set()
+        self._drop_notice_in_flight: set[str] = set()
         self._last: dict[str, tuple[int, int]] = _load_alarm_state(self.cfg.alarm_state_path)
         self._queue_path: str = _resolve_queue_path(self.cfg)
-        self._queue: list[dict] = _load_retry_queue(self._queue_path)
+        self._dropped_path: str = _resolve_dropped_path(self._queue_path)
+        self._dropped: dict[str, int] = _load_dropped_counts(self._dropped_path)
+        self._queue, load_dropped = _load_retry_queue(self._queue_path, max_items=MAX_QUEUE_ITEMS)
+        if load_dropped:
+            for ch, cnt in load_dropped.items():
+                self._dropped[ch] = self._dropped.get(ch, 0) + cnt
+            _save_dropped_counts(self._dropped_path, self._dropped)
+            _save_retry_queue(self._queue_path, self._queue)
         self._coalesce: dict[tuple[str, str], dict] = {}
         if self.cfg.allow_unsigned_alarms:
             print(
@@ -386,6 +514,26 @@ class AlarmNotifier:
         delay_s = min(base * (2**exponent), cap)
         return int(delay_s * 1000)
 
+    def _apply_queue_trim_unlocked(self) -> None:
+        kept, dropped = _trim_queue(
+            self._queue,
+            in_flight=self._in_flight,
+            max_items=MAX_QUEUE_ITEMS,
+        )
+        if not dropped:
+            return
+        self._queue = kept
+        for item in dropped:
+            ch = item["channel"]
+            self._dropped[ch] = self._dropped.get(ch, 0) + 1
+            print(
+                f"[alarm][WARNING] 재시도 대기열 한도({MAX_QUEUE_ITEMS}) 초과로 생략: "
+                f"{item.get('kind', 'alarm')} {ch} {item['id']} "
+                f"boot={item['boot']} seq={item['seq']}",
+                flush=True,
+            )
+        _save_dropped_counts(self._dropped_path, self._dropped)
+
     def _enqueue_failure_unlocked(
         self,
         *,
@@ -402,6 +550,7 @@ class AlarmNotifier:
         if any(_item_key(existing) == key for existing in self._queue):
             return key
         created_ms = int(body.get("ts", now_ms))
+        module = str(body.get("v", {}).get("module", "unknown"))
         item = {
             "id": key[0],
             "boot": key[1],
@@ -409,6 +558,7 @@ class AlarmNotifier:
             "ts": created_ms,
             "channel": channel,
             "kind": kind,
+            "module": module,
             "subject": subject,
             "text": text,
             "attempts": attempts,
@@ -416,14 +566,7 @@ class AlarmNotifier:
             "next_retry_ms": now_ms + self._backoff_ms(attempts) if next_retry_ms is None else next_retry_ms,
         }
         self._queue.append(item)
-        if len(self._queue) > MAX_QUEUE_ITEMS:
-            dropped = self._queue.pop(0)
-            print(
-                f"[alarm][WARNING] 재시도 대기열 한도({MAX_QUEUE_ITEMS}) 초과로 "
-                f"오래된 경보 폐기: {dropped['channel']} {dropped['id']} "
-                f"boot={dropped['boot']} seq={dropped['seq']}",
-                flush=True,
-            )
+        self._apply_queue_trim_unlocked()
         return key
 
     def _upsert_summary_unlocked(
@@ -438,12 +581,15 @@ class AlarmNotifier:
         """
         sum_subject, sum_text = _format_coalesced_summary(bucket, self.cfg.alarm_coalesce_s)
         due_ms = bucket["window_end_ms"]
+        module = bucket.get("module", "unknown")
+        added = False
         for ch in channels:
             key = (bucket["id"], bucket["boot"], bucket["seq"], ch, "summary")
             existing = next((it for it in self._queue if _item_key(it) == key), None)
             if existing is not None:
                 existing["subject"] = sum_subject
                 existing["text"] = sum_text
+                existing["module"] = module
                 existing["created_ms"] = due_ms
                 existing["next_retry_ms"] = due_ms
                 existing["attempts"] = 0
@@ -455,6 +601,7 @@ class AlarmNotifier:
                 "ts": due_ms,
                 "channel": ch,
                 "kind": "summary",
+                "module": module,
                 "subject": sum_subject,
                 "text": sum_text,
                 "attempts": 0,
@@ -462,14 +609,9 @@ class AlarmNotifier:
                 "next_retry_ms": due_ms,
             }
             self._queue.append(item)
-            if len(self._queue) > MAX_QUEUE_ITEMS:
-                dropped = self._queue.pop(0)
-                print(
-                    f"[alarm][WARNING] 재시도 대기열 한도({MAX_QUEUE_ITEMS}) 초과로 "
-                    f"오래된 경보 폐기: {dropped['channel']} {dropped['id']} "
-                    f"boot={dropped['boot']} seq={dropped['seq']}",
-                    flush=True,
-                )
+            added = True
+        if added:
+            self._apply_queue_trim_unlocked()
 
     def pending_retries(self) -> int:
         with self._lock:
@@ -514,7 +656,8 @@ class AlarmNotifier:
             if coalesce_ms > 0:
                 group_key = (str(body["id"]), str(body["v"].get("module", "unknown")))
                 bucket = self._coalesce.get(group_key)
-                if bucket is not None and now - bucket["window_start_ms"] <= coalesce_ms:
+                # < (미만) 판정으로 창 끝 정각에 온 start는 새 창으로 시작해 요약 중복 발송을 막는다.
+                if bucket is not None and now - bucket["window_start_ms"] < coalesce_ms:
                     bucket["count"] += 1
                     bucket["last_ms"] = now
                     bucket["subject"] = subject
@@ -534,6 +677,7 @@ class AlarmNotifier:
                     "id": str(body["id"]),
                     "boot": int(body["boot"]),
                     "seq": int(body["seq"]),
+                    "module": str(body["v"].get("module", "unknown")),
                     "subject": subject,
                     "text": text,
                 }
@@ -632,50 +776,84 @@ class AlarmNotifier:
                 self._queue = kept
                 _save_retry_queue(self._queue_path, self._queue)
 
-        if not due_items:
-            return stats
-
         outcomes: list[tuple[tuple[str, int, int, str, str], bool]] = []
-        try:
-            for item in due_items:
-                key = _item_key(item)
-                age_ms = now - item["created_ms"]
-                subject = item["subject"]
-                text = item["text"]
-                if age_ms > self.cfg.alarm_max_age_ms:
-                    subject, text = _format_delayed_message(subject, text, age_ms)
-                ok = self._send_channel(item["channel"], subject, text)
-                outcomes.append((key, ok))
-        finally:
-            with self._lock:
-                by_key = {key: ok for key, ok in outcomes}
-                if by_key:
-                    next_queue: list[dict] = []
-                    changed = False
-                    for item in self._queue:
-                        key = _item_key(item)
-                        if key not in by_key:
-                            next_queue.append(item)
-                            continue
-                        changed = True
-                        if by_key[key]:
-                            stats["sent"] += 1
-                            print(
-                                f"[alarm] 재시도 알림 전송 완료 ({item['channel']}): "
-                                f"{item['id']} boot={item['boot']} seq={item['seq']}",
-                                flush=True,
-                            )
+        if due_items:
+            try:
+                for item in due_items:
+                    key = _item_key(item)
+                    age_ms = now - item["created_ms"]
+                    subject = item["subject"]
+                    text = item["text"]
+                    if age_ms > self.cfg.alarm_max_age_ms:
+                        subject, text = _format_delayed_message(subject, text, age_ms)
+                    ok = self._send_channel(item["channel"], subject, text)
+                    outcomes.append((key, ok))
+            finally:
+                with self._lock:
+                    by_key = {key: ok for key, ok in outcomes}
+                    if by_key:
+                        next_queue: list[dict] = []
+                        changed = False
+                        for item in self._queue:
+                            key = _item_key(item)
+                            if key not in by_key:
+                                next_queue.append(item)
+                                continue
+                            changed = True
+                            if by_key[key]:
+                                stats["sent"] += 1
+                                print(
+                                    f"[alarm] 재시도 알림 전송 완료 ({item['channel']}): "
+                                    f"{item['id']} boot={item['boot']} seq={item['seq']}",
+                                    flush=True,
+                                )
+                            else:
+                                new_attempts = max(1, item["attempts"] + 1)
+                                updated = dict(item)
+                                updated["attempts"] = new_attempts
+                                updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
+                                next_queue.append(updated)
+                                stats["retried"] += 1
+                        if changed:
+                            self._queue = next_queue
+                            _save_retry_queue(self._queue_path, self._queue)
+                    for key in due_keys:
+                        self._in_flight.discard(key)
+
+        # 복구 시 대기열 초과로 생략된 건수를 채널별로 한 번 알린다.
+        recovered_channels = {key[3] for key, ok in outcomes if ok}
+        drop_notices: list[tuple[str, int]] = []
+        with self._lock:
+            pending_channels = {item["channel"] for item in self._queue}
+            for ch, cnt in list(self._dropped.items()):
+                if cnt <= 0 or ch in self._drop_notice_in_flight:
+                    continue
+                if not self._channel_configured(ch):
+                    continue
+                if ch in recovered_channels or ch not in pending_channels:
+                    self._drop_notice_in_flight.add(ch)
+                    drop_notices.append((ch, cnt))
+
+        for ch, cnt in drop_notices:
+            ok = False
+            try:
+                subj = f"[혈액 냉장고 경보 알림 복구] 장애 중 {cnt}건 생략"
+                txt = (
+                    f"[경보 대기열 생략 안내]\n"
+                    f"- 채널: {ch}\n"
+                    f"- 장애 중 대기열 한도({MAX_QUEUE_ITEMS}건) 초과로 생략된 경보: {cnt}건\n"
+                    f"- 냉장고·모듈별 첫 경보는 우선 유지되었습니다."
+                )
+                ok = self._send_channel(ch, subj, txt)
+            finally:
+                with self._lock:
+                    self._drop_notice_in_flight.discard(ch)
+                    if ok:
+                        remaining = self._dropped.get(ch, 0) - cnt
+                        if remaining > 0:
+                            self._dropped[ch] = remaining
                         else:
-                            new_attempts = max(1, item["attempts"] + 1)
-                            updated = dict(item)
-                            updated["attempts"] = new_attempts
-                            updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
-                            next_queue.append(updated)
-                            stats["retried"] += 1
-                    if changed:
-                        self._queue = next_queue
-                        _save_retry_queue(self._queue_path, self._queue)
-                for key in due_keys:
-                    self._in_flight.discard(key)
+                            self._dropped.pop(ch, None)
+                        _save_dropped_counts(self._dropped_path, self._dropped)
 
         return stats
