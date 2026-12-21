@@ -1,5 +1,41 @@
 # 로컬 반복 실험
 
+## EXP-C 보안 전송 비용 (C-01~05)
+
+Python 3.12 이상과 `network/experiments/requirements.txt`, Mosquitto 2, OpenSSL 3을 준비한다.
+저장소 루트에서 일반 사용자로 실행한다. 필요하면 `MOSQUITTO_BIN`과 `OPENSSL_BIN`에 실행 파일의
+절대 경로를 지정한다. 1883과 8883이 모두 비어 있어야 한다. 전용 네트워크 공간을 권장한다.
+
+```sh
+python -m network.experiments expc --seed 2026 --output network/experiments/results/expc-20261222
+python -m pytest network/experiments/tests/test_expc.py -q
+BFT_EXPC_LIVE=1 python -m pytest network/experiments/tests/test_expc.py -q
+```
+
+매번 새 출력 경로를 쓴다. 임시 브로커는 127.0.0.1에만 바인딩한다. 서버 인증서와 개인키는
+임시 폴더에 생성하며 클라이언트는 해당 인증서와 IP를 검증한다. 운영 브로커와 키를 공유하지 않는다.
+plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용한다.
+
+| 조건 | 모드 | 포트 | MQTT 페이로드 |
+| --- | --- | --- | --- |
+| C-01 | plain | 1883 | 본문 |
+| C-02 | hmac | 1883 | 서명 봉투 |
+| C-03 | tls | 8883 | 본문 |
+| C-04 | hmac_tls | 8883 | 서명 봉투 |
+
+- 회차마다 시드로 모드 순서를 섞는다. 같은 가상 냉장고의 전력·환경 표본을 번갈아 보내며
+  각 지속 연결에서 워밍업 50건을 제외하고 1,000건씩 5회 측정한다. QoS 1로 한 건씩 보내고
+  PUBACK과 구독자 수신을 모두 확인한 후 다음 건을 보낸다. 실제 10초 간격을 기다리지 않는다.
+- `overhead_metrics.csv`의 `e2e_latency_ms`는 발행자의 본문 인코딩 직전부터 구독자의 디코딩
+  완료까지 같은 PC의 단조 시계로 잰다. 서명 모드에는 봉투 생성과 검증을 포함한다. 에뮬레이터
+  표본 생성과 수집 주기는 제외한다. `payload_bytes`는 MQTT 페이로드 길이다. TLS 레코드 등
+  와이어 바이트와 실물 ESP32 연산·전력·에너지 열은 비운다.
+- C-05는 모드별로 새 발행자 연결을 50회 수립한다. `connect_ms`는 TCP 연결 시작부터
+  TLS 사용 시 핸드셰이크를 거쳐 MQTT CONNACK까지다. 인증서 로딩은 제외한다.
+  지속 연결에서는 회차 첫 행에만 연결 시간을 기록한다. C-05에서는 메시지를 발행하지 않는다.
+- `summary.csv`는 모드·연결 방식별 평균 페이로드와 지연·연결 시간의 p50·p95·p99를 담는다.
+  순위는 올림으로 정한다. 재연결 50회의 p99는 해당 모드의 최댓값이다.
+
 ## 손실률별 탐지·복원 실험
 
 저장소 루트에서 Python 3.12 이상으로 실행한다. [실험 설계](../../docs/research/experiment-design.md)의
