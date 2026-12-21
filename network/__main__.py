@@ -27,13 +27,15 @@ def target(host):
 
 
 def measure(args, selected):
+    if args.username == "collector":
+        raise ValueError("collector는 수집기 전용 계정입니다. 대기 표본 보호를 위해 observe에서 사용할 수 없습니다")
     address = target(args.host)
     port = args.port if args.port is not None else (8883 if args.cafile else 1883)
     if not 1 <= port <= 65535:
         raise ValueError("포트 범위를 확인하세요")
     identity = client_id(args.site, args.username) if args.username else ""
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=identity,
-                         clean_session=args.username != "collector", reconnect_on_failure=False)
+                         clean_session=True, reconnect_on_failure=False)
     if args.cafile:
         client.tls_set(ca_certs=args.cafile)
     if args.username:
@@ -98,7 +100,7 @@ def main(argv=None):
     live.add_argument("--host", default="localhost")
     live.add_argument("--port", type=int)
     live.add_argument("--cafile", type=Path, help="TLS 검증용 CA 인증서")
-    live.add_argument("--username")
+    live.add_argument("--username", help="관측용 MQTT 계정 (수집기 전용 collector 제외)")
     live.add_argument("--seconds", type=int, default=60)
     live.add_argument("--limit", type=int, default=100000)
     log = commands.add_parser("verdict", help="게이트웨이 판정 집계")
