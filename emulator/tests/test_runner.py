@@ -203,6 +203,31 @@ def test_hold_mode_partial_loss_keeps_minute_mean(keyfile, tmp_path):
     np.testing.assert_allclose(_minute_means(msgs, "env", "T", drop_first=True), df["T_rep"].to_numpy(), atol=0.006)
 
 
+@pytest.mark.parametrize("noise", [0.0, 1.0])
+@pytest.mark.parametrize("kind", ["offset", "spike", "drift", "multi", "defrost_freeze", "defrost_replay",
+                                  "compoff_replay", "missing"])
+def test_interp_does_not_leak_attack_into_normal_samples(keyfile, tmp_path, kind, noise):
+    """위조되지 않은 분의 10초 표본은 같은 시드의 정상 재생과 표본까지 같다 (#100)."""
+    start, n = 1445, 1500                        # replay 계열은 하루(1440분) 뒤부터 시작할 수 있다
+    keys, boots = KeyStore(keyfile), BootCounter(tmp_path)
+    attack = AttackSpec(kind, start, length=30)
+    dfs = [build_scenario(n, seed=10, attack=a) for a in (attack, None)]
+    hit, ref = (VirtualFridge("lab01", "fr01", d, keys, boots, intra="interp", noise=noise)._ticks for d in dfs)
+    normal = dfs[0]["label"].to_numpy() == 0
+    assert normal[:start].all() and not normal.all()
+    # 설비를 실제로 조작하면 시작 뒤 전력이 달라지므로 W, Ta는 공격 전만 비교한다
+    for k in ("T", "P"):
+        np.testing.assert_array_equal(hit[k][normal], ref[k][normal])
+    for k in ("W", "Ta"):
+        np.testing.assert_array_equal(hit[k][:start], ref[k][:start])
+    # 분 평균은 공격 구간을 포함해 시나리오 값과 같다
+    for k in ("T", "P"):
+        x = dfs[0][f"{k}_rep"].to_numpy()
+        ok = ~np.isnan(x)
+        np.testing.assert_allclose(hit[k][ok].mean(axis=1), x[ok], atol=1e-9)
+        assert np.isnan(hit[k][~ok]).all()
+
+
 def test_noise_needs_interp(keyfile, tmp_path):
     keys, boots = KeyStore(keyfile), BootCounter(tmp_path)
     with pytest.raises(ValueError):
