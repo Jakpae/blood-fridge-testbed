@@ -35,7 +35,7 @@ def test_paired_masks_and_yaml():
         (5000, 1000), (20000, 5000), (35000, 2000)]
 
 
-@pytest.mark.parametrize("kind", loss.CORE)
+@pytest.mark.parametrize("kind", (*loss.CORE, "spike", "drift", "defrost_freeze"))
 def test_physical_episode_and_complete_minute_loss(kind):
     data = loss.trajectory(kind, 2026)
     assert len(data) == 330 and data.attack.isna().sum() == 240
@@ -77,8 +77,9 @@ def test_interp_averages_only_received_ticks_per_channel():
     assert len(empty) == len(data) and empty.iloc[[0, 3, -1]].isna().all().all()
 
 
-def test_burst_length_pairing_and_rate():
-    profiles = loss.cases("replay", loss.TARGETS, loss.RATES, "interp", 1, (12,))
+@pytest.mark.parametrize("ticks", [12, 30, 90, 180])
+def test_burst_length_pairing_and_rate(ticks):
+    profiles = loss.cases("replay", loss.TARGETS, loss.RATES, "interp", 1, (ticks,))
     previous = None
     for env, both in zip(profiles[::2], profiles[1::2]):
         mask = loss.keep_mask(2026, 330, both)
@@ -89,12 +90,14 @@ def test_burst_length_pairing_and_rate():
             assert np.all(mask <= previous)
         for channel in mask.reshape(2, -1):
             edges = np.flatnonzero(np.diff(np.r_[True, channel, True]))
-            assert np.all(edges[1::2] - edges[::2] == 12)
-            assert abs((~channel).mean() - both.profile.loss_pct / 100) < 12 / len(channel)
+            assert np.all(edges[1::2] - edges[::2] == ticks)
+            assert abs((~channel).mean() - both.profile.loss_pct / 100) < ticks / len(channel)
         previous = mask
     assert not np.array_equal(mask[0], mask[1])
     assert not np.array_equal(mask, loss.keep_mask(2027, 330, both))
-    assert (~mask[0].any(axis=1)).any() and (mask[0].sum(axis=1) == 3).any()
+    assert (~mask[0].any(axis=1)).any()
+    if ticks == 12:
+        assert (mask[0].sum(axis=1) == 3).any()
 
 
 def test_interp_cache_and_summary_use_actual_inputs(monkeypatch):
@@ -221,6 +224,51 @@ def test_summary_excludes_missed_delay_and_normal_controls():
     assert by_kind["none"]["detection_rate"] is None
     assert by_kind["compoff_replay"]["detection_rate"] == 0
     assert by_kind["offset"]["delay_min"] == 0
+    assert by_kind["offset"]["delta_delay_min_n"] == 0
+    assert by_kind["offset"]["delta_delay_min_mean"] is None
+    assert by_kind["offset"]["delta_MAE_restored_median"] is None
+
+
+@pytest.mark.parametrize("mode,target", [("replay", "both"), ("live", "env_only"), ("live", "both")])
+def test_kind_deltas_match_seed_before_aggregation(mode, target):
+    zero, high = loss.cases(mode, [target], [0, 20])
+
+    def row(case, seed, mae, delay, kind="drift"):
+        return dict(**loss.label(case, kind, seed, 1), mode=mode, view="online",
+                    msg_received_ratio=.9, late_ratio=0, stale_ratio=0, detected=delay is not None,
+                    delay_min=delay, MAE_reported=None, MAE_restored=mae)
+
+    # 0%가 뒤에 오고 시드 순서가 달라도 같은 시드끼리만 뺀다.
+    rows = [row(high, 3, 4, 8), row(high, 1, 9, 9), row(high, 2, 2, 0),
+            row(zero, 1, 1, 0), row(zero, 2, 5, 5), row(zero, 3, 6, 7),
+            row(high, 4, np.nan, 2), row(zero, 4, 1, 1),
+            row(high, 5, None, None), row(zero, 5, 2, 2),
+            row(high, 6, 3, 1), row(zero, 6, None, None),
+            row(high, 7, 4, 4), row(zero, 7, 1, 1, "offset")]
+    result, base, _ = loss.summarize(rows, by_kind=True)
+    assert result["delta_MAE_restored_n"] == 3
+    assert result["delta_MAE_restored_median"] == -2
+    assert result["delta_MAE_restored_mean"] == 1
+    assert result["delta_delay_min_n"] == 4
+    assert result["delta_delay_min_median"] == 1
+    assert result["delta_delay_min_mean"] == 1.5
+    assert base["delta_delay_min_median"] == base["delta_MAE_restored_mean"] == 0
+    assert "delta_delay_min_mean" not in next(loss.summarize(rows))
+
+
+def test_kind_deltas_do_not_borrow_a_different_control():
+    case = loss.cases("replay", ["both"], [0], "interp", 1, (30,))[0]
+    base = dict(**loss.label(case, "spike", 2026, 1), mode="replay", view="online",
+                msg_received_ratio=1, late_ratio=0, stale_ratio=0, detected=True,
+                delay_min=0, MAE_reported=None, MAE_restored=0)
+    high = dict(base, loss_pct=10, delay_min=1, MAE_restored=1)
+    for other in [dict(base, burst_ticks=90), dict(base, impair_target="env_only"),
+                  dict(base, noise=0), dict(base, seed=2027), dict(base, view="stored"),
+                  dict(base, fridge_id="fr02")]:
+        result = next(loss.summarize([high, other], by_kind=True))
+        assert result["delta_MAE_restored_n"] == result["delta_delay_min_n"] == 0
+    edge = dict(base, scenario_id="B-06", delay_ms=5000, mode="qos1")
+    assert next(loss.summarize([edge], by_kind=True))["delta_delay_min_n"] == 0
 
 
 @pytest.mark.parametrize("mode", ["live", "edge"])
