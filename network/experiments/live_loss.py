@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import time
+from array import array
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -21,7 +22,7 @@ from emulator.state import BootCounter
 from gateway.collector.integrity import verify
 from network.impair.netem import impairment
 
-from .loss import MINUTE, RATES, label, model, score, trajectory
+from .loss import MINUTE, RATES, label, model, sample_ages, score, trajectory
 
 TEST, CONTROL = "10.42.0.1", "10.42.0.5"
 PERIOD = TELE_PERIOD_S * 1000
@@ -84,7 +85,7 @@ def links(folder):
         yield
 
 
-def client(stack, host, arrivals=None, *, port=1883):
+def client(stack, host, arrivals=None, *, port=1883, fridge_id="fr01"):
     conn = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     ready = Event()
 
@@ -93,7 +94,7 @@ def client(stack, host, arrivals=None, *, port=1883):
             if arrivals is None:
                 ready.set()
             else:
-                c.subscribe("bft/v1/lab01/fr01/+/tele", qos=1)
+                c.subscribe(f"bft/v1/lab01/{fridge_id}/+/tele", qos=1)
 
     def subscribed(c, userdata, mid, codes, properties):
         if codes and codes[0].value == 1:
@@ -115,11 +116,11 @@ def client(stack, host, arrivals=None, *, port=1883):
 def transmit(case, data, seed):
     if case.profile.interface != "bft0" or os.getenv("BFT_NETWORK_LIVE") != "1":
         raise ValueError("실시간 측정은 전용 bft0에서만 실행합니다")
-    keys = {f"lab01/fr01/{node}": secrets.token_bytes(32) for node in ("env", "pwr")}
+    keys = {f"lab01/{case.fridge_id}/{node}": secrets.token_bytes(32) for node in ("env", "pwr")}
     arrivals = []
     with TemporaryDirectory(prefix="bft-qos-") as tmp, links(Path(tmp)), ExitStack() as stack:
-        fridge = VirtualFridge("lab01", "fr01", data, keys, BootCounter(tmp), publish_gt=False, seed=seed)
-        client(stack, CONTROL, arrivals)
+        fridge = VirtualFridge("lab01", case.fridge_id, data, keys, BootCounter(tmp), publish_gt=False, seed=seed)
+        client(stack, CONTROL, arrivals, fridge_id=case.fridge_id)
         clients = {"env": client(stack, TEST),
                    "pwr": client(stack, TEST if case.target == "both" else CONTROL)}
         with impairment(case.profile):
@@ -141,19 +142,25 @@ def transmit(case, data, seed):
     return start, keys, arrivals
 
 
-def aggregate(start, minutes, keys, arrivals):
+def aggregate(start, minutes, keys, arrivals, *, samples=None):
     """같은 수신 기록에서 실시간 입력과 저장 후 재집계 입력을 만든다."""
     online, stored = MinuteBinner(), MinuteBinner()
     online.next_min = stored.next_min = start // MINUTE
     stop = start + minutes * MINUTE
     bins, last, codes, received = [], {}, Counter(), Counter()
+    if samples is None:
+        samples = {}
+    samples.update(env=array("q"), pwr=array("q"))
     for now, topic, payload in arrivals:
-        code, body = verify(topic, payload, keys, last, now_ms=now, clock="wall")
+        evidence = {}
+        code, body = verify(topic, payload, keys, last, now_ms=now, clock="wall", evidence=evidence)
         codes[code] += 1
+        role = topic.split("/")[-2]
+        if code in ("ok", "late", "stale", "future"):
+            samples[role].append(now - evidence["ts"])
         if code not in ("ok", "late"):
             continue
         last[body["id"]] = (body["boot"], body["seq"])
-        role = topic.split("/")[-2]
         received[role] += 1
         stored.add(role, body["ts"], body["v"])
         if code == "ok":
@@ -162,6 +169,7 @@ def aggregate(start, minutes, keys, arrivals):
     bins.extend(online.close(stop + online.grace_ms))
     total = codes.total()
     stats = {
+        **sample_ages([samples]),
         "msg_received_ratio": received.total() / (minutes * TICKS_PER_MIN * 2),
         "env_received": received["env"], "pwr_received": received["pwr"],
         "late": codes["late"], "stale_drops": codes["stale"],
@@ -173,16 +181,17 @@ def aggregate(start, minutes, keys, arrivals):
 
 def live_group(task):
     path, kind, seed, trial, profiles = task
-    data = trajectory(kind, seed)
+    data = trajectory(kind, seed, profiles[0].window_start(seed), profiles[0].fridge_index)
     for case in profiles:
         start, keys, arrivals = transmit(case, data, seed)
-        stats, views = aggregate(start, len(data), keys, arrivals)
+        samples = {}
+        stats, views = aggregate(start, len(data), keys, arrivals, samples=samples)
         rows = []
         for view, bins in views.items():
             frame = pd.DataFrame([v for _, v in bins], dtype=float)
             with threadpool_limits(limits=1):
                 metrics = score(model(path), data, frame, start)
             rows.append(dict(**label(case, kind, seed, trial), mode="qos1", clock="wall", view=view,
-                             **stats, env_missing_min=int(frame["T"].isna().sum()),
+                             **stats, _ages=samples, env_missing_min=int(frame["T"].isna().sum()),
                              pwr_missing_min=int(frame.W.isna().sum()), **metrics))
         yield rows

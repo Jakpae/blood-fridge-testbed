@@ -20,6 +20,7 @@ def ages(values):
     """백분위수는 순위 올림 방식이다. 표본이 없으면 CSV에서 비워 둔다."""
     data = sorted(values)
     return {
+        "age_max_ms": data[-1] if data else None,
         "age_mean_ms": statistics.mean(data) if data else None,
         "age_median_ms": statistics.median(data) if data else None,
         "age_p95_ms": data[math.ceil(len(data) * .95) - 1] if data else None,
@@ -77,11 +78,22 @@ def verdicts(path: Path, selected, start, stop, clock):
     counts = {t: Counter() for t in selected}
     delays = defaultdict(list)
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        # 조회 구간 안에서 먼저 도착한 동일 페이로드가 있는 replay만 따로 센다.
+        # 다른 판정과 합산하지 않고, 해시가 없는 예전 DB는 미확인으로 남긴다.
+        hashes = any(col[1] == "payload_sha256" for col in db.execute("PRAGMA table_info(verdict)"))
+        duplicate = Counter()
+        unknown = Counter()
+        repeated = """CASE WHEN payload_sha256 IS NOT NULL THEN
+            row_number() OVER (PARTITION BY topic, payload_sha256 ORDER BY received, rowid) > 1
+            END""" if hashes else "NULL"
         rows = db.execute(
-            "SELECT topic, code, received, ts FROM verdict "
+            f"SELECT topic, code, received, ts, {repeated} FROM verdict "
             "WHERE topic IN (?, ?) AND received >= ? AND received < ?",
             (*selected, start, stop))
-        for topic, code, received, ts in rows:
+        for topic, code, received, ts, repeated in rows:
+            if code == "replay":
+                duplicate[topic] += int(repeated == 1)
+                unknown[topic] += int(repeated is None)
             counts[topic][code] += 1
             if clock == "wall" and code in ("ok", "late", "stale", "future") and type(ts) is int:
                 delays[topic].append(received - ts)
@@ -94,6 +106,7 @@ def verdicts(path: Path, selected, start, stop, clock):
                            total=total, **{name: codes[name] for name in known},
                            stale_ratio=codes["stale"] / total if total and clock == "wall" else None,
                            late_ratio=codes["late"] / total if total and clock == "wall" else None,
+                           replay_duplicate=duplicate[topic], replay_hash_unknown=unknown[topic],
                            other=total - sum(codes[name] for name in known),
                            age_samples=len(delays[topic]), **ages(delays[topic])))
     return result

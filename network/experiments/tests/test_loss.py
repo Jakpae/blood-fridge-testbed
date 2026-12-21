@@ -1,5 +1,6 @@
 """EXP-B의 대응 표본, 집계 분모, 신선도와 실시간 실행 경계를 검사한다."""
 import asyncio
+import csv
 import os
 import secrets
 import shutil
@@ -7,6 +8,7 @@ from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from emulator.envelope import seal
@@ -235,6 +237,10 @@ def test_measured_freshness_and_stored_view():
                 arrival(2, 60_000, 30_001), arrival(3, 70_000, 3_600_000),
                 arrival(4, 80_000, 3_600_001)]
     stats, views = live_loss.aggregate(0, 2, {node: key}, messages)
+    assert stats["age_samples"] == stats["env_age_samples"] == 5
+    assert stats["age_median_ms"] == 30_001
+    assert stats["age_p95_ms"] == stats["age_max_ms"] == 3_600_001
+    assert stats["pwr_age_median_ms"] is None
     assert stats["grace_drops"] == 1
     assert stats["msg_received_ratio"] == 4 / 24
     assert stats["late"] == 2 and stats["late_ratio"] == 2 / 5
@@ -363,7 +369,7 @@ def test_live_link_selection_and_cleanup(monkeypatch, target):
         finally:
             log.append("closed")
 
-    def connect(stack, host, arrivals=None):
+    def connect(stack, host, arrivals=None, *, fridge_id="fr01"):
         hosts.append(host)
         return SimpleNamespace(publish=lambda *a, **k: SimpleNamespace(rc=1))
 
@@ -398,3 +404,108 @@ def test_qos1_client_on_loopback(tmp_path):
                 assert arrivals[0][1:] == (topic, b"local")
 
     asyncio.run(check())
+
+
+def test_score_miss_power_outage_and_matched_control(monkeypatch):
+    start = 73 * loss.MINUTE
+    n = loss.WARMUP + loss.DURATION
+
+    class Detector:
+        def __init__(self, events):
+            self.events = events
+
+        def process(self, ts, *args):
+            i = (ts - start) // loss.MINUTE
+            events = [{"event": "start", "module": "test"}] if i in self.events else []
+            return SimpleNamespace(T_rep=None if i == loss.WARMUP else 6., T_est=5.,
+                                   alarm=i == loss.WARMUP - 1, events=events)
+
+    monkeypatch.setattr(loss, "StreamingDetector", Detector)
+    data = pd.DataFrame({"T_true": 4., "attack": [None] * loss.WARMUP + ["offset"] * loss.DURATION})
+    frame = pd.DataFrame(1., columns=["T", "P", "W", "Ta"], index=range(n))
+    frame.loc[loss.WARMUP:loss.WARMUP + 6, "W"] = np.nan
+    missed = loss.score([], data, frame, start)
+    assert missed["power_lost_alarms"] == 1 and missed["alarm_before"]
+    assert not missed["detected"] and missed["delay_min"] is None
+    assert missed["delay_obs_min"] == loss.DURATION and missed["control_alarms"] is None
+    assert missed["MAE_reported_all"] == 2 and missed["reported_min"] == loss.DURATION - 1
+    assert missed["MAE_restored_all"] == 1 and missed["restored_min"] == loss.DURATION
+    data["attack"] = None
+    control = loss.score([loss.WARMUP - 1, loss.WARMUP, n - 1], data, frame, start)
+    assert control["control_alarms"] == 2 and control["control_detected"]
+    assert control["detected"] is None and control["power_lost_alarms"] == 1
+
+
+def test_random_start_matches_control_history():
+    case = loss.Case("B-06", "env_only", loss.cases("edge", (), ())[0].profile,
+                     fridge_index=1, random_start=True)
+    start = case.window_start(2026)
+    assert loss.DAY < start < 2 * loss.DAY
+    attack = loss.trajectory("offset", 2026, start, case.fridge_index)
+    control = loss.trajectory("none", 2026, start, case.fridge_index)
+    assert control.attack.isna().all() and attack.attack.notna().sum() == loss.DURATION
+    assert attack.attack.first_valid_index() == loss.WARMUP
+    pd.testing.assert_frame_equal(attack.head(loss.WARMUP), control.head(loss.WARMUP))
+
+
+def test_seeded_start_and_per_fridge_csv(tmp_path, monkeypatch):
+    for number in (1, 2):
+        (tmp_path / f"fr{number:02}.joblib").touch()
+    out = tmp_path / "out"
+    monkeypatch.setattr(live_loss, "preflight", lambda args: None)
+
+    def fake_group(task):
+        path, kind, seed, trial, (case,) = task
+        assert path.stem == case.fridge_id
+        samples = {"env": [10000] if trial == 1 else [30000, 40000, 50000]}
+        control = kind == "none"
+        yield [dict(**loss.label(case, kind, seed, trial), mode="qos1", view="online",
+                    detected=None if control else False, delay_obs_min=None if control else 90,
+                    MAE_restored_all=None if control else 1, alarm_before=None if control else True,
+                    power_lost_alarms=1, control_detected=True if control else None,
+                    control_alarms=2 if control else None, _ages=samples, **loss.sample_ages([samples]))]
+
+    monkeypatch.setattr(live_loss, "live_group", fake_group)
+    main(["loss", "--mode", "edge", "--edge-delay-ms", "20000", "--trials", "2",
+          "--fridges", "2", "--models", str(tmp_path), "--random-start", "--kinds", "offset", "none",
+          "--output", str(out)])
+
+    def read(name):
+        with (out / name).open(encoding="utf8") as file:
+            return list(csv.DictReader(file))
+
+    rows = read("impairment_episodes.csv")
+    assert len(rows) == 8 and "_ages" not in rows[0]
+    starts = {r["seed"]: r["window_start_sim_min"] for r in rows}
+    assert len(set(starts.values())) == 2
+    assert all(starts[r["seed"]] == r["window_start_sim_min"] for r in rows)
+    assert loss.cases("edge", (), ())[0].window_start(42) == loss.DAY
+    summary = read("summary.csv")
+    assert len(summary) == 2 and {r["fridge_id"] for r in summary} == {"fr01", "fr02"}
+    assert all(r["age_median_ms"] == "35000.0" and r["power_lost_alarms"] == "4" for r in summary)
+    for row in read("summary_by_kind.csv"):
+        assert float(row["delay_ms"]) == 20000 and row["age_p95_ms"] == "50000"
+        if row["cps_attack"] == "none":
+            assert row["control_alarms"] == "4" and row["control_detected"] == "2"
+            assert row["episodes"] == "0"
+        else:
+            assert row["alarm_before"] == "2" and row["delay_obs_min"] == "90.0"
+            assert row["MAE_restored_all_n"] == "2" and not row["control_detected"]
+
+
+def test_yaml_control_window_and_episode_fields(monkeypatch):
+    from detection import evaluate
+    from network.experiments.reports import episode_rows
+
+    config = SimpleNamespace(minutes=3, options=("--at", "1", "--attack-len", "1"))
+    gt = pd.DataFrame({"ts": np.arange(18) * 10000, "T_true": 4., "attack": None})
+    est = pd.DataFrame({"bin_ts": np.arange(3) * loss.MINUTE, "T_rep": 6., "T_est": 5., "alarm": False})
+    alarms = pd.DataFrame({"ts": np.arange(1, 4) * loss.MINUTE, "event": "start"})
+    monkeypatch.setattr(evaluate, "from_messages", lambda messages: (gt, est, alarms))
+    control, = episode_rows({}, config, [], [])
+    assert control["control_alarms"] == 1 and control["control_detected"]
+    gt.loc[6:11, "attack"] = "offset"
+    row, = episode_rows({}, config, [], [])
+    assert row["control_alarms"] is None and row["delay_obs_min"] == 0
+    assert row["MAE_reported_all"] == 2 and row["MAE_restored_all"] == 1
+    assert row["reported_min"] == row["restored_min"] == 1
