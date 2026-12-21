@@ -13,8 +13,13 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
    버퍼가 600 + WINDOW_H분보다 길면 결과에 영향이 없다.
 3. 예열: 처음 WINDOW_H(30)분은 점수만 계산하고 경보는 내지 않는다 (배치 임계값·평가와 같은 기준).
    재시작할 때는 state_dict()로 저장한 상태를 load_state()로 되살려 예열을 건너뛴다 (service.py).
-4. 결측 입력: W, Ta가 빠진 분은 직전 값을 이어 쓴다 (전력 채널 패킷 손실 대비). T, P가 빠지면 NaN으로 둔다
-   (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
+4. 결측 입력: T, P가 빠지면 NaN으로 둔다 (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
+   W, Ta가 빠진 분은 복원과 가상 센서에는 직전 값을 이어 쓰지만, 전력을 증거로 쓰는 검사에서는
+   그 분의 운전 상태를 '모름'으로 둔다. 직전 상태를 사실로 보면 두절 중의 냉각 가동을 놓쳐 오경보가 난다.
+   - thermal: 두절 내내 냉각한 경우와 내내 정지한 경우의 예측 사이를 가능한 범위로 본다. 범위 안이면 판단을 보류하고
+     (NaN, CUSUM 유지) 벗어나면 벗어난 만큼만 잔차로 쓴다. 검사를 끄지 않으므로 전력 메시지를 드문드문 막는 것으로는
+     탐지를 피하기 어렵다. 전력을 완전히 막으면 이 검사는 힘을 잃고, 그 상황은 PowerWatch(power_lost)가 알린다.
+   - switch: 두절과 맞닿은 전환은 실제 전환 시각을 모르므로 쓰지 않는다.
 """
 from __future__ import annotations
 
@@ -37,8 +42,9 @@ FINAL_MODULES = sim_detect.CONFIGS[list(sim_detect.CONFIGS)[-1]]
 POINT_ONSET = {"z_T", "z_P", "maha", "virtual_pt"}   # step3_evaluate와 같다: 이 모듈이면 경보 시점을 시작으로 본다
 ATTR_SIGNALS = ("virtual", "thermal_P", "switch_P", "thermal", "switch")
 STATE_NAMES = {0: "idle", 1: "cool", 2: "defrost"}
+HIDDEN_CYCLE_MIN = 5   # 컴프레서의 가동·정지·제상은 이보다 짧게 끝나지 않는다고 본다 [분]
 MIN_BUFFER = 600 + H + 10
-STATE_VERSION = 1
+STATE_VERSION = 2      # 2: cols에 W_miss(전력 결측 여부) 추가. 1은 결측 표시 없이 이어 쓴다
 
 
 def artifact_id(art: dict) -> str:
@@ -71,6 +77,29 @@ def _nan(x):
     return float("nan") if x is None else float(x)
 
 
+def _outside(x, lo, hi):
+    """x가 [lo, hi] 안이면 NaN, 밖이면 가까운 쪽 경계."""
+    return float("nan") if lo <= x <= hi else float(np.clip(x, lo, hi))
+
+
+def possible_states(state, miss):
+    """전력이 빠진 분(miss)의 운전 상태를 '가장 많이 냉각'과 '가장 적게 냉각' 두 가지로 채운다.
+    state는 빠진 분을 직전 상태로 채운 배열이다.
+
+    두절 앞뒤 상태가 같고 길이가 HIDDEN_CYCLE_MIN분보다 짧으면, 그 사이에 다른 상태가 시작했다가 끝날 수 없으므로
+    상태를 아는 것으로 본다. 그 밖에는 (아직 끝나지 않은 두절 포함) 내내 냉각과 내내 정지를 모두 가능하다고 본다.
+    제상과 맞닿은 두절은 가장 적게 냉각한 쪽을 제상으로 둔다."""
+    cold, warm = state.copy(), state.copy()
+    edge = np.flatnonzero(np.diff(np.r_[False, miss, False].astype(int)))
+    for i, j in zip(edge[::2], edge[1::2]):
+        left, right = state[i], state[j] if j < len(state) else None
+        if left == right and j - i < HIDDEN_CYCLE_MIN:
+            continue
+        cold[i:j] = 1
+        warm[i:j] = 2 if 2 in (left, right) else 0
+    return cold, warm
+
+
 class StreamingDetector:
     def __init__(self, art: dict, buffer_min: int = 1440, modules=FINAL_MODULES):
         if buffer_min < MIN_BUFFER:
@@ -79,7 +108,7 @@ class StreamingDetector:
         self.th = art["thermal"]
         self.modules = list(modules)
         self.n_max = buffer_min
-        self.cols = {k: deque(maxlen=buffer_min) for k in ("ts", "T", "P", "W", "Ta")}
+        self.cols = {k: deque(maxlen=buffer_min) for k in ("ts", "T", "P", "W", "Ta", "W_miss")}
         self.sig_hist = {k: deque(maxlen=buffer_min) for k in ATTR_SIGNALS}
         self.score_hist = {m: deque(maxlen=buffer_min) for m in self.modules}
         self.cusum = {}            # 모듈 → (sp, sn)
@@ -115,6 +144,9 @@ class StreamingDetector:
     def load_state(self, st: dict):
         """state_dict()로 저장한 상태를 되살린다. 맞지 않으면 StateMismatch를 내고 아무것도 바꾸지 않는다."""
         try:
+            if st.get("version") == 1:   # 이전 형식: 어느 분의 전력이 빠졌는지 모르므로 모두 받은 것으로 본다
+                st = {**st, "version": STATE_VERSION,
+                      "cols": {**st["cols"], "W_miss": [0.0] * len(st["cols"]["ts"])}}
             if st.get("version") != STATE_VERSION:
                 raise StateMismatch(f"상태 형식 버전이 다르다 ({st.get('version')} != {STATE_VERSION})")
             if st.get("artifact") != artifact_id(self.art):
@@ -148,7 +180,8 @@ class StreamingDetector:
     def process(self, bin_ts: int, T=None, P=None, W=None, Ta=None) -> MinuteResult | None:
         """1분 구간의 평균값을 넣는다. P는 bar (simulation과 같은 단위). W가 아직 한 번도 없으면 None."""
         W, Ta = _nan(W), _nan(Ta)
-        if np.isnan(W):
+        miss = float(np.isnan(W))
+        if miss:
             if self._last_W is None:
                 return None
             W = self._last_W
@@ -157,7 +190,7 @@ class StreamingDetector:
                 return None
             Ta = self._last_Ta
         self._last_W, self._last_Ta = W, Ta
-        for k, v in (("ts", bin_ts), ("T", _nan(T)), ("P", _nan(P)), ("W", W), ("Ta", Ta)):
+        for k, v in (("ts", bin_ts), ("T", _nan(T)), ("P", _nan(P)), ("W", W), ("Ta", Ta), ("W_miss", miss)):
             self.cols[k].append(v)
         res = self._step()
         self.count += 1
@@ -192,11 +225,15 @@ class StreamingDetector:
         sig["cusum_T"] = T[t]
         sig["virtual"] = T[t] - Tv[t]
         sig["virtual_pt"] = sig["virtual"]
-        T_sim, Tv_sim = self._open_loop_last(T, Tv, Ta, u, d, since, t)
+        miss = a["W_miss"] > 0
+        if miss[max(0, t - H):t].any():
+            T_sim, Tv_sim = self._open_loop_range(T, Tv, Ta, state, miss, t)
+        else:
+            T_sim, Tv_sim = self._open_loop_last(T, Tv, Ta, u, d, since, t)
         sig["thermal"] = T[t] - T_sim
         sig["thermal_P"] = Tv[t] - Tv_sim
         sig["switch"] = sig["switch_P"] = np.nan
-        if t >= 1:
+        if t >= 1 and not (miss[t] or miss[t - 1]):
             on = state[t] == 1 and state[t - 1] == 0
             off = state[t] == 0 and state[t - 1] == 1
             if on or off:
@@ -245,6 +282,21 @@ class StreamingDetector:
             nxt[ok] = self.th.step(sim[ok], np.full(k, Ta[i]), np.full(k, u[i]), np.full(k, d[i]), np.full(k, since[i]))
             sim = nxt
         return float(sim[0]), float(sim[1])
+
+    def _open_loop_range(self, T, Tv, Ta, state, miss, t):
+        """창 안에 전력이 빠진 분이 있을 때의 예측값. 그동안 가장 많이 냉각한 경우와 가장 적게 냉각한 경우의
+        예측 사이는 실제로 가능했던 온도다. 측정값이 범위 안이면 판단할 수 없으므로 NaN(누적 점수 유지),
+        벗어나면 가까운 쪽 경계를 돌려준다."""
+        if t < H:
+            return np.nan, np.nan
+        feats = [sim_models.state_features(s) for s in possible_states(state, miss)]
+        # 네 줄을 한 번에 굴린다: (보고 온도, 가상 센서) × (가장 많이 냉각, 가장 적게 냉각)
+        sim = np.array([T[t - H], Tv[t - H]] * 2, float)
+        ok = ~np.isnan(sim)
+        for i in range(t - H, t):
+            u, d, since = (np.repeat([f[k][i] for f in feats], 2)[ok] for k in range(3))
+            sim[ok] = self.th.step(sim[ok], np.full(len(u), Ta[i]), u, d, since)
+        return tuple(_outside(x, *sorted(ab)) for x, ab in ((T[t], sim[[0, 2]]), (Tv[t], sim[[1, 3]])))
 
     def _scores(self, sig):
         art = self.art
