@@ -2,14 +2,14 @@
 # gateway InfluxDB에서 tele 버킷 전용 읽기 토큰(read-only)을 발급한다.
 # 주의: gt 버킷 권한은 일절 부여하지 않는다.
 # 사용 예 (gateway/가 실행 중인 상태에서):
-#   INFLUX_TOKEN=<gateway admin token> sh dashboard/tools/create_tele_ro_token.sh
+#   INFLUX_TOKEN=$(cat gateway/influx-secrets/admin/token) sh dashboard/tools/create_tele_ro_token.sh
 set -eu
 
 ORG="${INFLUX_ORG:-bft}"
 CONTAINER="${INFLUX_CONTAINER:-gateway-influx-1}"
 
 if [ -z "${INFLUX_TOKEN:-}" ]; then
-  echo "오류: gateway/.env의 관리자 INFLUX_TOKEN을 환경변수로 전달하세요." >&2
+  echo "오류: gateway/influx-secrets/admin/token의 관리자 토큰을 INFLUX_TOKEN 환경변수로 전달하세요." >&2
   exit 1
 fi
 
