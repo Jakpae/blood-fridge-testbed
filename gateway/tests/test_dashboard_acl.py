@@ -8,6 +8,7 @@ import pytest
 
 from broker.policy import policy
 from collector.settings import FRIDGES, HOST, MQTT_CA, SITE
+from collector.topology import client_id
 
 FILTERS = {"bft/v1/+/+/+/status", "bft/v1/+/+/det/alarm"}
 PATHS = ("pwr/status", "env/status", "det/status", "det/alarm")
@@ -20,6 +21,15 @@ def test_dashboard_policy(monkeypatch):
                  *(f"{f}_{n}" for f in ("FR01", "FR02") for n in ("ENV", "PWR", "DET", "GT"))):
         monkeypatch.setenv("MQTT_" + name, "test-only")
     config = policy()
+    ids = {c["username"]: c["clientid"] for c in config["clients"]}
+    assert len(set(ids.values())) == len(config["clients"]) == 11
+    assert ids["collector"] == "gateway" and ids["dashboard"] == "bft-dashboard-bridge"
+    assert ids["eval"] == "eval"
+    for fridge in ("fr01", "fr02"):
+        assert ids[f"{fridge}-det"] == f"det-lab01-{fridge}"
+        assert ids[f"{fridge}-gt"] == f"emu-lab01-{fridge}-gt"
+        for node in ("pwr", "env"):
+            assert ids[f"{fridge}-{node}"] == f"lab01-{fridge}-{node}"
     role = next(r for r in config["roles"] if r["rolename"] == "dashboard")
     reads = {f"bft/v1/lab01/{f}/{p}" for f in ("fr01", "fr02") for p in PATHS}
     expected = {("subscribeLiteral", t) for t in reads | FILTERS}
@@ -35,7 +45,7 @@ def test_dashboard_policy(monkeypatch):
 @contextmanager
 def connection(name, port):
     replies, messages = Queue(), Queue()
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id(SITE, name), protocol=mqtt.MQTTv5)
     client.username_pw_set(name, os.environ["MQTT_" + name.upper().replace("-", "_")])
     if port == 8883:
         client.tls_set(MQTT_CA or "certs/generated/ca.crt")

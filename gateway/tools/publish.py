@@ -9,6 +9,7 @@ from pathlib import Path
 import paho.mqtt.publish as mqtt
 
 from collector.settings import FRIDGES, HOST, MQTT_CA, MQTT_PORT, SITE, key
+from collector.topology import client_id
 
 
 def publish(fridge, boot, seq, role="env"):
@@ -18,6 +19,7 @@ def publish(fridge, boot, seq, role="env"):
     raw = json.dumps(body, separators=(",", ":"))
     tag = hmac.digest(key(node), raw.encode(), "sha256").hex()
     mqtt.single(f"bft/v1/{node}/tele", json.dumps(dict(body=raw, tag=tag)), qos=1,
+                client_id=client_id(SITE, f"{fridge}-{role}"),
                 hostname=HOST, port=MQTT_PORT, tls={"ca_certs": MQTT_CA} if MQTT_CA else None,
                 auth=dict(username=f"{fridge}-{role}",
                           password=os.environ[f"MQTT_{fridge.upper()}_{role.upper()}"]))

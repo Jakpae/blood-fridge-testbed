@@ -6,7 +6,7 @@ import os
 import secrets
 import sys
 
-from collector.topology import collector_topics, topology
+from collector.topology import client_id, collector_topics, topology
 
 
 def policy():
@@ -17,10 +17,11 @@ def policy():
         # Dynamic Security 설정 형식은 12바이트 salt를 사용한다.
         salt = secrets.token_bytes(12)
         password = os.environ["MQTT_" + name.upper().replace("-", "_")]
-        if not password:
+        identity = client_id(site, name)
+        if not password or not identity:
             raise ValueError(name)
         digest = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 100000)
-        clients.append(dict(username=name, roles=[dict(rolename=name)],
+        clients.append(dict(username=name, clientid=identity, roles=[dict(rolename=name)],
                             salt=base64.b64encode(salt).decode(),
                             password=base64.b64encode(digest).decode(), iterations=100000))
         acls = []

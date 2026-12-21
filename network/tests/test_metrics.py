@@ -11,6 +11,32 @@ from network.metrics import Observations, topics, verdicts
 PWR, ENV = topics("lab01", "fr01")
 
 
+@pytest.mark.parametrize("username,identity", [
+    ("eval", "eval"), ("collector", "gateway"), ("dashboard", "bft-dashboard-bridge"),
+    ("fr02-det", "det-lab02-fr02"), ("fr02-gt", "emu-lab02-fr02-gt"),
+    ("fr02-pwr", "lab02-fr02-pwr"), ("fr02-env", "lab02-fr02-env"),
+    ("test-observer", ""), (None, ""),
+])
+def test_observe_account_id(monkeypatch, username, identity):
+    monkeypatch.setenv("BFT_OBSERVER_PASSWORD", "test-only")
+    args = ["observe", "--site", "lab02", "--clock", "wall"]
+    if username:
+        args.extend(["--username", username])
+    with patch("network.__main__.mqtt.Client") as factory:
+        client = factory.return_value
+        client.connect.side_effect = ConnectionRefusedError("시험 종료")
+        with pytest.raises(SystemExit) as exc:
+            main(args)
+        assert exc.value.code == 2
+        client.connect.assert_called_once_with("127.0.0.1", 1883)
+        assert factory.call_args.kwargs["client_id"] == identity
+        assert factory.call_args.kwargs["clean_session"] == (username != "collector")
+        if username:
+            client.username_pw_set.assert_called_once_with(username, "test-only")
+        else:
+            client.username_pw_set.assert_not_called()
+
+
 @pytest.mark.parametrize("host", [
     "10.42.1.1", "10.41.255.255", "192.168.1.1", "0.0.0.0", "203.0.113.20",
     "example.org", "localhost.example", "localhost.", "127.1", "127.0.0.2", "2130706433",

@@ -213,6 +213,23 @@ Mosquitto Dynamic Security의 기본 정책은 거부다. 실제 토픽 앞에�
 | eval | 없음 | gt/tele, det/est, det/alarm |
 | dashboard | 없음 | pwr/status, env/status, det/status, det/alarm |
 
+각 계정은 아래 MQTT client ID로만 접속할 수 있다. 다른 계정의 ID를 쓰면 연결을 거부한다.
+기존 배포에는 `docker compose up -d --build --force-recreate broker`로 정책을 적용한다.
+브로커 재생성 전에 전송과 대기 표본 처리를 마친다.
+
+| 계정 | client ID |
+| --- | --- |
+| {fridge}-pwr, {fridge}-env | `{site}-{fridge}-pwr`, `{site}-{fridge}-env` |
+| {fridge}-gt | `emu-{site}-{fridge}-gt` |
+| {fridge}-det | `det-{site}-{fridge}` |
+| collector | `gateway` |
+| dashboard | `bft-dashboard-bridge` |
+| eval | `eval` |
+
+같은 계정과 ID로 다시 접속하면 앞선 연결이 끊긴다. 실제 노드, 에뮬레이터, 시험 발행기를
+같은 계정으로 동시에 실행하지 않는다. 에뮬레이터의 pwr·env도 위 ID를 사용해야 한다.
+기존 `emu-` 접두어가 붙은 pwr·env와 임의 ID 도구의 전환은 [#135](https://github.com/Jakpae/blood-fridge-testbed/issues/135)를 참고한다.
+
 dashboard는 위 개별 토픽 외에 `bft/v1/+/+/+/status`와 `bft/v1/+/+/det/alarm`도 구독할 수 있다.
 실제 수신은 SITE와 FRIDGES에 등록한 냉장고의 네 토픽으로 제한한다. gt/status도 전달하지 않는다.
 gt 개별 토픽, tele, det/est 구독과 모든 발행은 거부한다.
