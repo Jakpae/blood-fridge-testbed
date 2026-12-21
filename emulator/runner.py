@@ -6,6 +6,7 @@
   (W는 운전 상태가 분 단위 계단이라 보간하지 않는다),
   noise > 0이면 센서 잡음(SENSOR_SIGMA × noise)을 더한다. 둘 다 **분 평균은 그대로** 두도록 보정한다.
   6개를 모두 받으면 탐지 입력이 hold와 같고, 일부를 잃으면 분 평균이 달라진다 (손실 실험용, #68 리뷰).
+  보간은 공격 경계를 넘지 않는다. 위조되지 않은 분의 표본은 공격이 없을 때와 같다 (#100).
 - ts는 10초 평균 구간의 **시작 시각**이다. 그래야 각 메시지가 자기 분(minute) 구간에 들어간다.
 - V, I, PF, Wh는 simulation/에 없는 값이라 W에서 만든 합성값이다 (탐지에는 W만 쓴다).
 """
@@ -56,6 +57,24 @@ def intra_minute(x: np.ndarray, rng: np.random.Generator | None = None, sigma: f
     y = y - y.mean(axis=1, keepdims=True) + x[:, None]
     y[~ok] = np.nan
     return y
+
+
+def intra_minute_attacked(x: np.ndarray, base: np.ndarray, attacked: np.ndarray,
+                          rng: np.random.Generator | None = None, sigma: float = 0.0) -> np.ndarray:
+    """공격 경계를 넘지 않는 intra_minute().
+
+    전체를 한 번에 보간하면 공격 시작 직전 분의 뒤쪽 표본에 위조값이 섞인다 (#100).
+    - 공격 없는 분: base(공격이 없을 때의 값)로 보간한다. 같은 시드의 정상 재생과 표본까지 같다.
+    - 공격 받은 분: 이어진 공격 구간 안에서만 x를 보간한다.
+    잡음은 공격 여부와 관계없이 같은 순서로 뽑으므로 정상 재생과 같다."""
+    out = intra_minute(base)
+    edges = np.flatnonzero(np.diff(np.r_[0, attacked.astype(int), 0]))
+    for s, e in zip(edges[::2], edges[1::2]):
+        out[s:e] = intra_minute(x[s:e])
+    if rng is not None and sigma > 0:
+        noise = rng.normal(0.0, sigma, out.shape)
+        out = out + noise - noise.mean(axis=1, keepdims=True)
+    return out
 
 
 @dataclass
@@ -119,9 +138,15 @@ class VirtualFridge:
             rng = np.random.default_rng(self.seed + 7)
             # 전력은 시뮬레이션에서 운전 상태(분 단위 계단)로 정해지므로 보간하지 않고 잡음만 더한다.
             # 계단 사이를 보간하면 대기 쪽 분에서 음수가 나와 분 평균이 깨진다.
-            self._ticks = {k: intra_minute(getattr(self, f"_{k}_rep" if k in ("T", "P") else f"_{k}"), rng,
-                                           SENSOR_SIGMA[k] * self.noise, interp=k != "W")
-                           for k in ("T", "P", "W", "Ta")}
+            # 위조 대상인 T, P는 공격 경계를 넘어 보간하지 않는다. 난수를 뽑는 순서는 T, P, W, Ta로 고정한다.
+            sig = {k: s * self.noise for k, s in SENSOR_SIGMA.items()}
+            attacked = d["label"].to_numpy() > 0
+            self._ticks = {
+                "T": intra_minute_attacked(self._T_rep, d["T_base"].to_numpy(float), attacked, rng, sig["T"]),
+                "P": intra_minute_attacked(self._P_rep, d["P_base"].to_numpy(float), attacked, rng, sig["P"]),
+                "W": intra_minute(self._W, rng, sig["W"], interp=False),
+                "Ta": intra_minute(self._Ta, rng, sig["Ta"]),
+            }
 
     def _value(self, k: str, i: int, j: int) -> float:
         """i번째 분, j번째 10초 틱의 값."""

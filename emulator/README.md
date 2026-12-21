@@ -68,6 +68,7 @@ python -m emulator --stdout --keys-file .env --speed 0 --duration-min 5
 - **분 안 변동 (`--intra interp`, `--noise`)**
   - 왜 필요한가: `hold`에서는 10초 표본을 일부 잃어도 분 평균이 그대로다. 그래서 독립 손실 실험(#68 B-09)이 "한 분 전체가 빠지는 경우"만 시험하게 된다.
   - 어떻게 만드나: `interp`는 `T`·`P`·`Ta`를 분 중심 사이로 선형 보간하고, `--noise`만큼 센서 잡음을 더한다. `W`는 운전 상태가 분 단위 계단이라 보간하지 않고 잡음만 더한다.
+  - 공격 경계: `T`·`P`는 공격 경계를 넘어 보간하지 않는다. 위조되지 않은 분의 표본은 같은 시드의 정상 재생과 같다(#100). #94 버전은 공격 시작 직전 분에 위조값이 섞였으므로, 그때 만든 `interp` 결과는 다시 만들어야 한다.
   - 분 평균: 보간과 잡음 모두 분 평균이 시뮬레이션 값과 같도록 보정한다. 6개를 모두 받으면 탐지 입력이 `hold`와 같고, 일부를 잃으면 분 평균이 달라진다.
   - 예외: 대기 전력 근처에서 잡음으로 `W`가 음수가 되면 0으로 자른다.
   - 확인한 것: `--intra interp --noise 1`과 10초 표본 20% 독립 손실에서도 `offset` 공격을 0~5분 안에 탐지했고, 공격 전 오경보는 없었다 (`detection/tests/test_intra_minute.py`).
@@ -91,7 +92,7 @@ $env:MOSQUITTO_BIN = "C:\path\to\mosquitto.exe"; pytest emulator/tests -q
 |---|---|
 | `test_scenario.py` | 공격 8종 모두 `simulation/attacks.py`의 `make_episode()`와 값이 같다 |
 | `test_envelope.py` | 봉투 형식, 고정 테스트 벡터, 변조·재전송·ID 불일치 판정 |
-| `test_runner.py` | 모든 메시지가 규약 6장 검증을 통과한다. ts 격자, seq와 boot 증가, 1분 평균이 시나리오와 같다, 결측 처리. `interp`·잡음에서도 분 평균이 같고, 일부 손실이면 분 평균이 달라진다 |
+| `test_runner.py` | 모든 메시지가 규약 6장 검증을 통과한다. ts 격자, seq와 boot 증가, 1분 평균이 시나리오와 같다, 결측 처리. `interp`·잡음에서도 분 평균이 같고, 일부 손실이면 분 평균이 달라진다. 공격 8종 모두 위조되지 않은 분의 표본이 정상 재생과 같다 |
 | `test_live_mqtt.py` | Mosquitto를 거쳐 메시지가 빠짐없이 전달되고 검증을 통과한다 (Mosquitto가 없으면 건너뜀) |
 
 `tests/spec_verifier.py`는 `docs/interfaces.md` 6장을 문서 그대로 옮긴 **테스트 전용 참조 구현**이다. 실제 수신 검증은 게이트웨이(`gateway/collector/integrity.py`, #5)가 한다.

@@ -34,6 +34,8 @@ def build_scenario(n_min: int, seed: int, plant=PLANT, start_min: int = 0,
 
     반환 열: sim.simulate()의 열(minute, T_true, T_rep, P_rep[bar], W, Ta, u, d, door)
             + attack(공격 이름 또는 None, 공격 구간에만) + label(위조된 지점 1)
+            + T_base, P_base[bar](공격이 전혀 없을 때의 보고값. runner의 분 안 보간이 공격 전 표본에
+              공격 이후 값을 섞지 않게 하는 기준이다, #100)
     rng: 변조에 쓰는 난수(spike, defrost_freeze). None이면 seed로 만든다.
     """
     if attack is not None:
@@ -55,6 +57,9 @@ def build_scenario(n_min: int, seed: int, plant=PLANT, start_min: int = 0,
     df = simulate(n_min, seed, force=force, start_min=start_min, p=plant)
     df["label"] = 0
     df["attack"] = None
+    # 설비 조작(force)은 df 자체를 바꾸므로 조작 없는 운전을 따로 만든다. 공격 시작 전까지는 두 결과가 같다.
+    base = df if force is None else simulate(n_min, seed, start_min=start_min, p=plant)
+    df["T_base"], df["P_base"] = base["T_rep"].to_numpy().copy(), base["P_rep"].to_numpy().copy()
     if attack is None:
         return df
 
