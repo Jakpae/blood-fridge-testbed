@@ -1,6 +1,7 @@
 """로컬 MQTT 실험. 탐지기는 pwr/env만 구독하고 평가기만 정답을 받는다."""
 import asyncio
 import csv
+import hashlib
 import json
 import sqlite3
 import sys
@@ -25,7 +26,7 @@ class Receiver:
         from emulator.keys import KeyStore
 
         self.db = db
-        db.execute("CREATE TABLE verdict(received INTEGER, topic TEXT, code TEXT, ts INTEGER)")
+        db.execute("CREATE TABLE verdict(received INTEGER, topic TEXT, code TEXT, ts INTEGER, payload_sha256 TEXT)")
         store = KeyStore(keys)
         self.keys = {}
         self.observations = {}
@@ -92,8 +93,9 @@ class Receiver:
         code, body = verify(topic, payload, self.keys, self.last, clock="message")
         if topic in self.observations:
             self.observations[topic].add(topic, payload, None)
-            self.db.execute("INSERT INTO verdict VALUES (?,?,?,?)",
-                            (received, topic, code, body["ts"] if body else None))
+            self.db.execute("INSERT INTO verdict VALUES (?,?,?,?,?)",
+                            (received, topic, code, body["ts"] if body else None,
+                             hashlib.sha256(payload).hexdigest()))
         if code == "ok":
             self.last[nid] = (body["boot"], body["seq"])
             if node in ("gt", "det"):

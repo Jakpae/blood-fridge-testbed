@@ -39,6 +39,13 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
   `spike`는 90분 동안 변조가 한 번도 발생하지 않아도 탐지 평가에서는 한 에피소드로 센다.
   위 시드 중 2037·2044·2051이 이에 해당한다. 지연은 평가 구간 시작부터 재므로 첫 변조까지의 대기도 포함한다.
   `gt`는 평가에만 사용한다. 실제 장비와 연결하지 않는다.
+- 기본 시작은 모의 운전 1440분이다. `--random-start`를 주면 시드로 둘째 날의 한 분을 선택한다.
+  같은 시드의 모든 냉장고·조건·`none`은 같은 `window_start_sim_min`을 쓴다. 평가 전 240분과
+  평가 90분은 고정한다. 위의 변조가 없던 시드 목록은 기본 시작 조건에서만 확인했다.
+- 기본은 fr01 한 대다. 여러 대는 예를 들어 `--fridges 2 --models detection/artifacts`로 지정한다.
+  냉장고별로 별도 시험하며 시드는 공유한다. 정식 보정은 위 학습 명령에서 `--quick`을 빼고
+  `--sim 0`은 fr01.joblib, `--sim 1`은 fr02.joblib 순으로 준비한다(최대 8대).
+  `--models`와 단일 모델 `--artifact`는 함께 쓸 수 없다. 지정한 파일이 없으면 중단한다.
 - `--seed 2026 --trials 30`은 2026~2055의 대응 시드다. 같은 시나리오와 시드에서는 물리 궤적을
   고정한다. 같은 손실 방식과 길이에서는 두 채널의 난수열을 따로 생성하고, 환경 채널 손실 위치는
   `env_only`와 `both`에서 같다. 손실률을 높이면 앞서 빠진 표본도 계속 빠진다.
@@ -65,7 +72,7 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
   #103부터 정상 분의 T·P 보간에는 공격 구간의 변조값을 쓰지 않는다.
   이전 실험과 동일하게 마지막 정상 분부터 다시 계산한다.
 - `detection replay`와 같은 `StreamingDetector.process`를 호출한다. 경보 발생·해제 이벤트를 보존하고
-  `detection.evaluate`로 평가한다. 오프라인 시각은 시작 분을 0으로 둔 상대 시각이다.
+  `detection.evaluate`로 평가한다. 오프라인 시각은 기본 예열 시작을 0분으로 두고 무작위 시작 시 선택한 만큼 이동한다.
 - `clock=ideal`은 이 실험 CSV의 표기다. 순서가 유지되고 살아남은 메시지가 10초 구간 종료와 동시에
   도착한다고 가정해 게이트웨이의 `verify`에 `now_ms=ts+10000`을 넣는다. 이 조건에서
   `late_ratio`와 `stale_ratio`는 0이다. 실제 전송 지연이나 TCP 재전송은 측정하지 않는다.
@@ -107,7 +114,19 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   `msg_received_ratio`는 두 채널의 수용 건수(`ok`+`late`)를 기대 건수(330 × 12)로 나눈다.
   `late_ratio`와 `stale_ratio`는 각각 수신 판정 전체에 대한 비율이다. 분모가 없으면 비워 둔다.
   `grace_drops`는 분이 이미 닫힌 뒤 도착한 `ok` 건수다.
-- `summary.csv`는 전송 방식·시나리오·집계 방법·채널·손실률·지연·지터별 요약이다.
+- 실시간 회차는 설정 `delay_ms`와 함께 수신 시각에서 표본 시작 시각을 뺀 나이(ms)를 기록한다.
+  `age_samples`, `age_median_ms`, `age_p95_ms`(순위 올림), `age_max_ms`는 전체 채널 기준이다.
+  `env_`와 `pwr_` 접두사는 각 채널 기준이다. 10초 수집 시간도 포함한다. `ok/late/stale/future` 표본을
+  요약 그룹별로 합친 뒤 계산하며, 동일 수신 기록의 online과 stored는 각자 요약한다.
+- `MAE_reported_all`, `MAE_restored_all`은 경보와 무관하게 공격 구간 전체에서 구한다.
+  `reported_min`, `restored_min`은 실제 오차 계산에 쓴 분 수다. `delay_obs_min`은 탐지 시 실제 지연,
+  미탐 시 관찰 길이(90분)다. 이 다섯 열의 요약은 중앙값이며 관찰 시간 중앙값은 중도절단을
+  보정한 탐지 지연 추정치로 해석할 수 없다. `detected`를 함께 본다.
+- `none`은 같은 90분 구간에 시작된 경보 수(`control_alarms`)와 발생 여부(`control_detected`)를 남긴다.
+  YAML 실행에서 공격받지 않은 냉장고는 설정된 공격 구간을 사용하며 공격 설정이 없으면 전체를 쓴다.
+  `alarm_before`는 공격 직전 분의 경보 상태다. 전력 두절 경보(`power_lost_alarms`)는 별도로 센다.
+  이 네 열은 요약에서 합계를 내며, 여부 열에는 해당 회차 비율(`_rate`)도 표시한다.
+- `summary.csv`는 냉장고·시작 방식·전송 방식·시나리오·집계 방법·채널·손실률·지연·지터별 요약이다.
   `intra`, `noise`, `loss_model`, `burst_ticks`도 에피소드와 두 요약 파일에 기록하고 구분한다.
   탐지율은 정상 대조군을 제외한 에피소드 중 탐지된 비율이다. 수신·판정 비율은 산술평균,
   탐지 지연(`delay_min`, 분)과 보고·복원 MAE(°C)는 중앙값이다. 미탐의 지연과 경보 활성 구간이
@@ -118,7 +137,7 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
 - `--rates`에 0을 포함하면 같은 공격·냉장고·시드에서 **해당 손실률 값 − 0% 값**을 먼저 구한다.
   채널, 보간·잡음, 손실 방식과 길이, 지연·지터, 전송 모드와 집계 방법도 일치해야 한다.
   실시간 B-01~04는 B-00과 짝짓고, 지연 전용 B-06은 제외한다.
-  `delta_MAE_restored`(°C)와 `delta_delay_min`(분)의 `_median`은 시드별 차이의 중앙값,
+  `delta_MAE_restored`·`delta_MAE_restored_all`(°C)과 `delta_delay_min`·`delta_delay_obs_min`(분)의 `_median`은 시드별 차이의 중앙값,
   `_mean`은 평균, `_n`은 양쪽 값이 모두 유효한 쌍 수다. 양수는 오차 또는 지연 증가를 뜻한다.
   지표마다 결측 쌍을 따로 제외한다. 유효한 쌍이 없으면 통계는 비우고 `_n`은 0으로 둔다.
   0% 행의 유효한 값은 자기 자신과 비교해 차이가 0이다.

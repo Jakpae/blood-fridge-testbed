@@ -18,7 +18,7 @@ from threadpoolctl import threadpool_limits
 
 from detection.binning import MinuteBinner
 from detection.calibrate import load_artifact
-from detection.engine import StreamingDetector
+from detection.engine import PowerWatch, StreamingDetector
 from detection.evaluate import evaluate
 from emulator._simlib import ATTACKS, DAY, FRIDGES
 from emulator.runner import INTRA_MODES, TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
@@ -26,8 +26,10 @@ from emulator.scenario import AttackSpec, build_scenario
 from emulator.state import BootCounter
 from gateway.collector.integrity import verify
 from network.impair.scenario import NetemScenario
+from network.metrics import ages
 
 from .pipeline import append_rows
+from .reports import EPISODE_FIELDS
 from .runtime import ROOT
 
 PROFILES = ROOT / "network" / "impair" / "scenarios"
@@ -46,6 +48,16 @@ class Case:
     intra: str = "hold"
     noise: float = 0.0
     burst_ticks: int = 1
+    fridge_index: int = 0
+    random_start: bool = False
+
+    @property
+    def fridge_id(self):
+        return f"fr{self.fridge_index + 1:02}"
+
+    def window_start(self, seed):
+        # 손실 난수열과 분리하고 같은 시드의 모든 조건과 대조군에 공유한다.
+        return DAY + int(np.random.default_rng([seed, 137]).integers(DAY)) if self.random_start else DAY
 
 
 def cases(mode, targets, rates, intra="hold", noise=0.0, burst_ticks=(1,), edge_delay_ms=None):
@@ -71,10 +83,10 @@ def cases(mode, targets, rates, intra="hold", noise=0.0, burst_ticks=(1,), edge_
     return result
 
 
-def trajectory(kind, seed):
+def trajectory(kind, seed, start=DAY, fridge_index=0):
     # 전날 기록이 필요한 시나리오도 같은 물리 시각에서 시작한다.
-    spec = None if kind == "none" else AttackSpec(kind, DAY)
-    data = build_scenario(DAY + DURATION, seed, FRIDGES[0], attack=spec)
+    spec = None if kind == "none" else AttackSpec(kind, start)
+    data = build_scenario(start + DURATION, seed, FRIDGES[fridge_index], attack=spec)
     return data.tail(WARMUP + DURATION).reset_index(drop=True)
 
 
@@ -111,14 +123,14 @@ def drop_bursts(keep, ticks, probability, rng):
     raise ValueError("연속 손실 구간을 배치할 수 없습니다")
 
 
-def ideal_trace(data, seed, intra="hold", noise=0.0):
+def ideal_trace(data, seed, intra="hold", noise=0.0, fridge_id="fr01"):
     """B-09는 순서와 지연이 일정하므로 원본의 검증 결과를 모든 부분열에서 공유한다."""
-    keys = {f"lab01/fr01/{node}": secrets.token_bytes(32) for node in ("env", "pwr")}
+    keys = {f"lab01/{fridge_id}/{node}": secrets.token_bytes(32) for node in ("env", "pwr")}
     codes = np.empty((2, len(data), TICKS_PER_MIN), dtype=object)
     values, last = np.empty_like(codes), {}
     period = TELE_PERIOD_S * 1000
     with TemporaryDirectory() as tmp:
-        fridge = VirtualFridge("lab01", "fr01", data, keys, BootCounter(tmp),
+        fridge = VirtualFridge("lab01", fridge_id, data, keys, BootCounter(tmp),
                                publish_gt=False, seed=seed, intra=intra, noise=noise)
         for tick in range(fridge.n_ticks):
             ts = tick * period
@@ -172,7 +184,17 @@ def score(artifact, data, frame, start, prefixes=None):
     if not estimates:
         raise ValueError("전력 입력이 없어 평가할 수 없습니다")
     est = pd.DataFrame(estimates, columns=["bin_ts", "T_rep", "T_est", "alarm"])
-    result = evaluate(gt, est, pd.DataFrame(alarms))
+    # 탐지 서비스처럼 엔진이 추정값을 내기 전부터 전력 두절을 감시한다.
+    watch = PowerWatch()
+    for i, watts in enumerate(frame.W):
+        ts = start + i * MINUTE
+        event = watch.step(ts, pd.notna(watts))
+        if event:
+            alarms.append(dict(watch.event(event), ts=ts + MINUTE))
+    window = None
+    if gt["attack"].isna().all():
+        window = (start + WARMUP * MINUTE, start + len(gt) * MINUTE)
+    result = evaluate(gt, est, pd.DataFrame(alarms), control_window=window)
     summary = result["summary"]
     episode = result["episodes"][0] if result["episodes"] else {}
     error = est.set_index("bin_ts").T_est - gt.set_index("ts").T_true
@@ -180,8 +202,9 @@ def score(artifact, data, frame, start, prefixes=None):
                 false_alarms=summary["false_alarms"], aftermath_alarms=summary["aftermath_alarms"],
                 false_alarms_per_day=summary["false_alarms_per_day"],
                 minutes_evaluated=summary["minutes_evaluated"],
-                **{k: episode.get(k) for k in ("start_min", "length_min", "detected", "delay_min",
-                   "cross_6c_min", "margin_6c_min", "MAE_reported", "MAE_restored", "onset_err_min", "sensors")})
+                power_lost_alarms=summary["power_lost_alarms"],
+                control_alarms=summary["control_alarms"], control_detected=summary["control_detected"],
+                **{k: episode.get(k) for k in EPISODE_FIELDS})
 
 
 def label(case, kind, seed, trial):
@@ -192,7 +215,8 @@ def label(case, kind, seed, trial):
             "burst_ticks": case.burst_ticks if case.scenario == "B-09" else None,
             "scenario_id": case.scenario, "loss_pct": p.loss_pct, "delay_ms": p.delay_ms,
             "jitter_ms": p.jitter_ms, "impair_target": case.target, "cps_attack": kind,
-            "fridge_id": "fr01", "trial": trial, "seed": seed, "sensors_true": "T+P" if truth == "TP" else truth}
+            "random_start": case.random_start, "window_start_sim_min": case.window_start(seed),
+            "fridge_id": case.fridge_id, "trial": trial, "seed": seed, "sensors_true": "T+P" if truth == "TP" else truth}
 
 
 @lru_cache(maxsize=1)
@@ -202,8 +226,10 @@ def model(path):
 
 def replay_group(task, prefixes=None):
     path, kind, seed, trial, profiles = task
-    data = trajectory(kind, seed)
-    values, codes = ideal_trace(data, seed, profiles[0].intra, profiles[0].noise)
+    first = profiles[0]
+    start = first.window_start(seed)
+    data = trajectory(kind, seed, start, first.fridge_index)
+    values, codes = ideal_trace(data, seed, first.intra, first.noise, first.fridge_id)
     rows, cache = [], {}
     with threadpool_limits(limits=1):
         for case in profiles:
@@ -216,7 +242,7 @@ def replay_group(task, prefixes=None):
             frame = replay_input(values, usable)
             key = frame.to_numpy().tobytes()
             if key not in cache:
-                cache[key] = score(model(path), data, frame, 0, prefixes)
+                cache[key] = score(model(path), data, frame, (start - DAY) * MINUTE, prefixes)
             expected = len(data) * TICKS_PER_MIN
             received = codes[keep]
             late, stale = (int((received == code).sum()) for code in ("late", "stale"))
@@ -241,13 +267,13 @@ def paired_deltas(group, baseline):
     """같은 냉장고·시드의 0% 값을 먼저 뺀 뒤 지표별로 유효한 쌍만 요약한다."""
     reference = {(r["fridge_id"], r["seed"]): r for r in baseline}
     out = {}
-    for field in ("MAE_restored", "delay_min"):
+    for field in ("MAE_restored", "MAE_restored_all", "delay_min", "delay_obs_min"):
         deltas = []
         for row in group:
             base = reference.get((row["fridge_id"], row["seed"]))
             if base is None:
                 continue
-            value, zero = row[field], base[field]
+            value, zero = row.get(field), base.get(field)
             if value is not None and zero is not None and math.isfinite(value) and math.isfinite(zero):
                 deltas.append(value - zero)
         out[f"delta_{field}_median"] = statistics.median(deltas) if deltas else None
@@ -256,9 +282,22 @@ def paired_deltas(group, baseline):
     return out
 
 
+def sample_ages(samples):
+    """회차별 분위수를 평균하지 않고 같은 조건의 표본을 채널별로 모은다."""
+    result = {}
+    for role in ("", "env", "pwr"):
+        values = [age for sample in samples for node, times in sample.items()
+                  if not role or node == role for age in times]
+        prefix = role + "_" if role else ""
+        result[prefix + "age_samples"] = len(values)
+        result.update({prefix + k: v for k, v in ages(values).items()
+                       if k in ("age_median_ms", "age_p95_ms", "age_max_ms")})
+    return result
+
+
 def summarize(rows, *, by_kind=False):
     keys = ("mode", "scenario_id", "view", "impair_target", "loss_pct", "delay_ms", "jitter_ms")
-    keys += ("intra", "noise", "loss_model", "burst_ticks")
+    keys += ("fridge_id", "random_start", "intra", "noise", "loss_model", "burst_ticks")
     if by_kind:
         keys += ("cps_attack",)
     groups = defaultdict(list)
@@ -269,11 +308,20 @@ def summarize(rows, *, by_kind=False):
         out = dict(zip(keys, key), trials=len(group), episodes=len(detected), hits=sum(detected),
                    detection_rate=statistics.mean(detected) if detected else None)
         for field in ("msg_received_ratio", "late_ratio", "stale_ratio", "delay_min",
-                      "MAE_reported", "MAE_restored"):
-            values = [r[field] for r in group if r[field] is not None and math.isfinite(r[field])]
+                      "MAE_reported", "MAE_restored", "MAE_reported_all", "MAE_restored_all",
+                      "reported_min", "restored_min", "delay_obs_min"):
+            values = [r[field] for r in group if r.get(field) is not None and math.isfinite(r[field])]
             fn = statistics.mean if field.endswith("ratio") else statistics.median
             out[field] = fn(values) if values else None
             out[field + "_n"] = len(values)
+        for field in ("alarm_before", "control_detected", "power_lost_alarms", "control_alarms"):
+            values = [r[field] for r in group if r.get(field) is not None]
+            out[field] = sum(values) if values else None
+            out[field + "_n"] = len(values)
+            if field in ("alarm_before", "control_detected"):
+                out[field + "_rate"] = statistics.mean(values) if values else None
+        if "_ages" in group[0]:
+            out.update(sample_ages([r["_ages"] for r in group]))
         if by_kind:
             # 실시간 환경 채널 실험만 손실률에 따라 시나리오 번호도 달라진다.
             ref = dict(zip(keys, key), loss_pct=0)
@@ -287,13 +335,20 @@ def summarize(rows, *, by_kind=False):
 def run(args, artifact):
     profiles = cases(args.mode, args.targets, args.rates, args.intra, args.noise, args.burst_ticks,
                      args.edge_delay_ms)
-    tasks = [(artifact, kind, args.seed + i, i + 1, profiles)
-             for i in range(args.trials) for kind in args.kinds]
+    tasks = []
+    for index in range(args.fridges):
+        selected = [replace(p, fridge_index=index, random_start=args.random_start) for p in profiles]
+        path = args.models / f"fr{index + 1:02}.joblib" if args.models else artifact
+        if args.models and not path.is_file():
+            raise ValueError(f"냉장고별 모델이 없습니다 ({path})")
+        tasks.extend((path, kind, args.seed + i, i + 1, selected)
+                     for i in range(args.trials) for kind in args.kinds)
     args.output.mkdir(parents=True, exist_ok=False)
     rows = []
 
     def save(batch):
-        append_rows(args.output / "impairment_episodes.csv", batch)
+        append_rows(args.output / "impairment_episodes.csv",
+                    [{k: v for k, v in row.items() if k != "_ages"} for row in batch])
         rows.extend(batch)
 
     if args.mode == "replay":
@@ -318,7 +373,11 @@ def run(args, artifact):
 def main(argv):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--output", required=True, type=Path)
-    cli.add_argument("--artifact", type=Path, help="직접 학습한 fr01 모델")
+    cli.add_argument("--random-start", action="store_true", help="시드별로 둘째 날의 시작 분을 선택")
+    cli.add_argument("--fridges", type=int, choices=range(1, len(FRIDGES) + 1), default=1)
+    models = cli.add_mutually_exclusive_group()
+    models.add_argument("--models", type=Path, help="냉장고별 fr01.joblib 등이 있는 폴더")
+    models.add_argument("--artifact", type=Path, help="직접 학습한 fr01 모델")
     cli.add_argument("--mode", choices=("replay", "live", "edge"), default="replay")
     cli.add_argument("--edge-delay-ms", type=int, choices=(5000, 20000, 35000),
                      help="edge에서 실행할 지연 조건 하나(ms). 생략하면 세 조건을 모두 실행")
@@ -334,6 +393,8 @@ def main(argv):
     cli.add_argument("--kinds", nargs="+", choices=(*CORE, "none", "spike", "drift", "defrost_freeze"),
                      default=CORE)
     args = cli.parse_args(argv)
+    if args.fridges > 1 and not args.models:
+        cli.error("여러 냉장고를 시험하려면 --models를 지정하세요")
     if args.edge_delay_ms is not None and args.mode != "edge":
         cli.error("--edge-delay-ms는 --mode edge에서만 지원합니다")
     if args.noise is None:
@@ -356,7 +417,7 @@ def main(argv):
             preflight(args)
         with TemporaryDirectory(prefix="bft-loss-") as tmp:
             artifact = args.artifact
-            if artifact is None:
+            if artifact is None and args.models is None:
                 from detection.__main__ import main as detection
                 artifact = Path(tmp) / "fr01.joblib"
                 with threadpool_limits(limits=1):

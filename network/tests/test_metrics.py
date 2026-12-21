@@ -116,3 +116,17 @@ def test_read_only_and_clock(tmp_path, capsys):
     assert row["late"] == 1 and row["other"] == 0
     assert row["age_mean_ms"] is row["stale_ratio"] is row["late_ratio"] is None
     assert path.read_bytes() == original
+
+
+def test_replay_duplicates_are_a_subset_within_topic_and_window(tmp_path):
+    path = tmp_path / "verdict.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE verdict(received, topic, code, ts, payload_sha256)")
+        db.executemany("INSERT INTO verdict VALUES (?,?,?,?,?)", [
+            (0, PWR, "ok", 0, "old"), (1, PWR, "ok", 0, "a"),
+            (1, PWR, "replay", 0, "a"), (2, PWR, "replay", 0, "old"),
+            (2, ENV, "replay", 0, "a"), (3, PWR, "replay", 0, None)])
+    pwr, env = verdicts(path, [PWR, ENV], 1, 4, "message")
+    assert pwr["total"] == 4 and pwr["replay"] == 3 and pwr["other"] == 0
+    assert pwr["replay_duplicate"] == 1 and pwr["replay_hash_unknown"] == 1
+    assert env["replay_duplicate"] == 0
