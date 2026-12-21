@@ -38,3 +38,14 @@ def test_loss_replay_without_broker(tmp_path, monkeypatch):
     with (out / "summary.csv").open(encoding="utf-8", newline="") as stream:
         summary = list(csv.DictReader(stream))
     assert len(summary) == 20 and all(float(r["detection_rate"]) == 1 for r in summary)
+    with (out / "summary_by_kind.csv").open(encoding="utf-8", newline="") as stream:
+        by_kind = list(csv.DictReader(stream))
+    controls = {(r["impair_target"], r["burst_ticks"]): r for r in rows if float(r["loss_pct"]) == 0}
+    for episode, result in zip(rows, by_kind, strict=True):
+        assert result["cps_attack"] == "offset"
+        zero = controls[episode["impair_target"], episode["burst_ticks"]]
+        for field in ("MAE_restored", "delay_min"):
+            delta = float(episode[field]) - float(zero[field])
+            assert result[f"delta_{field}_n"] == "1"
+            assert float(result[f"delta_{field}_median"]) == pytest.approx(delta)
+            assert float(result[f"delta_{field}_mean"]) == pytest.approx(delta)

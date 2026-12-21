@@ -14,7 +14,7 @@ python -m network.experiments loss --trials 1 --kinds offset --output network/ex
 
 아래 예는 보간 표본에서 독립 손실과 12틱 연속 손실을 비교한다.
 5개 손실률 × 2개 채널 조건 × 2개 손실 방식 × 4개 시나리오 × 30회로 2,400행을 만든다.
-0%에서는 같은 기준 에피소드를 반복 표기하므로 두 방식의 행을 독립 표본으로 합치지 않는다.
+0%에서는 같은 기준 에피소드를 반복 표기하므로 채널·손실 방식별 행을 독립 표본으로 합치지 않는다.
 모델을 생략하면 실행마다 fr01용 모델을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
 직접 만든 신뢰할 수 있는 joblib 파일만 지정한다. 모든 실행에서 새 출력 폴더를 지정한다.
 
@@ -23,11 +23,21 @@ python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.job
 python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --intra interp --noise 1 --burst-ticks 1 12 --targets env_only both --jobs 4 --output network/experiments/results/b09-interp
 ```
 
+7종 전체와 더 긴 연속 손실을 비교하려면 위에서 만든 모델로 다음 명령을 실행한다.
+독립 손실과 12·30·90·180틱(2·5·15·30분) 연속 손실, 두 채널 조건, 손실률 5개,
+종류별 30개 시드로 에피소드 10,500행과 종류별 요약 350행을 만든다.
+
+```sh
+python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --intra interp --noise 1 --burst-ticks 1 12 30 90 180 --targets env_only both --seed 2026 --trials 30 --rates 0 1 5 10 20 --kinds offset multi defrost_replay compoff_replay spike drift defrost_freeze --jobs 10 --output network/experiments/results/b09-seven
+```
+
 - `--rates 0 1 5 10 20`이 기본값이다. [기존 YAML](../impair/scenarios/)에서 설정을 읽는다.
   `--targets env_only`는 환경 채널만, `both`는 환경과 전력 채널 모두에 드롭을 적용한다. 기본값은 `env_only`다.
 - `--kinds offset multi defrost_replay compoff_replay`가 기본이다.
   `none`(정상 대조), `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
   가상 냉장고의 전날 기록을 먼저 생성하고 정상 240분과 시나리오 90분을 평가한다.
+  `spike`는 90분 동안 변조가 한 번도 발생하지 않아도 탐지 평가에서는 한 에피소드로 센다.
+  위 시드 중 2037·2044·2051이 이에 해당한다. 지연은 평가 구간 시작부터 재므로 첫 변조까지의 대기도 포함한다.
   `gt`는 평가에만 사용한다. 실제 장비와 연결하지 않는다.
 - `--seed 2026 --trials 30`은 2026~2055의 대응 시드다. 같은 시나리오와 시드에서는 물리 궤적을
   고정한다. 같은 손실 방식과 길이에서는 두 채널의 난수열을 따로 생성하고, 환경 채널 손실 위치는
@@ -43,6 +53,8 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
   채널당 묶음 수는 1,980틱 × 설정 손실률(0~1) ÷ N의 정수 부분에 소수 부분만큼의 확률로
   1을 더한다. 시작점을 무작위 순서로 뽑아 묶음 사이에 최소 한 틱을 남긴다. 실현 손실률은
   `1 - env_received / 1980`, `1 - pwr_received / 1980`으로 채널별 확인한다.
+  긴 묶음에서는 설정 손실률이 양수여도 한 묶음도 빠지지 않을 수 있다. 예를 들어 180틱·1%는
+  채널당 한 묶음이 빠질 확률이 0.11이고, 그때 실현 손실률은 약 9.09%다.
   보간과 연속 손실 옵션은 오프라인 B-09 전용이다.
 - 검증한 10초 메시지를 채널별로 선별한 뒤 탐지기의 `MinuteBinner`로 UTC 분 평균을 낸다.
   환경의 T·P와 전력의 W·Ta는 각각 살아남은 표본만 사용한다. P는 kPa에서 bar로 변환한다.
@@ -92,10 +104,22 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   `grace_drops`는 분이 이미 닫힌 뒤 도착한 `ok` 건수다.
 - `summary.csv`는 전송 방식·시나리오·집계 방법·채널·손실률·지연·지터별 요약이다.
   `intra`, `noise`, `loss_model`, `burst_ticks`도 에피소드와 두 요약 파일에 기록하고 구분한다.
-  `summary_by_kind.csv`는 같은 조건을 시나리오 종류(`cps_attack`)별로 더 나눈다.
   탐지율은 정상 대조군을 제외한 에피소드 중 탐지된 비율이다. 수신·판정 비율은 산술평균,
   탐지 지연(`delay_min`, 분)과 보고·복원 MAE(°C)는 중앙값이다. 미탐의 지연과 경보 활성 구간이
   없는 MAE는 0으로 채우지 않는다. 각 지표의 `_n`은 유효 표본 수다.
+- **손실 조건 비교에는 `summary_by_kind.csv`를 쓴다.** 공격 종류(`cps_attack`)마다 무손실 오차와
+  지연의 분포가 달라서 여러 종류를 합친 중앙값은 손실의 영향을 가릴 수 있다.
+  탐지율은 `hits`와 `episodes`를 함께 보고한다.
+- `--rates`에 0을 포함하면 같은 공격·냉장고·시드에서 **해당 손실률 값 − 0% 값**을 먼저 구한다.
+  채널, 보간·잡음, 손실 방식과 길이, 지연·지터, 전송 모드와 집계 방법도 일치해야 한다.
+  실시간 B-01~04는 B-00과 짝짓고, 지연 전용 B-06은 제외한다.
+  `delta_MAE_restored`(°C)와 `delta_delay_min`(분)의 `_median`은 시드별 차이의 중앙값,
+  `_mean`은 평균, `_n`은 양쪽 값이 모두 유효한 쌍 수다. 양수는 오차 또는 지연 증가를 뜻한다.
+  지표마다 결측 쌍을 따로 제외한다. 유효한 쌍이 없으면 통계는 비우고 `_n`은 0으로 둔다.
+  0% 행의 유효한 값은 자기 자신과 비교해 차이가 0이다.
+- [평가기](../../detection/evaluate.py)는 공격 구간 안에서 새로 시작한 경보만 탐지로 센다.
+  공격 전 오경보가 계속된 경우 새 경보가 없으면 미탐이고 지연은 비지만, 경보가 켜진 분의
+  복원 MAE는 계산될 수 있다. 따라서 같은 조건에서도 두 지표의 유효 쌍 수가 다를 수 있다.
 - `python -m pytest network/experiments/tests -q`로 조건과 집계, 실행 제한을 확인한다.
   `python -m pytest network/tests/test_loss_replay.py -q`는 CI에서 실제 모델 보정과 다섯 손실률을 검증한다.
 

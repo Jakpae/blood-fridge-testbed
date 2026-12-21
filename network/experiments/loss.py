@@ -233,6 +233,25 @@ def replay_trial(tasks):
     return [row for task in tasks for row in replay_group(task, prefixes)]
 
 
+def paired_deltas(group, baseline):
+    """같은 냉장고·시드의 0% 값을 먼저 뺀 뒤 지표별로 유효한 쌍만 요약한다."""
+    reference = {(r["fridge_id"], r["seed"]): r for r in baseline}
+    out = {}
+    for field in ("MAE_restored", "delay_min"):
+        deltas = []
+        for row in group:
+            base = reference.get((row["fridge_id"], row["seed"]))
+            if base is None:
+                continue
+            value, zero = row[field], base[field]
+            if value is not None and zero is not None and math.isfinite(value) and math.isfinite(zero):
+                deltas.append(value - zero)
+        out[f"delta_{field}_median"] = statistics.median(deltas) if deltas else None
+        out[f"delta_{field}_mean"] = statistics.mean(deltas) if deltas else None
+        out[f"delta_{field}_n"] = len(deltas)
+    return out
+
+
 def summarize(rows, *, by_kind=False):
     keys = ("mode", "scenario_id", "view", "impair_target", "loss_pct", "delay_ms", "jitter_ms")
     keys += ("intra", "noise", "loss_model", "burst_ticks")
@@ -251,6 +270,13 @@ def summarize(rows, *, by_kind=False):
             fn = statistics.mean if field.endswith("ratio") else statistics.median
             out[field] = fn(values) if values else None
             out[field + "_n"] = len(values)
+        if by_kind:
+            # 실시간 환경 채널 실험만 손실률에 따라 시나리오 번호도 달라진다.
+            ref = dict(zip(keys, key), loss_pct=0)
+            if ref["scenario_id"] in ("B-01", "B-02", "B-03", "B-04"):
+                ref["scenario_id"] = "B-00"
+            baseline = () if ref["scenario_id"] == "B-06" else groups.get(tuple(ref[k] for k in keys), ())
+            out.update(paired_deltas(group, baseline))
         yield out
 
 
