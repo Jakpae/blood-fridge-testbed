@@ -75,6 +75,7 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
   `detection.evaluate`로 평가한다. 오프라인 시각은 기본 예열 시작을 0분으로 두고 무작위 시작 시 선택한 만큼 이동한다.
 - `clock=ideal`은 이 실험 CSV의 표기다. 순서가 유지되고 살아남은 메시지가 10초 구간 종료와 동시에
   도착한다고 가정해 게이트웨이의 `verify`에 `now_ms=ts+10000`을 넣는다. 이 조건에서
+  이상적 재생에서는 분 끝에 즉시 경보를 낸 것으로 채점한다. 누락된 표본을 기다리는 시간은 없다.
   `late_ratio`와 `stale_ratio`는 0이다. 실제 전송 지연이나 TCP 재전송은 측정하지 않는다.
 
 ### 실시간 QoS 1과 신선도 경계
@@ -103,8 +104,12 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   여러 컨테이너에 나눠 실행할 때는 각각 다른 `--output` 디렉터리를 지정한다.
   10초 구간의 시작이 `ts`이고 발행은 구간 끝이므로 설정 지연과 수신 시각 차이를 구분한다.
 - `clock=wall`은 실제 구독 시각과 서명된 시각을 비교한다. 같은 수신 기록을 두 번 집계한다.
-  `online`은 `ok` 중 15초 유예 시간 안에 도착한 표본을 쓰고, `stored`는 `ok`와 `late`를 모아
-  원래 측정 분에 복원한다. 후자는 저장 가능한 표본을 메모리에서 재집계하며 InfluxDB는 실행하지 않는다.
+  `online`은 규약 v1.5에 따라 마감 전 도착한 `ok`와 `late`를 쓴다. 분이 끝나고 두 노드 모두
+  해당 분의 마지막 표본(:50)이나 이후 표본을 보냈으면 즉시 닫는다. 아니면 분 끝부터 최대 90초를
+  기다린다. 기한과 동시에 도착하면 구간을 먼저 닫는다. 수신 기록으로 재구성한 마감 시각을
+  경보 시각으로 사용한다. 평가기는 분 단위라 60초 이상 기다리면 탐지 지연에 1분이 더해진다.
+  `stored`는 저장 가능한 `ok`와 `late`를 원래 측정 분에 복원하는 사후 재생이다. 경보 시각은
+  대기 없이 분 끝으로 두므로 실시간 지연으로 해석하지 않는다. InfluxDB는 실행하지 않는다.
   두 경우 모두 30초 초과~3600초 이하를 `late`, 3600초 초과를 `stale`로 판정한다.
   마지막 발행 후 최대 120초까지만 수신을 기다린다. 수신되지 않은 메시지는 판정 분모에서 제외한다.
 
@@ -113,7 +118,7 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
 - `impairment_episodes.csv`에는 실험 설계 6.1절의 에피소드 필드와 채널별 수신 수·결측 분 수가 있다.
   `msg_received_ratio`는 두 채널의 수용 건수(`ok`+`late`)를 기대 건수(330 × 12)로 나눈다.
   `late_ratio`와 `stale_ratio`는 각각 수신 판정 전체에 대한 비율이다. 분모가 없으면 비워 둔다.
-  `grace_drops`는 분이 이미 닫힌 뒤 도착한 `ok` 건수다.
+  `grace_drops`는 실시간 구간 마감 뒤 도착한 `ok`·`late` 건수다.
 - 실시간 회차는 설정 `delay_ms`와 함께 수신 시각에서 표본 시작 시각을 뺀 나이(ms)를 기록한다.
   `age_samples`, `age_median_ms`, `age_p95_ms`(순위 올림), `age_max_ms`는 전체 채널 기준이다.
   `env_`와 `pwr_` 접두사는 각 채널 기준이다. 10초 수집 시간도 포함한다. `ok/late/stale/future` 표본을
@@ -124,8 +129,9 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   보정한 탐지 지연 추정치로 해석할 수 없다. `detected`를 함께 본다.
 - `none`은 같은 90분 구간에 시작된 경보 수(`control_alarms`)와 발생 여부(`control_detected`)를 남긴다.
   YAML 실행에서 공격받지 않은 냉장고는 설정된 공격 구간을 사용하며 공격 설정이 없으면 전체를 쓴다.
-  `alarm_before`는 공격 직전 분의 경보 상태다. 전력 두절 경보(`power_lost_alarms`)는 별도로 센다.
-  이 네 열은 요약에서 합계를 내며, 여부 열에는 해당 회차 비율(`_rate`)도 표시한다.
+  `alarm_before`는 공격 직전 분의 경보 상태다. 전력 두절(`power_lost_alarms`)과 온도 두절(`env_lost_alarms`)은
+  위변조 경보와 별도로 센다. 두 채널이 함께 끊기면 각각 집계한다.
+  이 다섯 열은 요약에서 합계를 내며, 여부 열에는 해당 회차 비율(`_rate`)도 표시한다.
 - `summary.csv`는 냉장고·시작 방식·전송 방식·시나리오·집계 방법·채널·손실률·지연·지터별 요약이다.
   `intra`, `noise`, `loss_model`, `burst_ticks`도 에피소드와 두 요약 파일에 기록하고 구분한다.
   탐지율은 정상 대조군을 제외한 에피소드 중 탐지된 비율이다. 수신·판정 비율은 산술평균,

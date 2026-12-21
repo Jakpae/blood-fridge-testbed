@@ -232,7 +232,7 @@ def test_measured_freshness_and_stored_view():
     def arrival(seq, ts, age):
         return ts + age, f"bft/v1/{node}/tele", seal(key, node, 1, seq, ts, {"T": seq + 1})
 
-    # 첫 분의 마지막 표본은 ok이지만 15초 유예 시간을 넘겼다.
+    # 둘째 분의 첫 late는 마감 전에, 다음 late는 마감 뒤에 도착한다.
     messages = [arrival(0, 0, 30_000), arrival(1, 50_000, 26_000),
                 arrival(2, 60_000, 30_001), arrival(3, 70_000, 3_600_000),
                 arrival(4, 80_000, 3_600_001)]
@@ -245,8 +245,26 @@ def test_measured_freshness_and_stored_view():
     assert stats["msg_received_ratio"] == 4 / 24
     assert stats["late"] == 2 and stats["late_ratio"] == 2 / 5
     assert stats["stale_drops"] == 1 and stats["stale_ratio"] == 1 / 5
-    assert [v["T"] for _, v in views["online"]] == [1, None]
+    assert [v["T"] for _, v in views["online"]] == [1.5, 3]
     assert [v["T"] for _, v in views["stored"]] == [1.5, 3.5]
+
+
+@pytest.mark.parametrize("now, accepted", [(60_000, True), (149_999, True), (150_000, False), (150_001, False)])
+def test_online_deadline_and_idle_timer(now, accepted):
+    keys = {f"lab01/fr01/{role}": secrets.token_bytes(32) for role in ("env", "pwr")}
+
+    def last(role, received):
+        node = f"lab01/fr01/{role}"
+        payload = seal(keys[node], node, 1, 0, 50_000, {"T": 4} if role == "env" else {"W": 42})
+        return received, f"bft/v1/{node}/tele", payload
+
+    closed = []
+    stats, views = live_loss.aggregate(0, 3, keys, [last("pwr", 60_000), last("env", now)],
+                                       closed_at=closed)
+    assert closed == [min(now, 150_000), 210_000, 270_000]
+    assert stats["grace_drops"] == int(not accepted)
+    assert views["online"][0][1]["T"] == (4 if accepted else None)
+    assert views["stored"][0][1]["T"] == 4
 
 
 def test_b06_compares_two_views_of_one_capture(monkeypatch):
@@ -264,10 +282,12 @@ def test_b06_compares_two_views_of_one_capture(monkeypatch):
     monkeypatch.setattr(live_loss, "transmit", capture)
     monkeypatch.setattr(live_loss, "trajectory", lambda *args: data)
     monkeypatch.setattr(live_loss, "model", lambda path: None)
-    monkeypatch.setattr(live_loss, "score", lambda *args: {})
+    times = []
+    monkeypatch.setattr(live_loss, "score", lambda *args, closed_at: times.append(closed_at) or {})
     rows, = live_loss.live_group((None, "offset", 3, 1, [case]))
     assert calls == [case]
-    assert [(r["view"], r["pwr_missing_min"]) for r in rows] == [("online", 1), ("stored", 0)]
+    assert times == [[150_000], None]
+    assert [(r["view"], r["pwr_missing_min"]) for r in rows] == [("online", 0), ("stored", 0)]
     assert all(r["env_missing_min"] == 1 and r["late_ratio"] == 1 for r in rows)
 
 
@@ -416,20 +436,24 @@ def test_score_miss_power_outage_and_matched_control(monkeypatch):
 
         def process(self, ts, *args):
             i = (ts - start) // loss.MINUTE
-            events = [{"event": "start", "module": "test"}] if i in self.events else []
+            events = [{"event": "start", "module": "test", "onset_ts": ts}] if i in self.events else []
             return SimpleNamespace(T_rep=None if i == loss.WARMUP else 6., T_est=5.,
                                    alarm=i == loss.WARMUP - 1, events=events)
 
     monkeypatch.setattr(loss, "StreamingDetector", Detector)
     data = pd.DataFrame({"T_true": 4., "attack": [None] * loss.WARMUP + ["offset"] * loss.DURATION})
     frame = pd.DataFrame(1., columns=["T", "P", "W", "Ta"], index=range(n))
-    frame.loc[loss.WARMUP:loss.WARMUP + 6, "W"] = np.nan
+    frame.loc[loss.WARMUP:loss.WARMUP + 6, ["W", "T"]] = np.nan
     missed = loss.score([], data, frame, start)
+    assert missed["env_lost_alarms"] == 1
     assert missed["power_lost_alarms"] == 1 and missed["alarm_before"]
     assert not missed["detected"] and missed["delay_min"] is None
     assert missed["delay_obs_min"] == loss.DURATION and missed["control_alarms"] is None
     assert missed["MAE_reported_all"] == 2 and missed["reported_min"] == loss.DURATION - 1
     assert missed["MAE_restored_all"] == 1 and missed["restored_min"] == loss.DURATION
+    closes = [start + (i + 1) * loss.MINUTE + 90_000 for i in range(n)]
+    assert loss.score([loss.WARMUP], data, frame, start)["delay_min"] == 0
+    assert loss.score([loss.WARMUP], data, frame, start, closed_at=closes)["delay_min"] == 1
     data["attack"] = None
     control = loss.score([loss.WARMUP - 1, loss.WARMUP, n - 1], data, frame, start)
     assert control["control_alarms"] == 2 and control["control_detected"]
@@ -462,7 +486,7 @@ def test_seeded_start_and_per_fridge_csv(tmp_path, monkeypatch):
         yield [dict(**loss.label(case, kind, seed, trial), mode="qos1", view="online",
                     detected=None if control else False, delay_obs_min=None if control else 90,
                     MAE_restored_all=None if control else 1, alarm_before=None if control else True,
-                    power_lost_alarms=1, control_detected=True if control else None,
+                    power_lost_alarms=1, env_lost_alarms=2, control_detected=True if control else None,
                     control_alarms=2 if control else None, _ages=samples, **loss.sample_ages([samples]))]
 
     monkeypatch.setattr(live_loss, "live_group", fake_group)
@@ -480,10 +504,13 @@ def test_seeded_start_and_per_fridge_csv(tmp_path, monkeypatch):
     assert len(set(starts.values())) == 2
     assert all(starts[r["seed"]] == r["window_start_sim_min"] for r in rows)
     assert loss.cases("edge", (), ())[0].window_start(42) == loss.DAY
+    assert all(r["env_lost_alarms"] == "2" for r in rows)
     summary = read("summary.csv")
+    assert all(r["env_lost_alarms"] == "8" for r in summary)
     assert len(summary) == 2 and {r["fridge_id"] for r in summary} == {"fr01", "fr02"}
     assert all(r["age_median_ms"] == "35000.0" and r["power_lost_alarms"] == "4" for r in summary)
     for row in read("summary_by_kind.csv"):
+        assert row["env_lost_alarms"] == "4"
         assert float(row["delay_ms"]) == 20000 and row["age_p95_ms"] == "50000"
         if row["cps_attack"] == "none":
             assert row["control_alarms"] == "4" and row["control_detected"] == "2"
