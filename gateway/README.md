@@ -20,6 +20,13 @@ UDP 123을 사용하는 프로세스가 표시되면 포트 충돌을 해소한 
 [네트워크 설정](#네트워크-설정)에 따라 Docker Engine 서버 버전이 28.0.0 이상인지 확인한다.
 실물 게이트웨이에서는 `NTP_PORT`를 기본값 123으로 유지한다.
 
+**인터넷이 없는 망에서는 전원을 켤 때마다 컨테이너와 노드보다 먼저 호스트 시각을 확인한다.**
+Raspberry Pi 4처럼 전원이 꺼진 동안 시계를 유지하지 못하는 환경에서는
+`date -u`와 `timedatectl status`의 UTC 시각을 신뢰할 수 있는 별도 시계와 대조한다.
+오차가 있으면 호스트 시각을 먼저 바로잡고 다시 확인한다. chrony의 `-x` 모드는 호스트 시각을 고치지 않는다.
+기동 후에는 아래 [시간 동기화](#시간-동기화) 절차로 격리망에서도 확인한다.
+기존 설치에 `certs/generated/ca.key`가 있으면 시작 전에 [CA 키 이전](certs/README.md#기존-ca-키-이전)을 마친다.
+
 ```sh
 python -m pip install -r requirements.txt
 python tools/init_env.py
@@ -102,9 +109,10 @@ gateway/.env의 `BIND_IP`를 게이트웨이의 격리망 IPv4 주소로 지정�
 
 두 추가 파일은 [`!override`를 지원하는 Compose](https://docs.docker.com/reference/compose-file/merge/#replace-value)에서
 하나씩만 적용한다. 기존 배포는 새 설정으로 `docker compose up -d --build`를 실행해 포트 매핑을 갱신한다.
-외부 노드는 8883/TLS와 certs/generated/ca.crt를 사용한다. 브로커가 처음 시작될 때 실험용 CA와
-서버 인증서를 만든다. IP를 변경하면 브로커를 중지하고 새 BIND_IP를 환경에 넣어
-`sh certs/make_certs.sh`를 실행한 뒤 다시 기동한다. 개인키는 공유하지 않는다.
+외부 노드는 8883/TLS와 `certs/generated/ca.crt`를 사용한다. 최초 기동 시 네트워크를 끈 일회성
+`cert-init`이 CA와 서버 인증서를 만들고 종료한다. CA 개인키는 브로커에 마운트하지 않는다.
+브로커는 시작할 때 인증서 체인과 만료일을 검사한다. 매월 [인증서 점검](certs/README.md)을 수행하고
+서버 인증서 만료 30일 전 또는 BIND_IP 변경 시 같은 CA로 갱신한다.
 
 ### 격리망에서 8883만 열기
 
@@ -177,6 +185,20 @@ python -m pytest -q tests/test_live.py::test_chrony
 ```
 
 실물 ESP32는 대체 포트로 요청하지 않는다. 실물 노드를 연결할 때는 [Linux 기동 전 점검](#시작)을 따른다.
+
+## 저장 공간 점검
+
+기본 설정은 SQLite `verdict`와 InfluxDB의 `tele`·`gt` 원본을 기간에 따라 자동 삭제하지 않는다.
+매 실험 전후와 장기 운전 중 매주 다음 명령으로 두 볼륨의 사용량과 남은 공간을 기록한다.
+
+```sh
+docker compose exec collector sh -c 'du -sh /app/state; df -h /app/state'
+docker compose exec influx sh -c 'du -sh /var/lib/influxdb2; df -h /var/lib/influxdb2'
+docker compose exec collector python -c "import sqlite3; print(sqlite3.connect('file:state/gateway.db?mode=ro', uri=True).execute('SELECT count(*) FROM verdict').fetchone()[0])"
+```
+
+직전 점검 이후 증가량으로 다음 실험에 필요한 여유 공간을 추정한다. 부족하면 새 실험을 보류하고
+원본을 백업·검증한 뒤 저장 공간을 늘린다. 두 볼륨이 같은 디스크에 있으면 남은 공간을 중복 합산하지 않는다.
 
 ## 계정과 수집
 

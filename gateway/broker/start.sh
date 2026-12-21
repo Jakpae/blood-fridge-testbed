@@ -2,11 +2,10 @@
 set -eu
 umask 077
 python -m broker.policy /run/dynsec.json
-if [ ! -s /certs/generated/server.crt ]; then
-  sh /certs/make_certs.sh
-fi
-chmod 755 /certs/generated
-chown mosquitto /run/dynsec.json /certs/generated/server.key
+sh /certs/make_certs.sh check
+cp /certs/generated/server.key /run/server.key
+chmod 600 /run/server.key
+chown mosquitto /run/dynsec.json /run/server.key
 case "${MQTT_TLS_ONLY:-0}" in
   0)
     conf=/run/mosquitto.conf

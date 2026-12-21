@@ -8,3 +8,6 @@ gateway/에서 `python -m pytest -q`로 단위 테스트를 실행한다.
 [시간 동기화](../README.md#시간-동기화)를 참고한다.
 `python -m pytest -q tests/test_tokens.py`는 초기화·기존 설정 전환과 권한 재검사를 확인한다.
 LIVE에서는 조회 토큰의 쓰기와 수집기 토큰의 조회가 두 버킷에서 거부되는지도 확인한다.
+
+`python -m pytest -q tests/test_certs.py`는 sh와 OpenSSL로 임시 인증서 발급, CA 키 분리,
+기한 경고, 만료 시 기동 거부와 갱신을 확인한다. 실제 배포 키는 사용하지 않는다.
