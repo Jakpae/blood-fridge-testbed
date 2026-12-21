@@ -1,7 +1,11 @@
 """가상 냉장고 재생기: 1분 단위 시나리오를 10초마다 규약대로 발행한다.
 
-- 한 분(minute) 안의 10초 메시지 6개는 그 분의 시뮬레이션 값을 그대로 쓴다.
+- 한 분(minute) 안의 10초 메시지 6개는 기본(intra="hold")으로 그 분의 시뮬레이션 값을 그대로 쓴다.
   그래서 탐지기가 UTC 1분 단위로 평균을 내면 simulation/의 1분 값과 같아진다(반올림 오차만 남는다).
+- intra="interp"는 한 분 안에서 값이 변하게 한다. T, P, Ta는 이웃한 분 값 사이를 10초 단위로 선형 보간하고
+  (W는 운전 상태가 분 단위 계단이라 보간하지 않는다),
+  noise > 0이면 센서 잡음(SENSOR_SIGMA × noise)을 더한다. 둘 다 **분 평균은 그대로** 두도록 보정한다.
+  6개를 모두 받으면 탐지 입력이 hold와 같고, 일부를 잃으면 분 평균이 달라진다 (손실 실험용, #68 리뷰).
 - ts는 10초 평균 구간의 **시작 시각**이다. 그래야 각 메시지가 자기 분(minute) 구간에 들어간다.
 - V, I, PF, Wh는 simulation/에 없는 값이라 W에서 만든 합성값이다 (탐지에는 W만 쓴다).
 """
@@ -24,6 +28,34 @@ FW_VERSION = "emu-0.1.0"
 TELE_PERIOD_S = 10
 TICKS_PER_MIN = 60 // TELE_PERIOD_S
 NODES = ("pwr", "env", "gt")
+INTRA_MODES = ("hold", "interp")
+# 10초 표본의 센서 잡음 표준편차 (noise=1일 때). 실물 값이 아니라 손실 실험용 가정값이다.
+SENSOR_SIGMA = {"T": 0.05, "P": 0.005, "W": 2.0, "Ta": 0.05}   # °C, bar, W, °C
+
+
+def intra_minute(x: np.ndarray, rng: np.random.Generator | None = None, sigma: float = 0.0,
+                 interp: bool = True) -> np.ndarray:
+    """1분 값 x(길이 n) → 10초 표본 (n, 6). 각 행의 평균은 x와 같다 (NaN인 분은 NaN).
+
+    interp=True: 분 중심(i + 0.5)을 잇는 선형 보간을 10초 구간 중심에서 읽고, 행 평균을 x에 맞춘다.
+    interp=False: 분 값을 그대로 쓴다 (전력처럼 운전 상태가 분 단위 계단인 값).
+    sigma > 0이면 행 평균이 0인 잡음을 더한다."""
+    n = len(x)
+    ok = ~np.isnan(x)
+    out = np.full((n, TICKS_PER_MIN), np.nan)
+    if not ok.any():
+        return out
+    centers = np.arange(n) + 0.5
+    ticks = (np.arange(n)[:, None] + (np.arange(TICKS_PER_MIN) + 0.5) / TICKS_PER_MIN).ravel()
+    if interp:
+        y = np.interp(ticks, centers[ok], x[ok]).reshape(n, TICKS_PER_MIN)
+    else:
+        y = np.repeat(np.where(ok, x, 0.0)[:, None], TICKS_PER_MIN, axis=1)
+    if rng is not None and sigma > 0:
+        y = y + rng.normal(0.0, sigma, y.shape)
+    y = y - y.mean(axis=1, keepdims=True) + x[:, None]
+    y[~ok] = np.nan
+    return y
 
 
 @dataclass
@@ -56,6 +88,8 @@ class VirtualFridge:
     boots: BootCounter
     publish_gt: bool = True
     seed: int = 0
+    intra: str = "hold"        # "hold": 분 값 그대로 6번, "interp": 분 안에서 변화 (분 평균 유지)
+    noise: float = 0.0         # intra="interp"일 때 센서 잡음 배율 (SENSOR_SIGMA × noise)
     nodes: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -76,6 +110,24 @@ class VirtualFridge:
         self._T_true = d["T_true"].to_numpy(float)
         self._door = d["door"].to_numpy(float)
         self._attack = d["attack"].to_numpy(object)
+        if self.intra not in INTRA_MODES:
+            raise ValueError(f"intra는 {INTRA_MODES} 중 하나여야 한다")
+        if self.noise < 0 or (self.noise > 0 and self.intra == "hold"):
+            raise ValueError("noise는 0 이상이고 intra='interp'에서만 쓴다")
+        self._ticks = None
+        if self.intra == "interp":
+            rng = np.random.default_rng(self.seed + 7)
+            # 전력은 시뮬레이션에서 운전 상태(분 단위 계단)로 정해지므로 보간하지 않고 잡음만 더한다.
+            # 계단 사이를 보간하면 대기 쪽 분에서 음수가 나와 분 평균이 깨진다.
+            self._ticks = {k: intra_minute(getattr(self, f"_{k}_rep" if k in ("T", "P") else f"_{k}"), rng,
+                                           SENSOR_SIGMA[k] * self.noise, interp=k != "W")
+                           for k in ("T", "P", "W", "Ta")}
+
+    def _value(self, k: str, i: int, j: int) -> float:
+        """i번째 분, j번째 10초 틱의 값."""
+        if self._ticks is not None:
+            return self._ticks[k][i, j]
+        return {"T": self._T_rep, "P": self._P_rep, "W": self._W, "Ta": self._Ta}[k][i]
 
     @property
     def n_ticks(self) -> int:
@@ -90,8 +142,10 @@ class VirtualFridge:
             msg.update({"fw": FW_VERSION, "sync": True, "speed": speed})
         return json.dumps(msg, separators=(",", ":")).encode()
 
-    def _electrical(self, i: int) -> dict:
-        W = self._W[i]
+    def _electrical(self, i: int, j: int = 0) -> dict:
+        W = self._value("W", i, j)
+        if W < 0:          # interp 잡음으로 대기 전력 근처에서 음수가 나오면 0으로 자른다 (분 평균이 아주 조금 달라짐)
+            W = 0.0
         if self._d[i]:
             pf = 0.98          # 제상 히터(저항 부하)
         elif self._u[i]:
@@ -101,18 +155,18 @@ class VirtualFridge:
         V = 220.0 + self._rng.normal(0, 0.8)
         self._wh += W * TELE_PERIOD_S / 3600.0
         return {"W": round(float(W), 1), "V": round(float(V), 1), "I": round(float(W / (V * pf)), 3),
-                "PF": pf, "Wh": round(self._wh, 1), "Ta": round(float(self._Ta[i]), 2)}
+                "PF": pf, "Wh": round(self._wh, 1), "Ta": round(float(self._value("Ta", i, j)), 2)}
 
     def tick(self, k: int, ts_ms: int) -> list[Outgoing]:
         """k번째 10초 틱의 메시지들."""
-        i = k // TICKS_PER_MIN
+        i, j = divmod(k, TICKS_PER_MIN)
         out = []
         pwr = self.nodes["pwr"]
-        out.append(Outgoing(topic(self.site, self.fridge, "pwr", "tele"), pwr.seal(ts_ms, self._electrical(i))))
+        out.append(Outgoing(topic(self.site, self.fridge, "pwr", "tele"), pwr.seal(ts_ms, self._electrical(i, j))))
 
-        P = self._P_rep[i]
+        P, T = self._value("P", i, j), self._value("T", i, j)
         env_v = clean_values({
-            "T": round(float(self._T_rep[i]), 2) if not np.isnan(self._T_rep[i]) else None,
+            "T": round(float(T), 2) if not np.isnan(T) else None,
             "Te": round(float(tsat_r134a(P)), 2) if not np.isnan(P) else None,
             "P": round(float(P) * 100.0, 1) if not np.isnan(P) else None,   # bar → kPa
         })
