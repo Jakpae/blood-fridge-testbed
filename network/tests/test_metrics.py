@@ -12,7 +12,7 @@ PWR, ENV = topics("lab01", "fr01")
 
 
 @pytest.mark.parametrize("username,identity", [
-    ("eval", "eval"), ("collector", "gateway"), ("dashboard", "bft-dashboard-bridge"),
+    ("eval", "eval"), ("dashboard", "bft-dashboard-bridge"),
     ("fr02-det", "det-lab02-fr02"), ("fr02-gt", "emu-lab02-fr02-gt"),
     ("fr02-pwr", "lab02-fr02-pwr"), ("fr02-env", "lab02-fr02-env"),
     ("test-observer", ""), (None, ""),
@@ -30,11 +30,21 @@ def test_observe_account_id(monkeypatch, username, identity):
         assert exc.value.code == 2
         client.connect.assert_called_once_with("127.0.0.1", 1883)
         assert factory.call_args.kwargs["client_id"] == identity
-        assert factory.call_args.kwargs["clean_session"] == (username != "collector")
+        assert factory.call_args.kwargs["clean_session"] is True
         if username:
             client.username_pw_set.assert_called_once_with(username, "test-only")
         else:
             client.username_pw_set.assert_not_called()
+
+
+@pytest.mark.parametrize("options", [[], ["--cafile", "unused.crt"]])
+def test_observe_rejects_collector_before_connect(monkeypatch, capsys, options):
+    monkeypatch.setenv("BFT_OBSERVER_PASSWORD", "test-only")
+    with patch("network.__main__.mqtt.Client") as factory, pytest.raises(SystemExit) as exc:
+        main(["observe", "--username", "collector", "--clock", "wall", *options])
+    assert exc.value.code == 2
+    assert "collector는 수집기 전용" in capsys.readouterr().err
+    factory.assert_not_called()
 
 
 @pytest.mark.parametrize("host", [
