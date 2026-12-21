@@ -37,7 +37,7 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
   `none`(정상 대조), `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
   가상 냉장고의 전날 기록을 먼저 생성하고 정상 240분과 시나리오 90분을 평가한다.
   `spike`는 90분 동안 변조가 한 번도 발생하지 않아도 탐지 평가에서는 한 에피소드로 센다.
-  위 시드 중 2037·2044·2051이 이에 해당한다. 지연은 첫 변조 시각이 아닌 평가 구간 시작부터 잰다.
+  위 시드 중 2037·2044·2051이 이에 해당한다. 지연은 평가 구간 시작부터 재므로 첫 변조까지의 대기도 포함한다.
   `gt`는 평가에만 사용한다. 실제 장비와 연결하지 않는다.
 - `--seed 2026 --trials 30`은 2026~2055의 대응 시드다. 같은 시나리오와 시드에서는 물리 궤적을
   고정한다. 같은 손실 방식과 길이에서는 두 채널의 난수열을 따로 생성하고, 환경 채널 손실 위치는
@@ -117,6 +117,9 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   `_mean`은 평균, `_n`은 양쪽 값이 모두 유효한 쌍 수다. 양수는 오차 또는 지연 증가를 뜻한다.
   지표마다 결측 쌍을 따로 제외한다. 유효한 쌍이 없으면 통계는 비우고 `_n`은 0으로 둔다.
   0% 행의 유효한 값은 자기 자신과 비교해 차이가 0이다.
+- [평가기](../../detection/evaluate.py)는 공격 구간 안에서 새로 시작한 경보만 탐지로 센다.
+  공격 전 오경보가 계속된 경우 새 경보가 없으면 미탐이고 지연은 비지만, 경보가 켜진 분의
+  복원 MAE는 계산될 수 있다. 따라서 같은 조건에서도 두 지표의 유효 쌍 수가 다를 수 있다.
 - `python -m pytest network/experiments/tests -q`로 조건과 집계, 실행 제한을 확인한다.
   `python -m pytest network/tests/test_loss_replay.py -q`는 CI에서 실제 모델 보정과 다섯 손실률을 검증한다.
 

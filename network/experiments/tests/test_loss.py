@@ -271,6 +271,17 @@ def test_kind_deltas_do_not_borrow_a_different_control():
     assert next(loss.summarize([edge], by_kind=True))["delta_delay_min_n"] == 0
 
 
+def test_alarm_already_active_can_have_mae_without_a_new_detection():
+    # 공격 전 오경보가 이어지면 지연은 결측이어도 경보 활성 구간의 MAE는 남는다.
+    base = dict(fridge_id="fr01", seed=2026, MAE_restored=.125, delay_min=0, detected=True)
+    missed = dict(base, MAE_restored=.25, delay_min=None, detected=False)
+    result = loss.paired_deltas([missed], [base])
+    assert result["delta_delay_min_n"] == 0
+    assert result["delta_delay_min_median"] is None
+    assert result["delta_MAE_restored_n"] == 1
+    assert result["delta_MAE_restored_median"] == .125
+
+
 @pytest.mark.parametrize("mode", ["live", "edge"])
 def test_live_requires_gate_before_training_or_output(tmp_path, monkeypatch, mode):
     monkeypatch.delenv("BFT_NETWORK_LIVE", raising=False)
