@@ -45,6 +45,14 @@ def ip(*args):
     subprocess.run(["ip", *args], check=True, timeout=5)
 
 
+def configure_link(device, address, mac, peer, peer_mac):
+    # 긴 지연이 ARP 갱신에도 걸려 MQTT 연결 자체가 끊기지 않도록 양쪽 이웃을 고정한다.
+    ip("link", "set", device, "address", mac)
+    ip("addr", "add", address + "/30", "dev", device)
+    ip("link", "set", device, "up")
+    ip("neigh", "replace", peer, "lladdr", peer_mac, "dev", device, "nud", "permanent")
+
+
 @contextmanager
 def links(folder):
     # 브로커와 송신기 양쪽 모두 호스트와 경로를 공유하지 않는다.
@@ -60,15 +68,16 @@ def links(folder):
         broker = cleanup.enter_context(subprocess.Popen(["mosquitto", "-c", str(config)]))
         cleanup.callback(broker.terminate)
         os.unshare(os.CLONE_NEWNET)
+        ip("link", "set", "lo", "up")  # paho의 송신 스레드가 127.0.0.1을 사용한다.
         sender_ns = cleanup.enter_context(open("/proc/thread-self/ns/net"))
         for i, address in enumerate((TEST, CONTROL)):
             tx, rx = f"bft{i}", f"rx{i}"
+            sender = f"10.42.0.{2 + 4*i}"
+            tx_mac, rx_mac = f"02:00:00:00:0{i}:02", f"02:00:00:00:0{i}:01"
             ip("link", "add", tx, "type", "veth", "peer", "name", rx, "netns", str(broker.pid))
-            ip("addr", "add", f"10.42.0.{2 + 4*i}/30", "dev", tx)
-            ip("link", "set", tx, "up")
+            configure_link(tx, sender, tx_mac, address, rx_mac)
             os.setns(broker_ns.fileno(), os.CLONE_NEWNET)
-            ip("addr", "add", address + "/30", "dev", rx)
-            ip("link", "set", rx, "up")
+            configure_link(rx, address, rx_mac, sender, tx_mac)
             os.setns(sender_ns.fileno(), os.CLONE_NEWNET)
         if broker.poll() is not None:
             raise RuntimeError("실험 전용 Mosquitto 기동 실패")

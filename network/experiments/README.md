@@ -82,6 +82,8 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
 ```
 
 매회 송신기와 Mosquitto를 외부 경로가 없는 별도의 새 네트워크 네임스페이스에 둔다.
+양쪽에서 루프백을 켜고 두 veth 쌍의 MAC 주소와 양방향 이웃 항목을 고정한다.
+송신기의 paho가 로컬 소켓을 열 수 있고, 긴 지연 중에도 ARP 응답을 기다리지 않는다.
 가상 링크 `bft0`에만 `network.impair.netem.impairment`를 적용한다. 구독자는 `bft1`을 사용하며
 `env_only`에서는 전력 발행도 이 경로로 보낸다. 외부 주소나 호스트 인터페이스 이름은 입력받지 않는다.
 실험이 끝나면 브로커와 두 네임스페이스를 정리한다. 임시 서명 키는 메모리에서만 사용한다.
@@ -89,6 +91,9 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
 - `live`는 B-00~04 및 양 채널 비교 B-07이다. 패킷 손실률과 MQTT 메시지 누락률은 다르다.
   QoS 1과 TCP에서 재전송이 일어난다. 물리 궤적 시드는 대응시키지만 커널 손실 순서는 달라질 수 있다.
 - `edge`는 B-06 전용이다. 환경 채널에 5±1초, YAML의 20±5초, 35±2초를 차례로 적용한다.
+  한 조건만 실행하려면 위의 `--mode edge` 명령에 `--edge-delay-ms 20000`처럼
+  5000, 20000, 35000 중 하나를 지정한다. 해당 조건의 지터는 그대로 유지한다.
+  여러 컨테이너에 나눠 실행할 때는 각각 다른 `--output` 디렉터리를 지정한다.
   10초 구간의 시작이 `ts`이고 발행은 구간 끝이므로 설정 지연과 수신 시각 차이를 구분한다.
 - `clock=wall`은 실제 구독 시각과 서명된 시각을 비교한다. 같은 수신 기록을 두 번 집계한다.
   `online`은 `ok` 중 15초 유예 시간 안에 도착한 표본을 쓰고, `stored`는 `ok`와 `late`를 모아
