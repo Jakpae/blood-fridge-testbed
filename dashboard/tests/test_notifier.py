@@ -1100,3 +1100,115 @@ def test_coalesce_boundary_exact_window_end_starts_new_window(tmp_path):
     assert len(sent_mail) == 3
     assert "10분 안에 2회 발생" in sent_mail[2][0]
     assert notifier.pending_retries() == 0
+
+
+def test_full_queue_repeat_alarm_sent_has_zero_dropped(tmp_path, monkeypatch):
+    """대기열이 가득 찬 상태에서 온 반복 경보가 전송에 성공하면 생략 건수는 0건이고 기존 첫 경보도 유지된다."""
+    import dashboard.notifier as notifier_mod
+
+    monkeypatch.setattr(notifier_mod, "MAX_QUEUE_ITEMS", 2)
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    state_file = tmp_path / "alarm_state.json"
+    dropped_file = tmp_path / "alarm_retry_queue.dropped.json"
+    raw_items = [
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 1, "ts": NOW_MS, "channel": "email",
+         "kind": "alarm", "module": "thermal", "subject": "first-th", "text": "first-th",
+         "attempts": 1, "created_ms": NOW_MS, "next_retry_ms": NOW_MS + 60_000},
+        {"id": "lab01/fr01/det", "boot": 1, "seq": 2, "ts": NOW_MS + 10_000, "channel": "email",
+         "kind": "alarm", "module": "power_lost", "subject": "first-pl", "text": "first-pl",
+         "attempts": 1, "created_ms": NOW_MS + 10_000, "next_retry_ms": NOW_MS + 60_000},
+    ]
+    queue_file.write_text(json.dumps(raw_items), encoding="utf-8")
+
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_COALESCE_S": "0",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    sent_mail = []
+    notifier = AlarmNotifier(cfg, email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)))
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    t_repeat = NOW_MS + 20_000
+
+    res = notifier.handle_mqtt(topic, _signed_custom_alarm(module="thermal", seq=3, ts=t_repeat), now_ms=t_repeat)
+    assert res == "sent"
+    assert len(sent_mail) == 1
+    assert notifier._dropped == {}
+    assert not dropped_file.exists()
+    assert {(it["module"], it["seq"]) for it in notifier._queue} == {("thermal", 1), ("power_lost", 2)}
+    assert notifier._in_flight == set()
+
+
+def test_drop_notice_failure_backs_off_exponentially(tmp_path):
+    """채널이 죽어 있는 동안 생략 안내 재시도 간격이 _backoff_ms()에 따라 지수적으로 늘어난다."""
+    queue_file = tmp_path / "alarm_retry_queue.json"
+    state_file = tmp_path / "alarm_state.json"
+    dropped_file = tmp_path / "alarm_retry_queue.dropped.json"
+    dropped_file.write_text(json.dumps({"email": 3}), encoding="utf-8")
+
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "ALARM_STATE_PATH": str(state_file),
+        "ALARM_QUEUE_PATH": str(queue_file),
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_RETRY_MAX_S": "600",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    attempts = []
+    mail_ok = {"ready": False}
+    clock = {"now": NOW_MS}
+
+    def mail_sender(c, subj, txt):
+        attempts.append((clock["now"], subj))
+        if not mail_ok["ready"]:
+            raise OSError("still down")
+
+    notifier = AlarmNotifier(cfg, email_sender=mail_sender)
+    t0 = NOW_MS
+
+    # 1차 실패 → 다음 시도 t0 + 10s
+    clock["now"] = t0
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 1
+    assert "장애 중 3건 생략" in attempts[0][1]
+
+    # 백오프 구간 안에서는 재시도하지 않는다.
+    clock["now"] = t0 + 9_999
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 1
+
+    # 2차 실패 → 다음 시도 (t0 + 10s) + 20s = t0 + 30s
+    clock["now"] = t0 + 10_000
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 2
+
+    clock["now"] = t0 + 29_999
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 2
+
+    # 3차 실패 → 다음 시도 (t0 + 30s) + 40s = t0 + 70s
+    clock["now"] = t0 + 30_000
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 3
+
+    clock["now"] = t0 + 69_999
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 3
+
+    # 복구 후 t0 + 70s에 4차 시도 성공 → 생략 건수·백오프 정리
+    mail_ok["ready"] = True
+    clock["now"] = t0 + 70_000
+    notifier.process_retry_queue(now_ms=clock["now"])
+    assert len(attempts) == 4
+    assert notifier._dropped == {}
+    assert notifier._drop_notice_backoff == {}
+    assert not dropped_file.exists()
