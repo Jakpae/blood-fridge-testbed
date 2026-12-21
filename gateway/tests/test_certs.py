@@ -16,7 +16,7 @@ def issue(tmp_path):
     shutil.copyfile(SCRIPT, tmp_path / SCRIPT.name)
 
     def run(action, *, ok=True, ip="127.0.0.1"):
-        result = subprocess.run(["sh", SCRIPT.name, action], cwd=tmp_path,
+        result = subprocess.run(["sh", SCRIPT.name, action], cwd=tmp_path, check=False,
                                 env=dict(os.environ, BIND_IP=ip), capture_output=True,
                                 text=True, encoding="utf-8", timeout=45)
         assert (result.returncode == 0) == ok, result.stderr
@@ -34,17 +34,35 @@ def test_ca_separation_and_renewal(tmp_path, issue):
     before = (public / "server.crt").read_bytes()
     issue("init")
     assert (public / "server.crt").read_bytes() == before
+    for action in ("check", "init"):
+        assert "BIND_IP=10.42.0.1" in issue(action, ip="10.42.0.1").stderr
+    assert (public / "server.crt").read_bytes() == before
     private.rename(tmp_path / "offline.key")
     issue("check")
     issue("init")
     issue("renew", ok=False)
     assert (public / "server.crt").read_bytes() == before
     (tmp_path / "offline.key").rename(private)
-    issue("renew", ip="10.42.0.1")
+    old_key = (public / "server.key").read_bytes()
+    assert "BIND_IP=" not in issue("renew", ip="10.42.0.1").stderr
+    assert "BIND_IP=" not in issue("check", ip="10.42.0.1").stderr
     assert (public / "ca.crt").read_bytes() == ca
     assert (public / "server.crt").read_bytes() != before
     subprocess.run(["openssl", "verify", "-verify_ip", "10.42.0.1", "-CAfile", "generated/ca.crt",
                     "generated/server.crt"], cwd=tmp_path, check=True)
+    (public / "server.key").write_bytes(old_key)
+    for action in ("check", "init"):
+        assert "일치하지 않습니다" in issue(action, ok=False).stderr
+
+
+def test_interrupted_ca_key_is_preserved(tmp_path, issue):
+    private = tmp_path / "private"
+    private.mkdir()
+    key = private / "ca.key"
+    key.write_bytes(b"interrupted")
+    issue("init", ok=False)
+    assert key.read_bytes() == b"interrupted"
+    assert not (tmp_path / "generated/ca.crt").exists()
 
 
 def test_expiry_and_legacy_key(tmp_path, issue):

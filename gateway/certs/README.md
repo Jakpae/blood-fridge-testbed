@@ -25,11 +25,25 @@ docker compose up -d --build
 `certs/generated/`에는 공개 CA 인증서와 서버 인증서·개인키가 있다. 노드에는 `ca.crt`만 배포한다.
 `private/`와 `generated/`는 Git과 이미지 빌드 대상에서 제외한다.
 
+### 최초 CA 발급이 중단된 경우
+
+최초 설치 중 발급이 끊겨 `certs/private/ca.key`만 있고 `certs/generated/`에 CA 인증서와
+서버 키·인증서가 모두 없다면 자동 발급이 중단된다. **아직 CA를 배포하거나 사용한 적이 없는
+새 설치**임을 확인한 경우에만 `certs/private/ca.key`를 삭제한 뒤
+`docker compose up -d --build`를 다시 실행한다.
+기존 설치이거나 사용 이력이 불분명하면 키를 보존하고 백업에서 원래 CA 인증서를 복원한다.
+
 ## 매월 점검
 
 ```sh
 sh certs/make_certs.sh check
 ```
+
+호스트에서 직접 실행하는 셸은 Compose의 `.env`를 읽지 않는다. 격리망에서는 실제 주소를 넣어
+`BIND_IP=10.42.0.1 sh certs/make_certs.sh check`처럼 실행한다. 생략하면 127.0.0.1을 검사한다.
+인증서에서 해당 IP를 검증할 수 없으면 기동은 계속되지만 그 IP로 연결하는 노드의 TLS 검증이
+실패할 수 있다. 주소를 확인하고 아래 절차로 갱신한다. 서버 키와 인증서의 공개키가 다르면
+기동이 중단되므로 같은 백업에서 올바른 한 쌍을 복원하거나 갱신한다.
 
 [OpenSSL 만료 점검](https://docs.openssl.org/3.0/man1/openssl-x509/#certificate-checking-options)으로
 두 인증서의 만료일을 표시하고 남은 기간이 30일 이하면 경고한다. 브로커 기동 시에도 같은 검사를 한다.
