@@ -33,6 +33,49 @@ def test_power_watch_sequence():
         PowerWatch(0)
 
 
+def _watch(has_w, w=None):
+    w = w or PowerWatch()
+    return [(i, ev, w.event(ev)["onset_ts"] // MIN) for i, x in enumerate(has_w) if (ev := w.step(i * MIN, x))]
+
+
+def test_intermittent_blocking_is_reported():
+    """4분 끊고 1분 통과시키기를 반복하면 연속 5분은 없지만 최근 30분의 절반이 넘게 빈다 (#136)."""
+    has_w = [True] * 60 + [False, False, False, False, True] * 12 + [True] * 40
+    got = _watch(has_w)
+    assert [ev for _, ev, _ in got] == ["start", "end"]          # 방해가 이어지는 동안 껐다 켜지 않는다
+    assert got[0][0] == 60 + 17 and got[0][2] == 60               # 15번째로 빠진 분에 울리고, 시작은 처음 빠진 분
+    assert got[1][0] == 120 + 3                                   # 마지막 묶음의 1분을 더해 5분 연속 들어온 분
+
+
+def test_sparse_loss_is_not_reported():
+    assert _watch([i % 10 >= 4 for i in range(300)]) == []        # 10분마다 4분(40%)은 기준 아래다
+    assert _watch([i % 2 == 0 for i in range(300)])[0][:2] == (29, "start")   # 정확히 절반이면 울린다
+
+
+def test_long_outage_ends_after_steady_recovery():
+    got = _watch([True] * 40 + [False] * 60 + [True] * 20 + [False] + [True] * 40)
+    assert [g[:2] for g in got] == [(44, "start"), (104, "end")]  # 5분 연속 들어온 분에 끝나고, 한 분 빠져도 다시 울리지 않는다
+
+
+def test_watch_state_roundtrip_and_old_state():
+    has_w = [True] * 5 + [False, False, False, False, True] * 8 + [True] * 10
+    whole = _watch(has_w)
+    for cut in range(len(has_w)):
+        a, b = PowerWatch(), PowerWatch()
+        first = _watch(has_w[:cut], a)
+        b.load_state(json.loads(json.dumps(a.state_dict())))
+        rest = [(i + cut, ev, b.event(ev)["onset_ts"] // MIN) for i, x in enumerate(has_w[cut:])
+                if (ev := b.step((i + cut) * MIN, x))]
+        assert first + rest == whole, cut
+    old = PowerWatch()
+    old.load_state({"limit": 5, "run": 7, "onset_ts": 0, "active": True})   # #136 이전에 저장한 상태
+    assert old.step(7 * MIN, True) == "end"
+
+
+def test_longer_limit_is_not_overtaken_by_window_rule():
+    assert _watch([True] * 5 + [False] * 25, PowerWatch(20)) == [(24, "start", 5)]
+
+
 @pytest.fixture(scope="module")
 def feed(tmp_path_factory):
     d = tmp_path_factory.mktemp("power")

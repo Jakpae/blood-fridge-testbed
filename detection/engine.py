@@ -396,13 +396,20 @@ class StreamingDetector:
 
 
 POWER_LOST_MIN = 5   # 전력값(W)이 이 분 수만큼 연속으로 없으면 power_lost 경보 (#82)
+POWER_LOST_WINDOW = 30   # 최근 이 분 수 가운데
+POWER_LOST_IN_WINDOW = 15   # 이만큼 없으면, 이어지지 않아도 power_lost 경보 (#136)
 
 
 class PowerWatch:
     """전력 채널 두절 감시 (#82). 위변조 경보와 따로 동작한다.
 
-    엔진은 W가 빠진 분을 직전 값으로 이어 쓰므로, 전력 노드가 끊겨도 점수만으로는 알 수 없다.
+    엔진은 W가 빠진 분의 운전 상태를 모르는 것으로 두므로, 전력이 끊길수록 위변조 검사가 약해진다.
     전력 채널이 독립 증거라는 전제가 깨진 상태이므로 따로 알린다.
+
+    - 시작: limit_min분 연속으로 없거나, 최근 30분 중 15분 이상 없을 때. 뒤의 조건은 4분 끊고 1분 통과시키는
+      식으로 연속 조건만 피하는 방해를 잡는다 (#136).
+    - 끝: 전력이 들어온 분에서, 최근 30분 중 없는 분이 15분보다 적거나 limit_min분 연속으로 들어왔을 때.
+
     step()은 경보 상태가 바뀔 때 "start" 또는 "end"를 돌려준다."""
 
     MODULE = "power_lost"
@@ -411,7 +418,10 @@ class PowerWatch:
         if limit_min < 1:
             raise ValueError("power_lost 기준은 1분 이상이어야 한다")
         self.limit = int(limit_min)
+        self.limit_window = max(POWER_LOST_IN_WINDOW, self.limit)   # 연속 기준보다 먼저 울리지 않게 한다
         self.run = 0             # 연속으로 W가 없던 분 수
+        self.ok_run = 0          # 연속으로 W가 있던 분 수
+        self.recent = deque(maxlen=POWER_LOST_WINDOW)   # 최근 분: W가 없으면 bin_ts, 있으면 None
         self.onset_ts = None     # 이번 두절이 시작된 분 (bin_ts)
         self.active = False
 
@@ -419,16 +429,28 @@ class PowerWatch:
         """outage=True: 탐지기가 꺼져 있던 공백을 메운 분. 두절로 세지도, 끊긴 상태를 풀지도 않는다."""
         if outage:
             return None
+        self.recent.append(None if has_w else int(bin_ts))
+        lost = [ts for ts in self.recent if ts is not None]
         if has_w:
-            ended = self.active
-            self.run, self.active = 0, False
-            if not ended:
+            self.run = 0
+            self.ok_run += 1
+            if not self.active:
                 self.onset_ts = None
-            return "end" if ended else None
-        if self.run == 0:
+                return None
+            recovered = self.ok_run >= self.limit
+            if recovered:
+                self.recent.clear()      # 회복한 뒤 한 분만 빠져도 다시 울리지 않게 한다
+            if recovered or len(lost) < self.limit_window:
+                self.active = False
+                return "end"
+            return None
+        self.ok_run = 0
+        if self.run == 0 and not self.active:
             self.onset_ts = int(bin_ts)
         self.run += 1
-        if not self.active and self.run >= self.limit:
+        if not self.active and (self.run >= self.limit or len(lost) >= self.limit_window):
+            if self.run < self.limit:
+                self.onset_ts = lost[0]  # 드문드문 끊긴 경우: 최근 30분에서 처음 빠진 분
             self.active = True
             return "start"
         return None
@@ -441,10 +463,15 @@ class PowerWatch:
         return ev
 
     def state_dict(self) -> dict:
-        return {"limit": self.limit, "run": self.run, "onset_ts": self.onset_ts, "active": self.active}
+        return {"limit": self.limit, "run": self.run, "onset_ts": self.onset_ts, "active": self.active,
+                "ok_run": self.ok_run, "recent": list(self.recent)}
 
     def load_state(self, st: dict | None):
         if not st:
             return
         self.run, self.active = int(st["run"]), bool(st["active"])
         self.onset_ts = None if st["onset_ts"] is None else int(st["onset_ts"])
+        # #136 이전에 저장한 상태에는 아래 두 값이 없다. 그때는 빈 창에서 다시 센다.
+        self.ok_run = int(st.get("ok_run", 0))
+        self.recent.clear()
+        self.recent.extend(None if x is None else int(x) for x in st.get("recent", ()))
