@@ -148,7 +148,7 @@ def score(artifact, data, frame, start, prefixes=None):
     gt = data[["T_true", "attack"]].copy()
     gt["ts"] = start + np.arange(len(gt)) * MINUTE
     estimates, alarms = [], []
-    # 보간은 시나리오 시작 직전 분도 바꿀 수 있다. 실제 입력이 같은 앞부분만 이어 쓴다.
+    # 첫 239분의 실제 입력이 같을 때만 상태를 이어 쓰고 경계 직전 분부터 다시 계산한다.
     split = WARMUP - 1
     key = frame.iloc[:split].to_numpy().tobytes() if prefixes is not None else None
     first = 0
