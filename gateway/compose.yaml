@@ -75,7 +75,7 @@ services:
       BIND_IP: ${BIND_IP:-127.0.0.1}
       NTP_NET: ${NTP_NET:-10.42.0.0/24}
     ports:
-      - "${BIND_IP:-127.0.0.1}:123:123/udp"
+      - "${BIND_IP:-127.0.0.1}:${NTP_PORT:-123}:123/udp"
 volumes:
   collector-state:
   influx-data:
