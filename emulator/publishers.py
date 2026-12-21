@@ -51,6 +51,11 @@ class StdoutPublisher:
         self.stream.flush()
 
 
+def mqtt_client_id(nid):
+    """게이트웨이가 계정마다 정한 client ID (#135). pwr·env는 펌웨어와 같고, 에뮬레이터에만 있는 gt는 `emu-`를 붙인다."""
+    return ("emu-" if nid.endswith("/gt") else "") + nid.replace("/", "-")
+
+
 class MqttPublisher:
     """노드마다 MQTT 클라이언트를 하나씩 만든다 (실물처럼 노드별 계정·LWT를 갖도록).
 
@@ -58,6 +63,8 @@ class MqttPublisher:
       - 냉장고별 계정: 사용자 `{fridge}-{node}` (예: fr01-pwr), 비밀번호 변수 `MQTT_{FRIDGE}_{NODE}`
       - (호환) 냉장고 1대용 계정: 사용자 `{node}`, 비밀번호 변수 `MQTT_{NODE}`
     둘 다 없으면 익명으로 접속한다.
+
+    client ID가 펌웨어와 같으므로 실물 노드와 같은 냉장고 이름으로 동시에 실행하면 서로 연결을 끊는다.
     """
 
     def __init__(self, fridges, host="localhost", port=1883, tls=False, cafile=None, auth_file=None,
@@ -73,7 +80,7 @@ class MqttPublisher:
             for n in f.nodes:
                 nid = f.nodes[n].nid
                 c = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-                                client_id=f"emu-{nid.replace('/', '-')}", protocol=mqtt.MQTTv311)
+                                client_id=mqtt_client_id(nid), protocol=mqtt.MQTTv311)
                 cred = mqtt_credentials(auth, f.fridge, n)
                 if cred:
                     c.username_pw_set(*cred)
