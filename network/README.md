@@ -82,7 +82,7 @@ python -m network.attacks --tls --cafile gateway/certs/generated/ca.crt   # 8883
 | `unknown_node` | `unknown_node` | 키 목록에 없는 노드 ID로 보낸다 |
 | `id_spoof` | `id_mismatch` | 한 노드 본문을 다른 노드 토픽으로 발행한다 |
 | `replay`, `boot_rewind` | `replay` | 가로챈 정상 표본을 다시 보낸다 (`--capture-seconds`로 먼저 수집) |
-| `stale_replay` | `stale` | `ts`가 3600초를 넘긴 프레임을 재전송한다 |
+| `stale_replay` | `stale` | 게이트웨이가 받지 못한 프레임을 3600초 넘게 지나 재전송한다. 이미 받은 프레임이면 `replay`로 먼저 막힌다. 단위 시험에서만 확인하며 명령줄 도구는 보내지 않는다 |
 | `no_tag` | `malformed` | `tag` 필드를 지운다 |
 | `bad_json` | `malformed` | JSON으로 읽을 수 없는 페이로드를 보낸다 |
 | `non_ascii_tag` | `auth_fail` | 비ASCII 문자 태그를 보낸다. 검증 함수가 예외로 멈추지 않는지 확인한다(#78) |

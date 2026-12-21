@@ -57,6 +57,9 @@ def test_stale_replay_blocked(gateway_verify, keys):
     a = stale_replay_attack(nid, frame)
     code, body = gateway_verify(a.topic, a.payload, keys, {}, now_ms=NOW, clock="wall")
     assert code == "stale" and body is None
+    # 게이트웨이가 이미 받은 프레임이면 신선도보다 순번 검사가 먼저다.
+    code, _ = gateway_verify(a.topic, a.payload, keys, {nid: (1, 0)}, now_ms=NOW, clock="wall")
+    assert code == "replay"
 
 
 def test_delayed_replay_within_hour_is_late_not_blocked(gateway_verify, keys):
@@ -133,3 +136,29 @@ def test_cli_dry_run_rejects_external_target():
     from network.attacks.__main__ import main
     with pytest.raises(ValueError):
         main(["--dry-run", "--host", "8.8.8.8"])
+
+
+def test_cli_replays_have_true_expectations(gateway_verify, keys, monkeypatch, capsys):
+    """명령줄 도구가 적는 기대 verdict는 게이트웨이가 원본을 받은 상태의 실제 판정과 같아야 한다."""
+    from network.attacks import __main__ as cli
+    grabbed = {nid: seal(keys[nid], nid, boot=3, seq=7, ts_ms=NOW, values={"T": 4.0}) for nid in NODES}
+    sent = []
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+        def publish(self, topic, payload, qos):
+            sent.append((topic, payload))
+            return type("Info", (), dict(wait_for_publish=lambda s, t: None, is_published=lambda s: True))()
+
+    monkeypatch.setattr(cli.mqtt, "Client", Client)
+    monkeypatch.setattr(cli, "capture", lambda *a: grabbed)
+    assert cli.main(["--capture-seconds", "1"]) == 0
+    expected = [line.split("기대")[1].split()[0] for line in capsys.readouterr().out.splitlines()]
+    last = {nid: (3, 7) for nid in NODES}
+    codes = [gateway_verify(t, p, keys, dict(last), now_ms=NOW, clock="wall")[0] for t, p in sent]
+    assert codes == expected and codes.count("replay") == 2 * len(NODES)

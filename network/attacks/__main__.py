@@ -14,7 +14,7 @@ import time
 
 import paho.mqtt.client as mqtt
 
-from .craft import clock_skew_attacks, injection_attacks, replay_attacks, stale_replay_attack
+from .craft import clock_skew_attacks, injection_attacks, replay_attacks
 from .safety import guard_target
 
 PREFIX = "bft/v1"
@@ -99,9 +99,9 @@ def main(argv=None) -> int:
             client.loop_stop()
             grabbed = capture(client, args.site, args.fridge, args.capture_seconds)
             client.loop_start()
+            # 방금 가로챈 표본은 게이트웨이도 이미 받았으므로 stale이 아니라 replay로 막힌다.
+            # 그래서 stale_replay는 여기서 보내지 않는다. 신선도 거부는 --clock-skew(past_stale)로 시험한다.
             attacks += replay_attacks(grabbed, now_ms)
-            for nid, payload in grabbed.items():
-                attacks.append(stale_replay_attack(nid, payload))
         for a in attacks:
             info = client.publish(a.topic, a.payload, qos=1)
             info.wait_for_publish(5)
