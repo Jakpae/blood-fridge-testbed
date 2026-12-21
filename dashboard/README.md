@@ -43,8 +43,9 @@ flowchart LR
 `gateway/`가 먼저 실행되어 있어야 한다(`gateway/README.md` 참고). 그다음 **관리자 토큰 대신 `tele` 버킷 읽기 전용 토큰**을 발급한다.
 
 ```sh
-# gateway/.env의 INFLUX_TOKEN을 사용해 tele 전용 읽기 토큰 생성 (gt 버킷 권한 없음)
-INFLUX_TOKEN=<gateway_admin_token> sh dashboard/tools/create_tele_ro_token.sh
+# gateway/influx-secrets/admin/token의 관리자 토큰을 사용해 tele 전용 읽기 토큰 생성 (gt 버킷 권한 없음)
+# (#85 이후 gateway/.env에는 INFLUX_TOKEN이 없다)
+INFLUX_TOKEN=$(cat gateway/influx-secrets/admin/token) sh dashboard/tools/create_tele_ro_token.sh
 ```
 
 ### 3.2 환경변수 설정 및 대시보드 기동

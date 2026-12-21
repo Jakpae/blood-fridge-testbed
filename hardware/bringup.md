@@ -208,15 +208,15 @@ flowchart LR
    ```powershell
    pip install -r detection/requirements.txt
 
-   # gateway/.env에서 INFLUX_TOKEN을 읽어 최근 7일(-7d) 또는 지정 구간 내보내기
-   # (gateway/.env에는 INFLUX_URL이 없으므로 기본값 http://127.0.0.1:8086 사용. 다른 PC에서 실행하면 --influx-url 지정)
-   python -m detection export --env-file gateway/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
+   # gateway/influx-secrets/read/.env에서 읽기 전용 INFLUX_READ_TOKEN을 읽어 최근 7일(-7d) 또는 지정 구간 내보내기
+   # (#85 이후 gateway/.env에는 INFLUX_TOKEN이 없으며, INFLUX_URL 기본값 http://127.0.0.1:8086 사용. 다른 PC면 --influx-url 지정)
+   python -m detection export --env-file gateway/influx-secrets/read/.env --fridge fr01 --start -7d --out data/fr01_normal.csv
 
-   # (INFLUX_URL, INFLUX_TOKEN이 이미 셸 환경변수에 설정되어 있다면 --env-file 생략 가능)
+   # (INFLUX_URL, INFLUX_READ_TOKEN이 이미 셸 환경변수에 설정되어 있다면 --env-file 생략 가능)
    python -m detection export --fridge fr01 --start -7d --out data/fr01_normal.csv
 
    # 특정 안정화 시작·종료 시각(UTC)을 정확히 자를 때:
-   python -m detection export --env-file gateway/.env --site lab01 --fridge fr01 --start 2026-12-21T00:00:00Z --stop 2026-12-26T00:00:00Z --out data/fr01_normal.csv
+   python -m detection export --env-file gateway/influx-secrets/read/.env --site lab01 --fridge fr01 --start 2026-12-21T00:00:00Z --stop 2026-12-26T00:00:00Z --out data/fr01_normal.csv
    ```
    - 생성되는 `data/fr01_normal.csv`는 **1분 간격**이며 열 구성은 `T, W, Ta, P`(압력 센서가 없으면 `Te`가 실시간 탐지기와 동일한 포화압력 변환 규칙 `env_pressure_bar`를 거쳐 `P`[bar] 열로 자동 변환됨; 외부 1분 CSV 직접 입력 시에도 `T, W, Ta, P 또는 Te` 지원)입니다.
 2. **실측 정상 운전 CSV로 탐지기 보정 아티팩트 생성 (`calibrate --csv`)**
@@ -235,7 +235,7 @@ flowchart LR
 - `detection calibrate --csv`가 오류 없이 `detection/artifacts/fr01.joblib`을 생성하며, 이어서 `detection run` 기동 시 **`det/est`는 처음부터 매분 발행되고, 처음 30분은 경보만 억제**되며 이후 정상 운전 상태에서 오경보(`det/alarm` `start`)가 발생하지 않는다.
 
 ### 실패하면 확인할 것
-- **`export` 행 수가 `5760분(4.0일)` 미만 또는 0행**: `--start`/`--stop` 시간 범위(UTC 기준), `--site`/`--fridge` 이름(`lab01`/`fr01`), InfluxDB 주소(`--influx-url` 또는 `INFLUX_URL` 환경변수, 없으면 `http://127.0.0.1:8086`)와 `gateway/.env`의 `INFLUX_TOKEN` 확인.
+- **`export` 행 수가 `5760분(4.0일)` 미만 또는 0행**: `--start`/`--stop` 시간 범위(UTC 기준), `--site`/`--fridge` 이름(`lab01`/`fr01`), InfluxDB 주소(`--influx-url` 또는 `INFLUX_URL` 환경변수, 없으면 `http://127.0.0.1:8086`)와 `gateway/influx-secrets/read/.env`의 `INFLUX_READ_TOKEN` 확인(#85 이후 `gateway/.env`에는 `INFLUX_TOKEN`이 없음).
 - **`Ta` 열이 전부 비어 `calibrate`가 실패**: `pwr` 노드에 `SHT31`을 달았는데 기본 빌드(`esp32`/`tls`)로 올리지 않았는지, `sht31`/`sht31-tls` 빌드의 주소 설정(`0x45`/`0x44`)이 모듈 `ADDR` 배선과 맞는지 확인하세요([`firmware/power-node/README.md`](../firmware/power-node/README.md)). 기본 빌드(DS18B20)를 쓴다면 `GPIO 25` 배선·풀업을 점검합니다.
 - **`calibrate` 중 열모델/GMM 수렴 불량 또는 비정상 계수**:
   1. 수집 기간 중 냉장고 컴프레서가 인버터 연속 변조 방식으로 동작했는지 확인(현행 엔진은 정속형 `u ∈ {0,1}` 전제 — [`BOM.md`](BOM.md) 3장).
