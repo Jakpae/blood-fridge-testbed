@@ -94,10 +94,10 @@ def late_mask(df: pd.DataFrame) -> pd.Series:
 def minute_table(pwr: pd.DataFrame, env: pd.DataFrame, include_late: bool = True) -> pd.DataFrame:
     """10초 측정값 → UTC 1분 평균 (탐지기의 binning과 같은 규칙: ts 내림).
 
-    late_n 열: 그 분에 해당하는 late 표본 수 (pwr + env). 실시간 탐지기는 late를 쓰지 않으므로,
-    late_n > 0인 분은 실시간과 사후 분석의 입력이 다르다.
+    late_n 열: 그 분에 해당하는 late 표본 수 (pwr + env). 실시간 탐지기는 90초 안에 온 late만 쓰므로 (규약 v1.5),
+    late_n > 0인 분은 실시간과 사후 분석의 입력이 다를 수 있다.
     include_late=True(기본)는 late 표본을 평균에 넣어 결측 구간을 사후에 채운다.
-    False는 late를 빼서 실시간 탐지기가 본 입력을 재현한다.
+    False는 late를 모두 뺀다.
     """
     late_min = []
     for df in (pwr, env):

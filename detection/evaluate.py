@@ -26,6 +26,7 @@ import pandas as pd
 
 MIN = 60_000
 AFTERMATH_MIN = 60   # 공격 종료 후 이 시간 안에 시작된 경보는 오경보와 따로 센다
+DET_WAIT_MS = 300_000   # det/*가 구간 끝보다 늦게 나갈 수 있는 여유 (탐지기 기본 대기 90초 + 처리 시간)
 SAFE_LIMIT = 6.0     # 적혈구 보관 상한 [°C] (simulation/config.py와 같음)
 
 
@@ -58,7 +59,7 @@ def attack_segments(gt: pd.DataFrame) -> list[dict]:
     return segs
 
 
-POWER_LOST = "power_lost"
+CHANNEL_LOST = ("power_lost", "env_lost")   # 채널 두절 경보. 위변조 판정이 아니다
 
 
 def _mean_abs(e, g, col, mins):
@@ -71,6 +72,7 @@ def _mean_abs(e, g, col, mins):
 def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_window=None) -> dict:
     """gt: ts, T_true, attack / est: bin_ts, T_rep, T_est, alarm / alarms: ts(또는 bin), event, onset_ts, sensors.
     est의 bin_ts는 1분 구간 시작 시각(ms). alarms의 시각은 발행 시각(구간 끝)이라 1분을 빼서 구간에 맞춘다.
+    표본을 기다리느라 늦게 나간 경보(규약 v1.5)는 그만큼 뒤의 분으로 세므로 탐지 지연에 기다린 시간이 들어간다.
     control_window: (시작 ms, 끝 ms). 공격이 없는 기록에서 공격 회차와 같은 구간의 경보를 센다 (끝은 포함하지 않음)."""
     segs = attack_segments(gt)
     if control_window is not None and any(s["kind"] != "missing" for s in segs):
@@ -79,10 +81,10 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
     e = (est.assign(minute=_minute(est["bin_ts"])).drop_duplicates("minute", keep="last")
          .set_index("minute").sort_index())
     starts = alarms[alarms["event"] == "start"].copy() if not alarms.empty else alarms
-    # 전력 채널 두절(power_lost, #82)은 위변조 판정이 아니므로 탐지·오경보와 따로 센다
-    power = starts["module"] == POWER_LOST if "module" in starts else pd.Series(False, index=starts.index)
-    power_lost = int(power.sum())
-    starts = starts[~power]
+    # 채널 두절(power_lost #82, env_lost #154)은 위변조 판정이 아니므로 탐지·오경보와 따로 센다
+    module = starts["module"] if "module" in starts else pd.Series(None, index=starts.index, dtype=object)
+    lost = {name: int((module == name).sum()) for name in CHANNEL_LOST}
+    starts = starts[~module.isin(CHANNEL_LOST)]
     if not starts.empty:
         starts["minute"] = _minute(starts["ts"]) - 1
     first_min = int(e.index.min()) if len(e) else int(g.index.min())
@@ -162,7 +164,8 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
             "false_alarms_per_day": false_starts / normal_days,
             "minutes_evaluated": last_min - first_min + 1,
             "missing_MAE": float(np.mean(miss)) if miss else None,
-            "power_lost_alarms": power_lost,
+            "power_lost_alarms": lost["power_lost"],
+            "env_lost_alarms": lost["env_lost"],
             "control_alarms": control,
             "control_detected": None if control is None else control > 0,
         },
@@ -215,8 +218,8 @@ def _gt_fields(influx, gt_bucket, bucket, node, start, stop) -> pd.DataFrame:
 def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt", now_ms=None) -> tuple:
     """InfluxDB에서 gt, est, alarm을 읽어 evaluate()의 입력 형식으로 바꾼다.
 
-    시각 기준이 다르다: gt는 10초 구간 시작, det/est·det/alarm은 1분 구간 끝(bin_ts + 60초).
-    그래서 det는 1분 늦춘 범위로 읽은 뒤 구간 시작(bin_ts, alarm ts - 60초)이 [start, stop) 안인 것만 남긴다.
+    시각 기준이 다르다: gt는 10초 구간 시작, det/est·det/alarm은 1분 구간 끝(bin_ts + 60초)이고 늦은 표본을
+    기다렸으면 더 늦다 (규약 v1.5). 그래서 det는 1분 늦추고 끝을 DET_WAIT_MS만큼 늘린 범위로 읽은 뒤 구간 시작(bin_ts, alarm ts - 60초)이 [start, stop) 안인 것만 남긴다.
 
     start와 stop은 UTC 분 단위로 내린다. 분 중간에서 자르면 gt에는 그 분의 일부 표본이 남는데 det에서는
     그 분이 빠져서, 실제로 탐지한 공격이 미탐으로 집계된다 (#25 재리뷰). 상대 시각(-3m, now())의 기준도 한 번만 정한다."""
@@ -224,7 +227,7 @@ def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt"
     t0 = flux_time_ms(start, now_ms) // MIN * MIN
     t1 = flux_time_ms(stop, now_ms) // MIN * MIN
     gt = _gt_fields(influx, gt_bucket or bucket, bucket, f"{site}/{fridge}/gt", _rfc3339(t0), _rfc3339(t1))
-    d0, d1 = _rfc3339(t0 + MIN), _rfc3339(t1 + MIN)
+    d0, d1 = _rfc3339(t0 + MIN), _rfc3339(t1 + MIN + DET_WAIT_MS)
     est = influx.fields(bucket, "est", f"{site}/{fridge}/det", d0, d1)
     al = influx.fields(bucket, "alarm", f"{site}/{fridge}/det", d0, d1)
     gt = gt.rename(columns={"v_T_true": "T_true", "v_attack": "attack"})

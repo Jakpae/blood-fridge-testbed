@@ -4,7 +4,8 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .engine import POWER_LOST_MIN
+from .binning import GRACE_MS
+from .engine import ENV_LOST_MIN, POWER_LOST_MIN
 from .service import RESUME_MAX_GAP_MIN, STATE_DIR
 
 
@@ -24,7 +25,8 @@ def build_parser():
     r.add_argument("--auth-file", help="MQTT 계정 .env (MQTT_FR01_DET 또는 MQTT_DET)")
     r.add_argument("--clock", choices=["wall", "message"], default="wall",
                    help="wall: 벽시계로 구간을 닫고 신선도 검사. message: 메시지 ts로 닫고 신선도 검사 생략 (에뮬레이터 가속용)")
-    r.add_argument("--grace-ms", type=int, default=15_000, help="구간을 닫기 전에 기다리는 시간")
+    r.add_argument("--grace-ms", type=int, default=GRACE_MS,
+                   help="표본이 덜 온 1분 구간을 닫기 전에 기다리는 최대 시간. 두 노드의 표본이 다 왔으면 바로 닫는다")
     r.add_argument("--stall-s", type=float, default=10.0,
                    help="message 시계: 한 노드의 메시지가 이만큼(초) 안 오면 멈춘 것으로 보고 기다리지 않는다")
     r.add_argument("--stall-ms", type=int, default=1_800_000,
@@ -40,6 +42,8 @@ def build_parser():
     r.add_argument("--state-every-min", type=int, default=1, help="엔진 상태를 이 분마다 저장한다 (종료할 때도 저장)")
     r.add_argument("--power-lost-min", type=int, default=POWER_LOST_MIN,
                    help="전력값(W)이 이 분 수만큼 연속으로 없으면 det/alarm으로 power_lost 경보를 보낸다")
+    r.add_argument("--env-lost-min", type=int, default=ENV_LOST_MIN,
+                   help="표시 온도(T)가 이 분 수만큼 연속으로 없으면 det/alarm으로 env_lost 경보를 보낸다")
     r.add_argument("--max-minutes", type=int, help="이 분 수를 처리하면 끝낸다 (테스트용)")
 
     c = sub.add_parser("calibrate", help="정상 운전 데이터로 아티팩트 학습")
@@ -68,7 +72,7 @@ def build_parser():
         else:
             x.add_argument("--out", required=True)
             x.add_argument("--exclude-late", action="store_true",
-                           help="늦게 도착한(late) 표본을 빼고 내보낸다. 실시간 탐지기가 본 입력과 같아진다 "
+                           help="늦게 도착한(late) 표본을 모두 빼고 내보낸다. 실시간 탐지기는 90초 안에 온 late를 쓰므로 그 입력과는 다를 수 있다 "
                                 "(기본: 넣어서 결측 구간을 사후에 채운다, 규약 v1.2)")
     return p
 

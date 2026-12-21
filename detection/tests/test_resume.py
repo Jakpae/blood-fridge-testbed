@@ -189,15 +189,21 @@ def test_wall_clock_resume_fills_downtime(art, feed, tmp_path):
     last = first.engine.last_bin_ts
     keys = {i: ks.get(i) for i in IDS[:2]}
 
+    clock = {}
+
     def wall(now, out):
+        clock["now"] = now
         return DetectorService(art, "lab01", "fr01", keys, Signer(IDS[3], ks.get(IDS[3]), 2),
                                publish=lambda t, p_, r: out.append((t, p_)), clock="wall", log=None,
-                               now_ms=lambda: now, engine_path=p)
+                               now_ms=lambda: clock["now"], engine_path=p)
 
     out = []
     now = last + 3 * 60_000 + 20_000       # 마지막 처리 분 뒤 2분이 지나고 3분째 20초
     svc = wall(now, out)
     assert svc.resumed and svc.binner.next_min == last // 60_000 + 1
+    svc.tick()
+    assert svc.filler == 0                  # 꺼져 있던 분의 표본이 늦게 올 수 있어 90초는 기다린다 (#154)
+    clock["now"] = last + 4 * 60_000 + 30_000
     svc.tick()                              # 꺼져 있던 2분을 빈 구간으로 닫는다
     assert svc.filler == 2 and svc.engine.count == first.engine.count + 2 and out == []
 

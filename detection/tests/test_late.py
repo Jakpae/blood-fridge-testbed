@@ -1,4 +1,4 @@
-"""규약 v1.2 late 판정 (docs/interfaces.md 6~7장, 이슈 #27)."""
+"""late 판정(규약 v1.2, 이슈 #27)과 실시간 사용(규약 v1.5, 이슈 #154). docs/interfaces.md 6~7장."""
 import pandas as pd
 import pytest
 
@@ -78,8 +78,8 @@ def _service(art, now):
                            publish=lambda t, p, r: None, clock="wall", log=None, now_ms=lambda: now["ms"])
 
 
-def test_service_late_updates_counter_but_not_model(art, monkeypatch):
-    """late는 (boot, seq)만 갱신하고 1분 집계에는 넣지 않는다. 같은 표본을 다시 보내면 replay."""
+def test_service_drops_old_late_but_updates_counter(art, monkeypatch):
+    """이미 마감 시간이 지난 분의 late는 (boot, seq)만 갱신하고 버린다. 같은 표본을 다시 보내면 replay."""
     monkeypatch.setattr("detection.service.verify", integrity._fallback_verify)
     now = {"ms": T0}
     svc = _service(art, now)
@@ -87,7 +87,7 @@ def test_service_late_updates_counter_but_not_model(art, monkeypatch):
     svc.on_message(*late)
     assert svc.verdicts == {"late": 1}
     assert svc.last["lab01/fr01/pwr"] == (1, 3)
-    assert not svc.binner.pending and svc.node_ts == {}
+    assert not svc.binner.pending and svc.node_ts == {} and svc.binner.late == 1
     svc.on_message(*late)
     assert svc.verdicts == {"late": 1, "replay": 1}
     svc.on_message(*_msg("pwr", T0 - 5_000, seq=4))          # 그다음 실시간 표본은 정상 집계
