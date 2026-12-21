@@ -121,10 +121,10 @@ flowchart LR
      python -m pip install -r requirements.txt
      python tools/init_env.py
      # 최초 기동 전 gateway/.env의 BIND_IP(예: 10.42.0.1)와 NTP_NET(예: 10.42.0.0/24) 확인
-     # BIND_IP를 변경했다면: sh certs/make_certs.sh
      docker compose config --quiet
      docker compose up --build -d
      ```
+     *(기존 배포에서 `BIND_IP`를 변경했다면 `sh certs/make_certs.sh`를 직접 실행하지 말고—`.env`의 `BIND_IP`를 읽지 않음—[`gateway/certs/README.md` — 서버 인증서 갱신](../gateway/certs/README.md#서버-인증서-갱신) 절차를 따르세요.)*
      *(기본 설정에서는 `1883`이 `127.0.0.1:1883`에만 열리므로 ESP32 평문 빌드(`-e esp32`, `-e sht31`)로는 접속할 수 없습니다. 평문 시험이 필요할 때만 [`gateway/README.md` — EXP-C에서만 격리망 평문 열기](../gateway/README.md#exp-c에서만-격리망-평문-열기) 절차로 열고, 시험이 끝나면 위 2단계 경고 상자대로 `docker compose -f compose.yaml up -d`로 기본 설정에 되돌린 뒤 `port broker 1883`이 `127.0.0.1:1883`인지 확인하세요.)*
    - 같은 격리망 PC에서 NTP 응답을 확인합니다(주소는 실제 게이트웨이 IP로 교체):
      ```sh
