@@ -75,7 +75,7 @@ def test_overview_dashboard_required_panels_and_no_gt_references():
     assert "bft_node_online" in joined_prom
     assert "bft_verdict_total" in joined_prom
 
-    # T_rep과 T_est가 같은 시계열 패널에 겹쳐 그려지고, bin_ts+60s 보정을 위해 timeShift(-1m)가 적용되는지 확인
+    # T_rep과 T_est가 같은 시계열 패널에 겹쳐 그려지고, 규약 v1.5 늦은 발행에 대비해 timeShift(-1m) 대신 v_bin_ts 기준으로 그리는지 확인
     overlay_panels = [
         p for p in panels
         if p.get("type") == "timeseries"
@@ -84,14 +84,16 @@ def test_overview_dashboard_required_panels_and_no_gt_references():
     ]
     assert len(overlay_panels) == 1
     for target in overlay_panels[0]["targets"]:
-        assert "date.add(d: 1m, to: v.timeRangeStart)" in target["query"]
-        assert "date.add(d: 1m, to: v.timeRangeStop)" in target["query"]
-        assert "timeShift(duration: -1m)" in target["query"]
+        q = target["query"]
+        assert "v_bin_ts" in q
+        assert "time(v: int(v: r.v_bin_ts) * 1000000)" in q
+        assert "date.add(d: 3m, to: v.timeRangeStop)" in q
+        assert "timeShift(duration: -1m)" not in q
     steps = overlay_panels[0]["fieldConfig"]["defaults"]["thresholds"]["steps"]
     threshold_vals = {s["value"] for s in steps if s["value"] is not None}
     assert {1, 6}.issubset(threshold_vals)
 
-    # 경보·운전상태 타임라인 및 det/alarm 주석에도 +1m 조회 경계와 timeShift(-1m)가 일관 적용되는지 확인
+    # 경보·운전상태 타임라인 및 det/alarm 주석 검증 (주석은 env_lost/power_lost를 위변조 경보와 구별)
     timeline_panels = [p for p in panels if p.get("type") == "state-timeline"]
     assert len(timeline_panels) == 1
     for target in timeline_panels[0]["targets"]:
@@ -103,8 +105,16 @@ def test_overview_dashboard_required_panels_and_no_gt_references():
         if "target" in ann and 'r._measurement == "alarm"' in ann["target"].get("query", "")
     ]
     assert len(alarm_annotations) == 1
-    assert "date.add(d: 1m, to: v.timeRangeStop)" in alarm_annotations[0]["target"]["query"]
-    assert "timeShift(duration: -1m)" in alarm_annotations[0]["target"]["query"]
+    ann_q = alarm_annotations[0]["target"]["query"]
+    assert "date.add(d: 1m, to: v.timeRangeStop)" in ann_q
+    assert "timeShift(duration: -1m)" in ann_q
+    assert "온도 채널 두절 경보" in ann_q and "전력 채널 두절 경보" in ann_q
+
+    alarm_table = next(p for p in panels if p["id"] == 8)
+    mod_ov = next(ov for ov in alarm_table["fieldConfig"]["overrides"] if ov["matcher"]["options"] == "v_module")
+    mod_map = next(prop["value"][0]["options"] for prop in mod_ov["properties"] if prop["id"] == "mappings")
+    assert "온도 채널 두절 경보" in mod_map["env_lost"]["text"]
+    assert "전력 채널 두절 경보" in mod_map["power_lost"]["text"]
 
     # 정답(gt) 버킷 및 gt 토픽/노드 완전 배제 검증
     for q in flux_queries:

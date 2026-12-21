@@ -665,7 +665,7 @@ def _signed_custom_alarm(
     ts=NOW_MS,
     include_temps=True,
 ) -> bytes:
-    v = {"event": event, "module": module, "sensors": "?" if module == "power_lost" else "T+P", "onset_ts": ts - 300_000}
+    v = {"event": event, "module": module, "sensors": "?" if module in ("power_lost", "env_lost") else "T+P", "onset_ts": ts - 300_000}
     if include_temps:
         v["T_rep"] = 4.05
         v["T_est"] = 8.20
@@ -701,6 +701,73 @@ def test_power_lost_alarm_uses_distinct_title_and_handles_missing_temps():
     assert "위변조 경보" not in sent_mail[0][0]
     assert "전력 채널 두절 경보 시작" in sent_tg[0]
     assert "N/A" in sent_tg[0]
+
+
+def test_env_lost_alarm_uses_distinct_title_and_mentions_undetectable():
+    """규약 v1.5: module='env_lost'는 '온도 채널 두절 경보' 제목과 '두절 중에는 위변조를 탐지하지 못함' 안내를 쓴다."""
+    sent_mail = []
+    sent_tg = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    msg = _signed_custom_alarm(module="env_lost", seq=1, include_temps=False)
+    assert notifier.handle_mqtt("bft/v1/lab01/fr01/det/alarm", msg, now_ms=NOW_MS) == "sent"
+    assert len(sent_mail) == 1 and len(sent_tg) == 1
+    assert "온도 채널 두절 경보" in sent_mail[0][0]
+    assert "위변조 경보" not in sent_mail[0][0]
+    assert "온도 채널 두절 경보 시작" in sent_tg[0]
+    assert "두절 중에는 위변조를 탐지하지 못함" in sent_mail[0][1]
+    assert "두절 중에는 위변조를 탐지하지 못함" in sent_tg[0]
+    assert "N/A" in sent_tg[0]
+
+
+def test_env_lost_and_power_lost_same_minute_both_notify(tmp_path):
+    """env_lost와 power_lost가 같은 분에 시작해도 묶이지 않고 각각 독립 알림이 나간다."""
+    sent_mail = []
+    sent_tg = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    # 규약 v1.5: 같은 시각에 여러 건을 내보내면 ts를 1ms씩 늘려 발행한다.
+    env_msg = _signed_custom_alarm(module="env_lost", seq=1, ts=NOW_MS, include_temps=False)
+    pwr_msg = _signed_custom_alarm(module="power_lost", seq=2, ts=NOW_MS + 1, include_temps=False)
+
+    assert notifier.handle_mqtt(topic, env_msg, now_ms=NOW_MS) == "sent"
+    assert notifier.handle_mqtt(topic, pwr_msg, now_ms=NOW_MS + 1) == "sent"
+    assert len(sent_mail) == 2 and len(sent_tg) == 2
+    assert "온도 채널 두절 경보" in sent_mail[0][0]
+    assert "두절 중에는 위변조를 탐지하지 못함" in sent_mail[0][1]
+    assert "전력 채널 두절 경보" in sent_mail[1][0]
+    assert "위변조 경보" not in sent_mail[0][0]
+    assert "위변조 경보" not in sent_mail[1][0]
 
 
 def test_coalesces_repeated_starts_via_disk_queue_without_false_delayed_label(tmp_path):
