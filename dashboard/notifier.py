@@ -140,7 +140,7 @@ def verify_alarm_envelope(
 
 
 def format_alarm_message(body: dict) -> tuple[str, str]:
-    """경보 제목과 본문 문자열을 생성한다."""
+    """경보 제목과 본문 문자열을 생성한다 (power_lost는 위변조 경보와 구별, 규약 v1.3)."""
     v = body["v"]
     node_id = body["id"]
     module = v.get("module", "unknown")
@@ -158,6 +158,19 @@ def format_alarm_message(body: dict) -> tuple[str, str]:
     t_rep_str = f"{t_rep:.2f} °C" if isinstance(t_rep, (int, float)) else "N/A"
     t_est_str = f"{t_est:.2f} °C" if isinstance(t_est, (int, float)) else "N/A"
 
+    if module == "power_lost":
+        subject = f"[혈액 냉장고 전력 채널 두절 경보] {node_id} ({module})"
+        text = (
+            f"[전력 채널 두절 경보 시작]\n"
+            f"- 대상: {node_id}\n"
+            f"- 탐지 모듈: {module}\n"
+            f"- 안내: 전력 채널(pwr) 연속 결측으로 탐지 엔진의 판단 근거가 약해졌습니다.\n"
+            f"- 보고 온도(T_rep): {t_rep_str}\n"
+            f"- 복원 온도(T_est): {t_est_str}\n"
+            f"- 최초 결측 구간 시각: {onset_str}"
+        )
+        return subject, text
+
     subject = f"[혈액 냉장고 위변조 경보] {node_id} ({module}, 원인: {sensors})"
     text = (
         f"[위변조 경보 시작]\n"
@@ -167,6 +180,26 @@ def format_alarm_message(body: dict) -> tuple[str, str]:
         f"- 보고 온도(T_rep): {t_rep_str}\n"
         f"- 복원 온도(T_est): {t_est_str}\n"
         f"- 추정 시작 시각: {onset_str}"
+    )
+    return subject, text
+
+
+def _format_coalesced_summary(bucket: dict, window_s: float) -> tuple[str, str]:
+    """같은 냉장고·같은 module의 반복 start 경보를 하나로 묶은 요약 알림을 생성한다."""
+    count = bucket["count"]
+    window_label = f"{max(1, round(window_s / 60))}분" if window_s >= 60 else f"{window_s:g}초"
+    first_str = datetime.fromtimestamp(bucket["first_ms"] / 1000.0, tz=timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
+    last_str = datetime.fromtimestamp(bucket["last_ms"] / 1000.0, tz=timezone.utc).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
+    subject = f"[{window_label} 안에 {count}회 발생] {bucket['subject']}"
+    text = (
+        f"[반복 경보 묶음 요약: {window_label} 안에 {count}회 발생]\n"
+        f"- 최초 발생: {first_str}\n"
+        f"- 최근 발생: {last_str}\n\n"
+        f"{bucket['text']}"
     )
     return subject, text
 
@@ -258,7 +291,7 @@ def _load_retry_queue(path: str) -> list[dict]:
                 continue
             if item.get("channel") not in ("telegram", "email"):
                 continue
-            if not isinstance(item.get("id"), str) or not isinstance(item.get("text"), str):
+            if not isinstance(item.get("id"), str) or not isinstance(item.get("subject"), str) or not isinstance(item.get("text"), str):
                 continue
             if any(type(item.get(k)) is not int for k in ("boot", "seq", "attempts", "created_ms", "next_retry_ms")):
                 continue
@@ -294,8 +327,8 @@ def _format_delayed_message(subject: str, text: str, age_ms: int) -> tuple[str, 
     return delayed_subject, delayed_text
 
 
-def _item_key(item: dict) -> tuple[str, int, int, str]:
-    return (item["id"], item["boot"], item["seq"], item["channel"])
+def _item_key(item: dict) -> tuple[str, int, int, str, str]:
+    return (item["id"], item["boot"], item["seq"], item["channel"], item.get("kind", "alarm"))
 
 
 class AlarmNotifier:
@@ -314,10 +347,11 @@ class AlarmNotifier:
         self._telegram_sender = telegram_sender
         self._email_sender = email_sender
         self._lock = threading.Lock()
-        self._in_flight: set[tuple[str, int, int, str]] = set()
+        self._in_flight: set[tuple[str, int, int, str, str]] = set()
         self._last: dict[str, tuple[int, int]] = _load_alarm_state(self.cfg.alarm_state_path)
         self._queue_path: str = _resolve_queue_path(self.cfg)
         self._queue: list[dict] = _load_retry_queue(self._queue_path)
+        self._coalesce: dict[tuple[str, str], dict] = {}
         if self.cfg.allow_unsigned_alarms:
             print(
                 "[alarm][WARNING] NOTIFY_ALLOW_UNSIGNED=1 이 활성화되어 있습니다. "
@@ -362,8 +396,9 @@ class AlarmNotifier:
         now_ms: int,
         attempts: int = 1,
         next_retry_ms: int | None = None,
-    ) -> tuple[str, int, int, str]:
-        key = (str(body["id"]), int(body["boot"]), int(body["seq"]), channel)
+        kind: str = "alarm",
+    ) -> tuple[str, int, int, str, str]:
+        key = (str(body["id"]), int(body["boot"]), int(body["seq"]), channel, kind)
         if any(_item_key(existing) == key for existing in self._queue):
             return key
         created_ms = int(body.get("ts", now_ms))
@@ -373,6 +408,7 @@ class AlarmNotifier:
             "seq": key[2],
             "ts": created_ms,
             "channel": channel,
+            "kind": kind,
             "subject": subject,
             "text": text,
             "attempts": attempts,
@@ -390,6 +426,51 @@ class AlarmNotifier:
             )
         return key
 
+    def _upsert_summary_unlocked(
+        self,
+        *,
+        bucket: dict,
+        channels: list[str],
+    ) -> None:
+        """반복 start 요약 알림을 디스크 대기열(kind=summary)에 넣거나 갱신한다.
+
+        created_ms를 창 끝 시각으로 두어 정상 창 종료 발송 시 [지연 전송]으로 오표기되지 않게 한다.
+        """
+        sum_subject, sum_text = _format_coalesced_summary(bucket, self.cfg.alarm_coalesce_s)
+        due_ms = bucket["window_end_ms"]
+        for ch in channels:
+            key = (bucket["id"], bucket["boot"], bucket["seq"], ch, "summary")
+            existing = next((it for it in self._queue if _item_key(it) == key), None)
+            if existing is not None:
+                existing["subject"] = sum_subject
+                existing["text"] = sum_text
+                existing["created_ms"] = due_ms
+                existing["next_retry_ms"] = due_ms
+                existing["attempts"] = 0
+                continue
+            item = {
+                "id": key[0],
+                "boot": key[1],
+                "seq": key[2],
+                "ts": due_ms,
+                "channel": ch,
+                "kind": "summary",
+                "subject": sum_subject,
+                "text": sum_text,
+                "attempts": 0,
+                "created_ms": due_ms,
+                "next_retry_ms": due_ms,
+            }
+            self._queue.append(item)
+            if len(self._queue) > MAX_QUEUE_ITEMS:
+                dropped = self._queue.pop(0)
+                print(
+                    f"[alarm][WARNING] 재시도 대기열 한도({MAX_QUEUE_ITEMS}) 초과로 "
+                    f"오래된 경보 폐기: {dropped['channel']} {dropped['id']} "
+                    f"boot={dropped['boot']} seq={dropped['seq']}",
+                    flush=True,
+                )
+
     def pending_retries(self) -> int:
         with self._lock:
             return len(self._queue)
@@ -400,7 +481,7 @@ class AlarmNotifier:
         channels = [ch for ch in ("telegram", "email") if self._channel_configured(ch)]
         subject = ""
         text = ""
-        channel_keys: dict[str, tuple[str, int, int, str]] = {}
+        channel_keys: dict[str, tuple[str, int, int, str, str]] = {}
 
         with self._lock:
             code, body = verify_alarm_envelope(
@@ -429,6 +510,34 @@ class AlarmNotifier:
                 print(f"[alarm] 전송 채널 미설정 (로그 출력):\n{text}", flush=True)
                 return "logged"
 
+            coalesce_ms = int(max(0.0, self.cfg.alarm_coalesce_s) * 1000)
+            if coalesce_ms > 0:
+                group_key = (str(body["id"]), str(body["v"].get("module", "unknown")))
+                bucket = self._coalesce.get(group_key)
+                if bucket is not None and now - bucket["window_start_ms"] <= coalesce_ms:
+                    bucket["count"] += 1
+                    bucket["last_ms"] = now
+                    bucket["subject"] = subject
+                    bucket["text"] = text
+                    # _last 저장 전에 요약 항목을 디스크 대기열에 먼저 기록·갱신한다.
+                    self._upsert_summary_unlocked(bucket=bucket, channels=channels)
+                    _save_retry_queue(self._queue_path, self._queue)
+                    self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
+                    _save_alarm_state(self.cfg.alarm_state_path, self._last)
+                    return "coalesced"
+                self._coalesce[group_key] = {
+                    "window_start_ms": now,
+                    "window_end_ms": now + coalesce_ms,
+                    "first_ms": now,
+                    "last_ms": now,
+                    "count": 1,
+                    "id": str(body["id"]),
+                    "boot": int(body["boot"]),
+                    "seq": int(body["seq"]),
+                    "subject": subject,
+                    "text": text,
+                }
+
             # (a) Write-ahead: 전송 전에 설정된 모든 채널을 먼저 대기열에 기록(next_retry_ms = now)한다.
             for ch in channels:
                 key = self._enqueue_failure_unlocked(
@@ -448,33 +557,34 @@ class AlarmNotifier:
             self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
             _save_alarm_state(self.cfg.alarm_state_path, self._last)
 
-        # 잠금 밖에서 채널별 전송 수행 (in_flight 보호로 재시도 스레드와 중복 전송 방지)
+        # 잠금 밖에서 채널별 전송 수행 (예외가 나도 finally에서 _in_flight를 해제한다)
         succeeded = 0
-        outcomes: dict[tuple[str, int, int, str], bool] = {}
-        for ch in channels:
-            ok = self._send_channel(ch, subject, text)
-            outcomes[channel_keys[ch]] = ok
-            if ok:
-                succeeded += 1
-
-        # (c) 전송 성공 채널의 대기열 항목은 제거하고, 실패 채널은 백오프를 갱신한다.
-        with self._lock:
-            next_queue: list[dict] = []
-            for item in self._queue:
-                key = _item_key(item)
-                if key not in outcomes:
-                    next_queue.append(item)
-                    continue
-                if not outcomes[key]:
-                    updated = dict(item)
-                    new_attempts = max(1, item["attempts"] + 1)
-                    updated["attempts"] = new_attempts
-                    updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
-                    next_queue.append(updated)
-            self._queue = next_queue
-            for key in outcomes:
-                self._in_flight.discard(key)
-            _save_retry_queue(self._queue_path, self._queue)
+        outcomes: dict[tuple[str, int, int, str, str], bool] = {}
+        try:
+            for ch in channels:
+                ok = self._send_channel(ch, subject, text)
+                outcomes[channel_keys[ch]] = ok
+                if ok:
+                    succeeded += 1
+        finally:
+            with self._lock:
+                if outcomes:
+                    next_queue: list[dict] = []
+                    for item in self._queue:
+                        key = _item_key(item)
+                        if key not in outcomes:
+                            next_queue.append(item)
+                            continue
+                        if not outcomes[key]:
+                            updated = dict(item)
+                            new_attempts = max(1, item["attempts"] + 1)
+                            updated["attempts"] = new_attempts
+                            updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
+                            next_queue.append(updated)
+                    self._queue = next_queue
+                    _save_retry_queue(self._queue_path, self._queue)
+                for key in channel_keys.values():
+                    self._in_flight.discard(key)
 
         if succeeded == 0:
             return "send_failed"
@@ -482,11 +592,12 @@ class AlarmNotifier:
         return "sent"
 
     def process_retry_queue(self, *, now_ms: int | None = None) -> dict[str, int]:
-        """재시도 시각이 도래한 채널별 경보를 재전송한다. 만료(기본 24시간 초과)는 폐기한다."""
+        """재시도 시각이 도래한 채널별 경보·묶음 요약을 전송한다. 만료(기본 24시간 초과)는 폐기한다."""
         now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
         max_queue_age_ms = int(self.cfg.alarm_queue_max_age_s * 1000)
         stats = {"sent": 0, "retried": 0, "dropped": 0}
         due_items: list[dict] = []
+        due_keys: list[tuple[str, int, int, str, str]] = []
 
         with self._lock:
             changed = False
@@ -516,6 +627,7 @@ class AlarmNotifier:
                 if item["next_retry_ms"] <= now and key not in self._in_flight:
                     self._in_flight.add(key)
                     due_items.append(dict(item))
+                    due_keys.append(key)
             if changed:
                 self._queue = kept
                 _save_retry_queue(self._queue_path, self._queue)
@@ -523,45 +635,47 @@ class AlarmNotifier:
         if not due_items:
             return stats
 
-        outcomes: list[tuple[tuple[str, int, int, str], bool]] = []
-        for item in due_items:
-            key = _item_key(item)
-            age_ms = now - item["created_ms"]
-            subject = item["subject"]
-            text = item["text"]
-            if age_ms > self.cfg.alarm_max_age_ms:
-                subject, text = _format_delayed_message(subject, text, age_ms)
-            ok = self._send_channel(item["channel"], subject, text)
-            outcomes.append((key, ok))
-
-        with self._lock:
-            by_key = {key: ok for key, ok in outcomes}
-            next_queue: list[dict] = []
-            changed = False
-            for item in self._queue:
+        outcomes: list[tuple[tuple[str, int, int, str, str], bool]] = []
+        try:
+            for item in due_items:
                 key = _item_key(item)
-                if key not in by_key:
-                    next_queue.append(item)
-                    continue
-                changed = True
-                if by_key[key]:
-                    stats["sent"] += 1
-                    print(
-                        f"[alarm] 재시도 알림 전송 완료 ({item['channel']}): "
-                        f"{item['id']} boot={item['boot']} seq={item['seq']}",
-                        flush=True,
-                    )
-                else:
-                    new_attempts = item["attempts"] + 1
-                    updated = dict(item)
-                    updated["attempts"] = new_attempts
-                    updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
-                    next_queue.append(updated)
-                    stats["retried"] += 1
-            for key, _ in outcomes:
-                self._in_flight.discard(key)
-            if changed:
-                self._queue = next_queue
-                _save_retry_queue(self._queue_path, self._queue)
+                age_ms = now - item["created_ms"]
+                subject = item["subject"]
+                text = item["text"]
+                if age_ms > self.cfg.alarm_max_age_ms:
+                    subject, text = _format_delayed_message(subject, text, age_ms)
+                ok = self._send_channel(item["channel"], subject, text)
+                outcomes.append((key, ok))
+        finally:
+            with self._lock:
+                by_key = {key: ok for key, ok in outcomes}
+                if by_key:
+                    next_queue: list[dict] = []
+                    changed = False
+                    for item in self._queue:
+                        key = _item_key(item)
+                        if key not in by_key:
+                            next_queue.append(item)
+                            continue
+                        changed = True
+                        if by_key[key]:
+                            stats["sent"] += 1
+                            print(
+                                f"[alarm] 재시도 알림 전송 완료 ({item['channel']}): "
+                                f"{item['id']} boot={item['boot']} seq={item['seq']}",
+                                flush=True,
+                            )
+                        else:
+                            new_attempts = max(1, item["attempts"] + 1)
+                            updated = dict(item)
+                            updated["attempts"] = new_attempts
+                            updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
+                            next_queue.append(updated)
+                            stats["retried"] += 1
+                    if changed:
+                        self._queue = next_queue
+                        _save_retry_queue(self._queue_path, self._queue)
+                for key in due_keys:
+                    self._in_flight.discard(key)
 
         return stats
