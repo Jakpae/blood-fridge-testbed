@@ -5,22 +5,25 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_dispatch:   # 수동 실행은 경로와 관계없이 모든 작업을 돌린다
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # PR은 새 커밋이 오면 앞 실행을 취소한다. main은 커밋마다 따로 묶어 끝까지 돌린다.
+  # 경로 필터가 그 push의 변경만 보므로, main에서 취소하면 앞 merge의 검사가 영영 빠진다 (#104).
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      python: ${{ steps.f.outputs.python }}
-      firmware: ${{ steps.f.outputs.firmware }}
-      gateway: ${{ steps.f.outputs.gateway }}
+      python: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.python }}
+      firmware: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.firmware }}
+      gateway: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.gateway }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -175,6 +178,16 @@ jobs:
             sed 's/=$/=ci-dummy/' gateway/.env.example > gateway/.env
           fi
           for f in "${files[@]}"; do docker compose -f "$f" config -q; echo "$f OK"; done
+          # compose.tls.yaml은 덮어쓰는 파일이라 compose.yaml과 합쳐서 검사한다. 1883이 호스트에 열리면 실패한다 (#104).
+          if [ -f gateway/compose.tls.yaml ]; then
+            docker compose -f gateway/compose.yaml -f gateway/compose.tls.yaml config --format json > /tmp/tls.json
+            python3 - <<'PY'
+          import json
+          ports = [p["target"] for p in json.load(open("/tmp/tls.json"))["services"]["broker"]["ports"]]
+          assert ports == [8883], f"TLS 전용 설정의 브로커 포트가 8883만이 아니다: {ports}"
+          print("compose.yaml + compose.tls.yaml OK: 브로커 포트", ports)
+          PY
+          fi
 
   # ---------------------------------------------------------------- 비밀정보 검사
   secrets:
