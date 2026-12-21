@@ -469,6 +469,7 @@ class AlarmNotifier:
         self._lock = threading.Lock()
         self._in_flight: set[tuple[str, int, int, str, str]] = set()
         self._drop_notice_in_flight: set[str] = set()
+        self._drop_notice_backoff: dict[str, tuple[int, int]] = {}
         self._last: dict[str, tuple[int, int]] = _load_alarm_state(self.cfg.alarm_state_path)
         self._queue_path: str = _resolve_queue_path(self.cfg)
         self._dropped_path: str = _resolve_dropped_path(self._queue_path)
@@ -545,6 +546,7 @@ class AlarmNotifier:
         attempts: int = 1,
         next_retry_ms: int | None = None,
         kind: str = "alarm",
+        trim: bool = True,
     ) -> tuple[str, int, int, str, str]:
         key = (str(body["id"]), int(body["boot"]), int(body["seq"]), channel, kind)
         if any(_item_key(existing) == key for existing in self._queue):
@@ -566,7 +568,8 @@ class AlarmNotifier:
             "next_retry_ms": now_ms + self._backoff_ms(attempts) if next_retry_ms is None else next_retry_ms,
         }
         self._queue.append(item)
-        self._apply_queue_trim_unlocked()
+        if trim:
+            self._apply_queue_trim_unlocked()
         return key
 
     def _upsert_summary_unlocked(
@@ -682,9 +685,13 @@ class AlarmNotifier:
                     "text": text,
                 }
 
-            # (a) Write-ahead: 전송 전에 설정된 모든 채널을 먼저 대기열에 기록(next_retry_ms = now)한다.
+            # (a) Write-ahead: 전송 전에 새 항목 키를 먼저 _in_flight에 등록하고 대기열에 기록(next_retry_ms = now)한다.
+            # 전송에 성공하면 바로 제거되므로 대기열 정리는 finally에서 수행해 생략 오계산과 첫 경보 축출을 막는다.
             for ch in channels:
-                key = self._enqueue_failure_unlocked(
+                key = (str(body["id"]), int(body["boot"]), int(body["seq"]), ch, "alarm")
+                channel_keys[ch] = key
+                self._in_flight.add(key)
+                self._enqueue_failure_unlocked(
                     body=body,
                     channel=ch,
                     subject=subject,
@@ -692,9 +699,8 @@ class AlarmNotifier:
                     now_ms=now,
                     attempts=0,
                     next_retry_ms=now,
+                    trim=False,
                 )
-                channel_keys[ch] = key
-                self._in_flight.add(key)
             _save_retry_queue(self._queue_path, self._queue)
 
             # (b) 대기열 저장이 끝난 뒤에만 재전송 방지 카운터(_last)를 저장한다.
@@ -726,9 +732,10 @@ class AlarmNotifier:
                             updated["next_retry_ms"] = now + self._backoff_ms(new_attempts)
                             next_queue.append(updated)
                     self._queue = next_queue
-                    _save_retry_queue(self._queue_path, self._queue)
                 for key in channel_keys.values():
                     self._in_flight.discard(key)
+                self._apply_queue_trim_unlocked()
+                _save_retry_queue(self._queue_path, self._queue)
 
         if succeeded == 0:
             return "send_failed"
@@ -820,7 +827,7 @@ class AlarmNotifier:
                     for key in due_keys:
                         self._in_flight.discard(key)
 
-        # 복구 시 대기열 초과로 생략된 건수를 채널별로 한 번 알린다.
+        # 복구 시 대기열 초과로 생략된 건수를 채널별로 한 번 알린다 (실패 시 _backoff_ms로 간격 증가).
         recovered_channels = {key[3] for key, ok in outcomes if ok}
         drop_notices: list[tuple[str, int]] = []
         with self._lock:
@@ -829,6 +836,9 @@ class AlarmNotifier:
                 if cnt <= 0 or ch in self._drop_notice_in_flight:
                     continue
                 if not self._channel_configured(ch):
+                    continue
+                backoff = self._drop_notice_backoff.get(ch)
+                if backoff is not None and now < backoff[1]:
                     continue
                 if ch in recovered_channels or ch not in pending_channels:
                     self._drop_notice_in_flight.add(ch)
@@ -854,6 +864,14 @@ class AlarmNotifier:
                             self._dropped[ch] = remaining
                         else:
                             self._dropped.pop(ch, None)
+                        self._drop_notice_backoff.pop(ch, None)
                         _save_dropped_counts(self._dropped_path, self._dropped)
+                    else:
+                        prev_attempts = self._drop_notice_backoff.get(ch, (0, 0))[0]
+                        new_attempts = prev_attempts + 1
+                        self._drop_notice_backoff[ch] = (
+                            new_attempts,
+                            now + self._backoff_ms(new_attempts),
+                        )
 
         return stats
