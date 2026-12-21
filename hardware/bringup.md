@@ -80,6 +80,13 @@ flowchart LR
      pio run -e sht31-tls -t upload
      pio device monitor -b 115200
      ```
+   > [!WARNING]
+   > **평문 빌드(`-e esp32`, `-e sht31`) 사용 시 게이트웨이 포트 주의**: 기본 설정(`gateway/compose.yaml`)에서는 평문 `1883` 포트가 게이트웨이 PC 내부(`127.0.0.1:1883`)에만 열려 있어 ESP32가 평문으로 접속할 수 없습니다. 격리된 실험망에서 평문 접속이 필요하면 [`gateway/README.md` — EXP-C에서만 격리망 평문 열기](../gateway/README.md#exp-c에서만-격리망-평문-열기) 절차대로 `compose.plain.yaml`을 적용해 열고(`docker compose -f compose.yaml -f compose.plain.yaml up -d --build`), `port broker 1883` 출력이 `10.42.0.1:1883` 같은 격리망 주소인지 확인하세요. 평문에서는 MQTT 비밀번호가 노출될 수 있으므로 실험 전용 계정만 씁니다.
+   > **시험 뒤 반드시 기본 설정으로 되돌리기** (셸을 닫아도 이미 열린 포트는 남음): `gateway/`에서 `COMPOSE_FILE`, `MQTT_CA`, `MQTT_HOST`를 해제한 뒤 아래 명령으로 `127.0.0.1:1883` 복귀를 확인하세요(TLS 전용 운영 환경은 [`gateway/README.md` — 격리망에서 8883만 열기](../gateway/README.md#격리망에서-8883만-열기) 절차로 복귀).
+   > ```sh
+   > docker compose -f compose.yaml up -d
+   > docker compose -f compose.yaml port broker 1883
+   > ```
 2. **`env` 노드 센서 범위 및 가온·냉각 반응 확인**
    - 상온 공기 중에서 `T`와 `Te`가 실내 온도 근처(예: `15~30 °C`)로 읽히는지 확인합니다 (`-127 °C` 또는 `85.00 °C` 초기값 고정 여부 점검).
    - 손가락이나 미온수로 `T` 프로브 끝을 감싸 온도가 부드럽게 상승하고, 얼음물(`0 °C` 근처)에서 하강하는지 확인합니다(`Te` 프로브도 동일 확인).
@@ -118,6 +125,7 @@ flowchart LR
      docker compose config --quiet
      docker compose up --build -d
      ```
+     *(기본 설정에서는 `1883`이 `127.0.0.1:1883`에만 열리므로 ESP32 평문 빌드(`-e esp32`, `-e sht31`)로는 접속할 수 없습니다. 평문 시험이 필요할 때만 [`gateway/README.md` — EXP-C에서만 격리망 평문 열기](../gateway/README.md#exp-c에서만-격리망-평문-열기) 절차로 열고, 시험이 끝나면 위 2단계 경고 상자대로 `docker compose -f compose.yaml up -d`로 기본 설정에 되돌린 뒤 `port broker 1883`이 `127.0.0.1:1883`인지 확인하세요.)*
    - 같은 격리망 PC에서 NTP 응답을 확인합니다(주소는 실제 게이트웨이 IP로 교체):
      ```sh
      chronyd -Q -t 10 'server 10.42.0.1 iburst'
