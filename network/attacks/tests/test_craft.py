@@ -5,6 +5,7 @@ import pytest
 
 from emulator.envelope import seal
 from network.attacks.craft import (
+    clock_skew_attacks,
     injection_attacks,
     replay_attacks,
     stale_replay_attack,
@@ -24,7 +25,8 @@ def keys():
 
 def test_injection_attacks_blocked(gateway_verify, keys):
     attacks = injection_attacks(SITE, FRIDGE, NOW)
-    assert {a.name for a in attacks} == {"no_signature", "forged_signature", "unknown_node", "id_spoof"}
+    assert {a.name for a in attacks} == {"no_signature", "forged_signature", "unknown_node", "id_spoof",
+                                         "no_tag", "bad_json", "non_ascii_tag"}
     for a in attacks:
         code, body = gateway_verify(a.topic, a.payload, keys, {}, now_ms=NOW, clock="wall")
         assert code == a.expected, f"{a.name}: {code} != {a.expected}"
@@ -63,6 +65,44 @@ def test_delayed_replay_within_hour_is_late_not_blocked(gateway_verify, keys):
     frame = seal(keys[nid], nid, boot=1, seq=0, ts_ms=NOW - 600_000, values={"T": 4.0})
     code, _ = gateway_verify(f"bft/v1/{nid}/tele", frame, keys, {}, now_ms=NOW, clock="wall")
     assert code == "late"
+
+
+def test_injection_attacks_blocked_by_detector_fallback(keys):
+    """탐지기 대체 검증도 같은 verdict로 막는다 (비ASCII 태그에서 예외로 멈추지 않는다, #78)."""
+    from detection.integrity import _fallback_verify
+    for a in injection_attacks(SITE, FRIDGE, NOW):
+        assert _fallback_verify(a.topic, a.payload, keys, {}, now_ms=NOW, clock="wall") == (a.expected, None), a.name
+
+
+def test_clock_skew_blocked_without_touching_counters(gateway_verify, keys):
+    """시계가 틀어진 정상 노드: 서명은 맞지만 future / stale로 막히고, 거부라서 (boot, seq)는 그대로다."""
+    for nid in NODES:
+        attacks = clock_skew_attacks(nid, keys[nid], NOW)
+        assert [a.name for a in attacks] == ["future_ts", "past_stale"]
+        last = {nid: (3, 100)}
+        for a in attacks:
+            code, body = gateway_verify(a.topic, a.payload, keys, last, now_ms=NOW, clock="wall")
+            assert code == a.expected and body is None, f"{a.name}: {code}"
+        assert last == {nid: (3, 100)}
+        # 같은 봉투를 서명만 바꾸면 auth_fail (키 없는 공격자는 future까지 가지 못한다)
+        bogus = clock_skew_attacks(nid, b"\x00" * 32, NOW)[0]
+        assert gateway_verify(bogus.topic, bogus.payload, keys, {}, now_ms=NOW, clock="wall")[0] == "auth_fail"
+
+
+def test_cli_clock_skew_needs_keys_file():
+    from network.attacks.__main__ import main
+    with pytest.raises(SystemExit):
+        main(["--dry-run", "--clock-skew"])
+
+
+def test_cli_dry_run_clock_skew(tmp_path, capsys):
+    from emulator.keys import keygen_lines
+    from network.attacks.__main__ import main
+    kf = tmp_path / "k.env"
+    kf.write_text("\n".join(keygen_lines(NODES)), encoding="utf-8")
+    assert main(["--dry-run", "--clock-skew", "--keys-file", str(kf)]) == 0
+    out = capsys.readouterr().out
+    assert out.count("future_ts") == 2 and "past_stale" in out
 
 
 # ---------------------------------------------------------------- 안전장치
