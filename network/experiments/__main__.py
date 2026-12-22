@@ -74,6 +74,9 @@ async def run(args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["expc"]:
+        from .expc import main as expc_main
+        return expc_main(argv[1:])
     if argv[:1] == ["loss"]:
         from .loss import main as loss_main
         return loss_main(argv[1:])
