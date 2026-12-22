@@ -62,9 +62,9 @@
         "enable": true,
         "hide": false,
         "iconColor": "#F2495C",
-        "name": "위변조 경보 (det/alarm)",
+        "name": "경보 이벤트 (det/alarm)",
         "target": {
-          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, text: \"[\" + string(v: r.v_event) + \"] \" + string(v: r.v_module) + \" (원인: \" + string(v: r.v_sensors) + \")\", tags: string(v: r.v_event) }))"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"alarm\" and r.id == \"${site}/${fridge}/det\")\n  |> filter(fn: (r) => r._field == \"v_event\" or r._field == \"v_module\" or r._field == \"v_sensors\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> timeShift(duration: -1m)\n  |> map(fn: (r) => ({ _time: r._time, text: \"[\" + string(v: r.v_event) + \"] \" + (if r.v_module == \"env_lost\" then \"온도 채널 두절 경보\" else if r.v_module == \"power_lost\" then \"전력 채널 두절 경보\" else \"위변조 경보\") + \" (\" + string(v: r.v_module) + \", 원인: \" + string(v: r.v_sensors) + \")\", tags: string(v: r.v_event) }))"
         }
       }
     ]
@@ -214,11 +214,11 @@
       "targets": [
         {
           "refId": "T_rep",
-          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_rep\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: date.add(d: 3m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and (r._field == \"v_T_rep\" or r._field == \"v_bin_ts\"))\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.v_T_rep and exists r.v_bin_ts)\n  |> map(fn: (r) => ({ _time: time(v: int(v: r.v_bin_ts) * 1000000), _value: r.v_T_rep }))\n  |> filter(fn: (r) => r._time >= v.timeRangeStart and r._time <= v.timeRangeStop)\n  |> sort(columns: [\"_time\"])"
         },
         {
           "refId": "T_est",
-          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: date.add(d: 1m, to: v.timeRangeStart), stop: date.add(d: 1m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and r._field == \"v_T_est\")\n  |> timeShift(duration: -1m)\n  |> keep(columns: [\"_time\", \"_value\"])"
+          "query": "import \"date\"\nfrom(bucket: \"tele\")\n  |> range(start: v.timeRangeStart, stop: date.add(d: 3m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"est\" and r.id == \"${site}/${fridge}/det\" and (r._field == \"v_T_est\" or r._field == \"v_bin_ts\"))\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.v_T_est and exists r.v_bin_ts)\n  |> map(fn: (r) => ({ _time: time(v: int(v: r.v_bin_ts) * 1000000), _value: r.v_T_est }))\n  |> filter(fn: (r) => r._time >= v.timeRangeStart and r._time <= v.timeRangeStop)\n  |> sort(columns: [\"_time\"])"
         }
       ],
       "fieldConfig": {
@@ -384,7 +384,24 @@
         "overrides": [
           { "matcher": { "id": "byName", "options": "_time" }, "properties": [{ "id": "displayName", "value": "구간 시각" }] },
           { "matcher": { "id": "byName", "options": "v_event" }, "properties": [{ "id": "displayName", "value": "이벤트" }] },
-          { "matcher": { "id": "byName", "options": "v_module" }, "properties": [{ "id": "displayName", "value": "모듈" }] },
+          {
+            "matcher": { "id": "byName", "options": "v_module" },
+            "properties": [
+              { "id": "displayName", "value": "모듈" },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "power_lost": { "text": "전력 채널 두절 경보 (power_lost)", "color": "orange" },
+                      "env_lost": { "text": "온도 채널 두절 경보 (env_lost)", "color": "orange" }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
           { "matcher": { "id": "byName", "options": "v_sensors" }, "properties": [{ "id": "displayName", "value": "원인 센서" }] },
           { "matcher": { "id": "byName", "options": "v_onset_ts" }, "properties": [{ "id": "displayName", "value": "추정 시작(ms)" }] },
           { "matcher": { "id": "byName", "options": "v_T_rep" }, "properties": [{ "id": "displayName", "value": "보고 온도(°C)" }, { "id": "decimals", "value": 2 }] },
