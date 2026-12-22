@@ -109,13 +109,14 @@ def test_burst_loss_does_not_raise_alarms(art, normal):
 
 
 def test_long_power_outage_does_not_build_up_score(art, normal):
-    """전력이 90분씩 끊겨도, 가능한 범위를 살짝 벗어난 분만 쌓여 경보가 나지는 않는다."""
+    """전력이 3시간씩 끊겨도, 가능한 범위를 살짝 벗어난 분만 쌓여 virtual 경보가 나지는 않는다.
+    고치기 전에는 같은 자료에서 임계값을 넘었다."""
     df = normal[0].iloc[:1440]
-    out = (np.arange(len(df)) % 360) >= 270
+    out = (np.arange(len(df)) % 360) >= 180
     eng = StreamingDetector(art)
-    res = [eng.process(i * 60_000, r.T_rep, r.P_rep, np.nan if out[i] else r.W, np.nan if out[i] else r.Ta)
-           for i, r in enumerate(df.itertuples())]
-    assert [e["module"] for r in res for e in r.events if e["event"] == "start"] == []
+    top = max(eng.process(i * 60_000, r.T_rep, r.P_rep, np.nan if out[i] else r.W, np.nan if out[i] else r.Ta)
+              .scores["virtual"] for i, r in enumerate(df.itertuples()))
+    assert top < art["thr"]["virtual"]
 
 
 def test_estimate_survives_missing_pressure_during_alarm(art):
