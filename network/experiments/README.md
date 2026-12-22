@@ -7,7 +7,10 @@ Python 3.12 이상과 `network/experiments/requirements.txt`, Mosquitto 2, OpenS
 절대 경로를 지정한다. 1883과 8883이 모두 비어 있어야 한다. 전용 네트워크 공간을 권장한다.
 
 ```sh
-python -m network.experiments expc --seed 2026 --output network/experiments/results/expc-20261222
+python -m pip install -r network/experiments/requirements.txt
+for seed in 2026 2027 2028; do
+  python -m network.experiments expc --seed "$seed" --output "network/experiments/results/expc-m1-$seed" || break
+done
 python -m pytest network/experiments/tests/test_expc.py -q
 BFT_EXPC_LIVE=1 python -m pytest network/experiments/tests/test_expc.py -q
 ```
@@ -24,7 +27,7 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
 | C-04 | hmac_tls | 8883 | 서명 봉투 |
 
 - 회차마다 시드로 모드 순서를 섞는다. 같은 가상 냉장고의 전력·환경 표본을 번갈아 보내며
-  각 지속 연결에서 워밍업 50건을 제외하고 1,000건씩 5회 측정한다. QoS 1로 한 건씩 보내고
+  각 지속 연결에서 워밍업 50건을 제외하고 1,000건씩 30회 측정한다(모드별 30,000건). QoS 1로 한 건씩 보내고
   PUBACK과 구독자 수신을 모두 확인한 후 다음 건을 보낸다. 실제 10초 간격을 기다리지 않는다.
 - `overhead_metrics.csv`의 `e2e_latency_ms`는 발행자의 본문 인코딩 직전부터 구독자의 디코딩
   완료까지 같은 PC의 단조 시계로 잰다. 서명 모드에는 봉투 생성과 검증을 포함한다. 에뮬레이터
@@ -33,8 +36,20 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
 - C-05는 모드별로 새 발행자 연결을 50회 수립한다. `connect_ms`는 TCP 연결 시작부터
   TLS 사용 시 핸드셰이크를 거쳐 MQTT CONNACK까지다. 인증서 로딩은 제외한다.
   지속 연결에서는 회차 첫 행에만 연결 시간을 기록한다. C-05에서는 메시지를 발행하지 않는다.
-- `summary.csv`는 모드·연결 방식별 평균 페이로드와 지연·연결 시간의 p50·p95·p99를 담는다.
-  순위는 올림으로 정한다. 재연결 50회의 p99는 해당 모드의 최댓값이다.
+- `summary.csv`는 모드·연결 방식별 평균 페이로드와 지연·연결 시간의 중앙값(p50), p95, p99,
+  최댓값(`_max`)과 유효 건수(`_n`)를 담는다. p95·p99는 순위를 올림한다. 순위가 마지막 한 건이 되는
+  p95는 20건 미만, p99는 100건 미만에서 비운다. 지속 연결 수립 30회와 재연결 50회는 p99가 비고,
+  각 모드의 지속 연결 메시지 30,000건은 두 백분위수를 모두 기록한다.
+- `trial_summary.csv`는 회차·모드별 페이로드와 지연 중앙값, 연결 시간, 실행 순서를 남긴다.
+  `paired_summary.csv`는 네 모드의 여섯 쌍에서 같은 회차의 중앙값 차이(`sec_mode − baseline`, ms)를
+  먼저 구한 뒤 그 차이들의 중앙값과 95% 구간을 기록한다. 지속 연결은 지연과 연결 시간, 재연결은
+  연결 시간을 비교한다. 시드별로 유효한 회차 쌍을 복원추출해 10,000번 중앙값을 구하고
+  2.5·97.5백분위수를 쓴다. 2쌍 미만이면 구간은 비운다. 서로 다른 실행의 시드는 합치지 않는다.
+- `summary.csv`에 CPU 이름, 실행 아키텍처, 측정 시간으로 가중한 평균 CPU 사용률을 기록한다.
+  `cpu.csv`는 첫 연결부터 마지막 연결 종료까지 약 1초마다 시스템 전체 사용률(%), 구간 길이(초),
+  UTC 종료 시각을 기록한다. 마지막 짧은 구간도 포함한다. 인증서 생성과 통계 계산은 제외한다.
+  M1에서는 macOS 네이티브 Python으로 실행하고 `architecture`가 `arm64`인지 확인한다.
+  Docker 안에서 실행하면 CPU 정보와 부하가 가상 머신 기준일 수 있다.
 
 ## 손실률별 탐지·복원 실험
 
@@ -49,17 +64,22 @@ python -m network.experiments loss --trials 1 --kinds offset --output network/ex
 ### B-09 순수 메시지 드롭
 
 아래 예는 보간 표본에서 독립 손실과 12틱 연속 손실을 비교한다.
-5개 손실률 × 2개 채널 조건 × 2개 손실 방식 × 4개 시나리오 × 30회로 2,400행을 만든다.
+5개 손실률 × 2개 채널 조건 × 2개 손실 방식 × 5개 시나리오(정상 대조 포함) × 30회로 3,000행을 만든다.
 0%에서는 같은 기준 에피소드를 반복 표기하므로 채널·손실 방식별 행을 독립 표본으로 합치지 않는다.
-모델을 생략하면 실행마다 fr01용 모델을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
+모델을 생략하면 실행마다 fr01용 간이 모델(`--quick`)을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
 직접 만든 신뢰할 수 있는 joblib 파일만 지정한다. 모든 실행에서 새 출력 폴더를 지정한다.
+
+`loss`와 YAML `scenario` 모두 결과 폴더의 `models.csv`에 냉장고별 모델 파일의 SHA-256 지문과
+실행 중 자동 학습 여부(`generated`)를 남긴다. `model_kind`는 파일의 보정 메타데이터에 따라
+시뮬레이션 간이 학습은 `quick`, 정식 학습은 `full`, CSV 학습은 `csv`, 확인할 수 없으면 `unknown`이다.
+정식 학습을 하려면 다음 예시의 보정 명령에서 `--quick`을 뺀다.
 
 ```sh
 python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
 python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --intra interp --noise 1 --burst-ticks 1 12 --targets env_only both --jobs 4 --output network/experiments/results/b09-interp
 ```
 
-7종 전체와 더 긴 연속 손실을 비교하려면 위에서 만든 모델로 다음 명령을 실행한다.
+정상 대조 없이 공격 7종 전체와 더 긴 연속 손실을 비교하려면 위에서 만든 모델로 다음 명령을 실행한다.
 독립 손실과 12·30·90·180틱(2·5·15·30분) 연속 손실, 두 채널 조건, 손실률 5개,
 종류별 30개 시드로 에피소드 10,500행과 종류별 요약 350행을 만든다.
 
@@ -69,8 +89,8 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
 
 - `--rates 0 1 5 10 20`이 기본값이다. [기존 YAML](../impair/scenarios/)에서 설정을 읽는다.
   `--targets env_only`는 환경 채널만, `both`는 환경과 전력 채널 모두에 드롭을 적용한다. 기본값은 `env_only`다.
-- `--kinds offset multi defrost_replay compoff_replay`가 기본이다.
-  `none`(정상 대조), `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
+- `--kinds offset multi defrost_replay compoff_replay none`이 기본이다. `none`은 정상 대조군이다.
+  `--kinds`를 지정하면 나열한 종류만 실행한다. `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
   가상 냉장고의 전날 기록을 먼저 생성하고 정상 240분과 시나리오 90분을 평가한다.
   `spike`는 90분 동안 변조가 한 번도 발생하지 않아도 탐지 평가에서는 한 에피소드로 센다.
   위 시드 중 2037·2044·2051이 이에 해당한다. 지연은 평가 구간 시작부터 재므로 첫 변조까지의 대기도 포함한다.

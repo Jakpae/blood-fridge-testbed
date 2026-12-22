@@ -1,3 +1,4 @@
 -r ../requirements.txt
 -r ../../detection/requirements.txt
 PyYAML>=6.0.2,<7
+psutil>=6,<8

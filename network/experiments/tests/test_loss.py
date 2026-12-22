@@ -1,12 +1,15 @@
 """EXP-B의 대응 표본, 집계 분모, 신선도와 실시간 실행 경계를 검사한다."""
 import asyncio
 import csv
+import hashlib
 import os
 import secrets
 import shutil
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -14,6 +17,39 @@ import pytest
 from emulator.envelope import seal
 from network.experiments import live_loss, loss, runtime
 from network.experiments.__main__ import main
+
+
+def fake_model(path, /, **meta):
+    art = dict.fromkeys(("power", "thermal", "virtual", "scale", "thr"))
+    joblib.dump(dict(art, _meta=meta), path)
+    return path
+
+
+@pytest.mark.parametrize("meta,kind", [({}, "unknown"), ({"source": "sim"}, "unknown"),
+                                         ({"source": "csv", "path": "private"}, "csv")])
+def test_model_kind_without_quick_flag(tmp_path, meta, kind):
+    record = loss.model_record("fr01", fake_model(tmp_path / "model.joblib", **meta), False)
+    assert record["model_kind"] == kind
+    assert "private" not in str(record)
+
+
+def test_default_control_and_generated_model(tmp_path, monkeypatch):
+    from detection import __main__ as detection
+
+    def calibrate(args):
+        assert "--quick" in args
+        fake_model(Path(args[-1]), source="sim", quick=True)
+
+    kinds = []
+    monkeypatch.setattr(detection, "main", calibrate)
+    monkeypatch.setattr(loss, "replay_trial", lambda tasks: kinds.extend(t[1] for t in tasks) or [])
+    out = tmp_path / "default"
+    main(["loss", "--trials", "1", "--output", str(out)])
+    assert kinds == [*loss.CORE, "none"]
+    with (out / "models.csv").open(encoding="utf8") as stream:
+        record, = csv.DictReader(stream)
+    assert record["model_kind"] == "quick" and record["generated"] == "True"
+    assert len(record["sha256"]) == 64
 
 
 def test_paired_masks_and_yaml():
@@ -48,7 +84,7 @@ def test_single_edge_profile(tmp_path, monkeypatch, delay, jitter):
 
     monkeypatch.setattr(live_loss, "live_group", capture)
     assert main(["loss", "--mode", "edge", "--edge-delay-ms", str(delay), "--trials", "1",
-                 "--artifact", "unused", "--kinds", "offset", "--output", str(tmp_path / "edge")]) == 0
+                 "--artifact", str(fake_model(tmp_path / "unused.joblib")), "--kinds", "offset", "--output", str(tmp_path / "edge")]) == 0
     case, = seen
     assert (case.profile.delay_ms, case.profile.jitter_ms) == (delay, jitter)
 
@@ -474,7 +510,7 @@ def test_random_start_matches_control_history():
 
 def test_seeded_start_and_per_fridge_csv(tmp_path, monkeypatch):
     for number in (1, 2):
-        (tmp_path / f"fr{number:02}.joblib").touch()
+        fake_model(tmp_path / f"fr{number:02}.joblib", source="sim", quick=number == 2)
     out = tmp_path / "out"
     monkeypatch.setattr(live_loss, "preflight", lambda args: None)
 
@@ -498,6 +534,11 @@ def test_seeded_start_and_per_fridge_csv(tmp_path, monkeypatch):
         with (out / name).open(encoding="utf8") as file:
             return list(csv.DictReader(file))
 
+    records = read("models.csv")
+    assert [r["model_kind"] for r in records] == ["full", "quick"]
+    for r in records:
+        assert r["generated"] == "False"
+        assert r["sha256"] == hashlib.sha256((tmp_path / (r["fridge_id"] + ".joblib")).read_bytes()).hexdigest()
     rows = read("impairment_episodes.csv")
     assert len(rows) == 8 and "_ages" not in rows[0]
     starts = {r["seed"]: r["window_start_sim_min"] for r in rows}
