@@ -18,7 +18,7 @@ from threadpoolctl import threadpool_limits
 
 from detection.binning import MinuteBinner
 from detection.calibrate import load_artifact
-from detection.engine import PowerWatch, StreamingDetector
+from detection.engine import ENV_LOST_MIN, POWER_LOST_MIN, ChannelWatch, StreamingDetector
 from detection.evaluate import evaluate
 from emulator._simlib import ATTACKS, DAY, FRIDGES
 from emulator.runner import INTRA_MODES, TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
@@ -158,8 +158,11 @@ def replay_input(values, usable):
     return pd.DataFrame([row for _, row in rows], dtype=float)
 
 
-def score(artifact, data, frame, start, prefixes=None):
+def score(artifact, data, frame, start, prefixes=None, *, closed_at=None):
     """detection replay와 같은 엔진에 연속된 분을 넣고 경보 이벤트까지 평가한다."""
+    def alarm_time(i):
+        return closed_at[i] if closed_at is not None else start + (i + 1) * MINUTE
+
     engine = StreamingDetector(artifact)
     gt = data[["T_true", "attack"]].copy()
     gt["ts"] = start + np.arange(len(gt)) * MINUTE
@@ -180,17 +183,17 @@ def score(artifact, data, frame, start, prefixes=None):
         if res is None:
             continue
         estimates.append((ts, res.T_rep, res.T_est, res.alarm))
-        alarms.extend(dict(event, ts=ts + MINUTE) for event in res.events)
+        alarms.extend(dict(event, ts=alarm_time(i)) for event in res.events)
     if not estimates:
         raise ValueError("전력 입력이 없어 평가할 수 없습니다")
     est = pd.DataFrame(estimates, columns=["bin_ts", "T_rep", "T_est", "alarm"])
-    # 탐지 서비스처럼 엔진이 추정값을 내기 전부터 전력 두절을 감시한다.
-    watch = PowerWatch()
-    for i, watts in enumerate(frame.W):
-        ts = start + i * MINUTE
-        event = watch.step(ts, pd.notna(watts))
-        if event:
-            alarms.append(dict(watch.event(event), ts=ts + MINUTE))
+    # 탐지 서비스처럼 첫 추정 전부터 두 채널을 독립적으로 감시한다.
+    for watch, values in ((ChannelWatch(POWER_LOST_MIN, "power_lost"), frame.W),
+                          (ChannelWatch(ENV_LOST_MIN, "env_lost"), frame["T"])):
+        for i, value in enumerate(values):
+            event = watch.step(start + i * MINUTE, pd.notna(value))
+            if event:
+                alarms.append(dict(watch.event(event), ts=alarm_time(i)))
     window = None
     if gt["attack"].isna().all():
         window = (start + WARMUP * MINUTE, start + len(gt) * MINUTE)
@@ -202,6 +205,7 @@ def score(artifact, data, frame, start, prefixes=None):
                 false_alarms=summary["false_alarms"], aftermath_alarms=summary["aftermath_alarms"],
                 false_alarms_per_day=summary["false_alarms_per_day"],
                 minutes_evaluated=summary["minutes_evaluated"],
+                env_lost_alarms=summary["env_lost_alarms"],
                 power_lost_alarms=summary["power_lost_alarms"],
                 control_alarms=summary["control_alarms"], control_detected=summary["control_detected"],
                 **{k: episode.get(k) for k in EPISODE_FIELDS})
@@ -314,7 +318,7 @@ def summarize(rows, *, by_kind=False):
             fn = statistics.mean if field.endswith("ratio") else statistics.median
             out[field] = fn(values) if values else None
             out[field + "_n"] = len(values)
-        for field in ("alarm_before", "control_detected", "power_lost_alarms", "control_alarms"):
+        for field in ("alarm_before", "control_detected", "power_lost_alarms", "env_lost_alarms", "control_alarms"):
             values = [r[field] for r in group if r.get(field) is not None]
             out[field] = sum(values) if values else None
             out[field + "_n"] = len(values)

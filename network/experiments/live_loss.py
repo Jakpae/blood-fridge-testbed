@@ -16,7 +16,7 @@ import paho.mqtt.client as mqtt
 import pandas as pd
 from threadpoolctl import threadpool_limits
 
-from detection.binning import MinuteBinner
+from detection.binning import GRACE_MS, MinuteBinner
 from emulator.runner import TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
 from emulator.state import BootCounter
 from gateway.collector.integrity import verify
@@ -142,12 +142,20 @@ def transmit(case, data, seed):
     return start, keys, arrivals
 
 
-def aggregate(start, minutes, keys, arrivals, *, samples=None):
+def aggregate(start, minutes, keys, arrivals, *, samples=None, closed_at=None):
     """같은 수신 기록에서 실시간 입력과 저장 후 재집계 입력을 만든다."""
-    online, stored = MinuteBinner(), MinuteBinner()
+    online, stored = MinuteBinner(GRACE_MS), MinuteBinner()
     online.next_min = stored.next_min = start // MINUTE
     stop = start + minutes * MINUTE
     bins, last, codes, received = [], {}, Counter(), Counter()
+
+    def close_online(now):
+        # 수신이 끊겨도 분마다 독립된 기한에 마감한다. 다음 수신 시각까지 미루지 않는다.
+        for ts, values in online.close(min(now, stop + GRACE_MS)):
+            bins.append((ts, values))
+            if closed_at is not None:
+                closed_at.append(min(now, ts + MINUTE + GRACE_MS))
+
     if samples is None:
         samples = {}
     samples.update(env=array("q"), pwr=array("q"))
@@ -163,10 +171,11 @@ def aggregate(start, minutes, keys, arrivals, *, samples=None):
         last[body["id"]] = (body["boot"], body["seq"])
         received[role] += 1
         stored.add(role, body["ts"], body["v"])
-        if code == "ok":
-            bins.extend(online.close(min(now, stop + online.grace_ms)))
-            online.add(role, body["ts"], body["v"])
-    bins.extend(online.close(stop + online.grace_ms))
+        # 마감 시각과 같은 표본은 넣기 전에 닫고, 두 노드가 완성되면 즉시 닫는다.
+        close_online(now)
+        online.add(role, body["ts"], body["v"])
+        close_online(now)
+    close_online(stop + GRACE_MS)
     total = codes.total()
     stats = {
         **sample_ages([samples]),
@@ -184,13 +193,14 @@ def live_group(task):
     data = trajectory(kind, seed, profiles[0].window_start(seed), profiles[0].fridge_index)
     for case in profiles:
         start, keys, arrivals = transmit(case, data, seed)
-        samples = {}
-        stats, views = aggregate(start, len(data), keys, arrivals, samples=samples)
+        samples, closed_at = {}, []
+        stats, views = aggregate(start, len(data), keys, arrivals, samples=samples, closed_at=closed_at)
         rows = []
         for view, bins in views.items():
             frame = pd.DataFrame([v for _, v in bins], dtype=float)
             with threadpool_limits(limits=1):
-                metrics = score(model(path), data, frame, start)
+                metrics = score(model(path), data, frame, start,
+                                closed_at=closed_at if view == "online" else None)
             rows.append(dict(**label(case, kind, seed, trial), mode="qos1", clock="wall", view=view,
                              **stats, _ages=samples, env_missing_min=int(frame["T"].isna().sum()),
                              pwr_missing_min=int(frame.W.isna().sum()), **metrics))
