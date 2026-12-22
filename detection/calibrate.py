@@ -3,7 +3,7 @@
 두 가지 입력을 지원한다.
 1) --sim: simulation 물리 모델로 정상 운전 데이터를 만들어 학습한다 (에뮬레이터와 짝을 맞출 때).
    - --quick: 학습 4일, 검증 2일×4, 보정 2일×2 (약 20초)
-   - 기본: step1_generate.py와 같은 분량 (학습 10일, 검증 2일×15, 보정 2일×10, 약 2~3분)
+   - 기본: step1_generate.py와 같은 분량 (학습 10일, 검증 2일×15, 보정 2일×10, 약 30초)
 2) --csv: 실측 정상 운전 데이터 (1분 간격, `python -m detection export` 출력). 열: T, W, Ta와 P(bar) 또는 Te(°C).
    결측은 비워 둔다 (10분 이하는 보간). 앞 40%를 학습에 쓰고, 나머지를 1일 단위로 잘라
    검증과 보정에 2:1로 나눈다 (겹치지 않게). 최소 4일이 필요하다.
@@ -24,7 +24,7 @@ from .plant_models import PlantThermal, PlantVirtual
 
 DAY = sim_config.DAY
 THR_MARGIN = sim_config.THR_MARGIN
-ALARM_YEARS = 1.0     # 모듈 하나가 정상 운전에서 이 햇수에 한 번쯤 넘는 수준으로 임계값을 정한다
+ALARM_YEARS = 1.0     # 모듈 하나마다 정상 운전에서 이 햇수에 한 번쯤 넘는 수준 (모듈이 8개면 합쳐서 한 해 8번쯤)
 MIN_BLOCKS = 4        # 정상 구간이 이보다 적으면 분포를 맞추지 않고 최댓값만 쓴다
 # 누적(CUSUM) 점수의 최소 임계값. 정상 자료의 점수가 모두 0에 가까우면 임계값도 0이 되어 작은 흔들림에 경보가 난다
 THR_FLOOR = {"thermal": 2.0, "thermal_P": 2.0, "cusum_T": 3.0, "virtual": 3.0, "switch": 3.0, "switch_P": 3.0}

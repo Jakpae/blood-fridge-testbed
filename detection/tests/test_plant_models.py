@@ -119,6 +119,38 @@ def test_long_power_outage_does_not_build_up_score(art, normal):
     assert top < art["thr"]["virtual"]
 
 
+def test_power_missing_in_current_minute_is_unknown_state(art, normal):
+    """새 열모델은 지금 분의 상태도 쓴다. 지금 분의 전력만 빠져도 직전 상태로 단정하지 않는다."""
+    df, (u, _, _) = normal
+    on = [i for i in np.flatnonzero(np.diff(u) == 1) + 1 if i > 60][0]
+    eng = StreamingDetector(art)
+    for i, r in enumerate(df.iloc[:on].itertuples()):
+        eng.process(i * 60_000, r.T_rep, r.P_rep, r.W, r.Ta)
+    known = StreamingDetector(art)
+    known.load_state(eng.state_dict())
+    r = df.iloc[on]
+    a = known.process(on * 60_000, r.T_rep, r.P_rep, r.W, r.Ta).signals["thermal"]
+    b = eng.process(on * 60_000, r.T_rep, r.P_rep, np.nan, np.nan).signals["thermal"]
+    assert np.isfinite(a) and np.isnan(b)       # 켜졌을 수도, 아닐 수도 있으므로 판단을 미룬다
+
+
+def test_short_power_block_does_not_lower_score(art):
+    """상태가 바뀌는 순간만 4분 막아 power_lost를 피하면서 virtual 점수를 깎을 수는 없다."""
+    df = episode("drift").iloc[:300].reset_index(drop=True)
+    _, _, since = sim_models.state_features(art["power"].predict(df["W"]))
+    change = [i for i in np.flatnonzero(since == 0) if i > 60][0]
+    eng = StreamingDetector(art)
+    score = []
+    for i, r in enumerate(df.iloc[:change + 2].itertuples()):
+        gone = i >= change - 2
+        if i == change - 2:
+            eng.cusum["virtual"] = (0.0, 20.0)
+        res = eng.process(i * 60_000, r.T_rep, r.P_rep, np.nan if gone else r.W, np.nan if gone else r.Ta)
+        score.append(res.scores["virtual"])
+    held = [np.isnan(s) for s in list(eng.sig_hist["virtual"])[-4:]]
+    assert any(held) and score[-1] >= 20.0 - (4 - sum(held)) * 1.0 - 1e-9
+
+
 def test_estimate_survives_missing_pressure_during_alarm(art):
     """경보 중에 온도·압력이 빠져도 복원 온도는 열모델로 이어진다."""
     df = episode("offset")

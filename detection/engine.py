@@ -15,7 +15,7 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
 3. 예열: 처음 WINDOW_H(30)분은 점수만 계산하고 경보는 내지 않는다 (배치 임계값·평가와 같은 기준).
    재시작할 때는 state_dict()로 저장한 상태를 load_state()로 되살려 예열을 건너뛴다 (service.py).
 4. 결측 입력: T, P가 빠지면 NaN으로 둔다 (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
-   W, Ta가 빠진 분은 복원과 가상 센서에는 직전 값을 이어 쓰지만, 전력을 증거로 쓰는 검사에서는
+   W, Ta가 빠진 분은 복원에는 직전 값을 이어 쓰지만, 전력을 증거로 쓰는 검사에서는
    그 분의 운전 상태를 '모름'으로 둔다. 직전 상태를 사실로 보면 두절 중의 냉각 가동을 놓쳐 오경보가 난다.
    - thermal: 두절 내내 냉각한 경우와 내내 정지한 경우의 예측 사이를 가능한 범위로 본다. 범위 안이면 판단을 보류하고
      (NaN, CUSUM 유지) 벗어나면 벗어난 만큼만 잔차로 쓴다. 검사를 끄지 않으므로 전력 메시지를 드문드문 막는 것으로는
@@ -236,7 +236,7 @@ class StreamingDetector:
         return {k: np.asarray(v, float) for k, v in self.cols.items()}
 
     def _step(self) -> MinuteResult:
-        art, th = self.art, self.th
+        art = self.art
         a = self._arrays()
         T, P, W, Ta = a["T"], a["P"], a["W"], a["Ta"]
         n = len(T)
@@ -257,7 +257,7 @@ class StreamingDetector:
         if self.ambient and (miss[max(0, t - H):].any() or np.isnan(P[max(0, t - self.context):]).any()):
             sig["virtual"] = T[t] - self._virtual_range(T, P, Ta, state, miss, t)
         sig["virtual_pt"] = sig["virtual"]
-        if miss[max(0, t - H):t].any():
+        if miss[max(0, t - H):t + self.two_minutes].any():      # 새 열모델은 지금 분의 상태도 쓴다
             T_sim, Tv_sim = self._open_loop_range(T, Tv, Ta, state, miss, t)
         else:
             T_sim, Tv_sim = self._open_loop_last(T, Tv, Ta, u, d, since, t)
@@ -315,9 +315,10 @@ class StreamingDetector:
 
     def _virtual_range(self, T, P, Ta, state, miss, t):
         """최근에 압력이나 전력이 빠졌을 때의 가상 온도. 빠진 동안 가능했던 압력 경로와 운전 상태로 모두 추정해,
-        보고 온도에 가장 가까운 값을 돌려준다. 보고 온도가 범위 안이면 어긋남은 0이고 누적 점수는 줄어든다.
-        (점수를 그대로 두면, 두절이 긴 동안 범위를 살짝 벗어난 분만 쌓여 정상인데도 경보가 난다.)
-        압력으로 추정할 수 없는 분은 NaN이다."""
+        보고 온도가 그 범위를 벗어나면 가까운 쪽 경계를 돌려준다. 압력으로 추정할 수 없는 분은 NaN이다.
+        범위 안이면 판단을 미룬다(NaN, 누적 점수 유지). 짧게 막아 점수를 깎는 공격을 막기 위해서다.
+        전력이 HIDDEN_CYCLE_MIN분 이상 이어서 끊겼을 때만 어긋남을 0으로 보아 점수를 줄인다. 그대로 두면 두절이 긴 동안
+        범위를 살짝 벗어난 분만 쌓여 정상인데도 경보가 난다. 이만큼 끊기면 power_lost가 따로 울린다."""
         k0 = max(0, t - self.context - HIDDEN_CYCLE_MIN)
         states = possible_states(state, miss) if miss[max(0, t - H):].any() else (state,)
         paths = possible_pressures(P[k0:], [s[k0:] for s in states], self.context, HIDDEN_CYCLE_MIN)
@@ -325,7 +326,9 @@ class StreamingDetector:
             return np.nan
         est = [self._virtual_temp(p, Ta[k0:], *(x[k0:] for x in f), last=1)[-1]
                for f in map(sim_models.state_features, states) for p in paths]
-        return float(np.clip(T[t], min(est), max(est)))
+        if miss[max(0, t - HIDDEN_CYCLE_MIN + 1):].all():
+            return float(np.clip(T[t], min(est), max(est)))
+        return _outside(T[t], min(est), max(est))
 
     def _advance(self, T, Ta, feats, i):
         """열모델로 i분 → i+1분을 굴린다. feats는 T의 줄마다 쓸 (u, d, since) 배열이다."""
