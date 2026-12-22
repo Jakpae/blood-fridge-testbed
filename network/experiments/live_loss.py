@@ -85,6 +85,16 @@ def links(folder):
         yield
 
 
+def stop_loop(conn):
+    """loop_stop()과 같다. paho 2.1은 스레드가 있는지 확인한 뒤 join()하기 전에 스레드가 끝나면 AttributeError를 낸다.
+    이미 끝난 것이므로 넘어간다. 그대로 두면 다 받은 회차의 기록까지 잃는다 (#8)."""
+    try:
+        conn.loop_stop()
+    except AttributeError:
+        if conn._thread is not None:
+            raise
+
+
 def client(stack, host, arrivals=None, *, port=1883, fridge_id="fr01"):
     conn = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     ready = Event()
@@ -106,7 +116,7 @@ def client(stack, host, arrivals=None, *, port=1883, fridge_id="fr01"):
         conn.on_message = lambda c, u, m: arrivals.append((time.time_ns() // 1_000_000, m.topic, m.payload))
     conn.connect(host, port, keepalive=180)
     conn.loop_start()
-    stack.callback(conn.loop_stop)
+    stack.callback(stop_loop, conn)
     stack.callback(conn.disconnect)
     if not ready.wait(10):
         raise TimeoutError("실험용 MQTT 접속 또는 구독 실패")
