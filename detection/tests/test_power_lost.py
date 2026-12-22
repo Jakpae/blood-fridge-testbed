@@ -96,6 +96,10 @@ def test_watch_state_roundtrip_and_old_state():
     old = PowerWatch()
     old.load_state({"limit": 5, "run": 7, "onset_ts": 0, "active": True})   # #136 이전에 저장한 상태
     assert [old.step(i * MIN, True) for i in range(7, 12)] == [None] * 4 + ["end"]
+    v15 = PowerWatch()      # v1.5에서 저장: 0~9분이 빠지고 4분째 들어오는 중. v1.5라면 다음 분에 끝났다
+    v15.load_state({"limit": 5, "run": 0, "onset_ts": 0, "active": True, "ok_run": 4,
+                    "recent": [i * MIN for i in range(10)] + [None] * 4})
+    assert [i for i in range(14, 60) if v15.step(i * MIN, True) == "end"] == [10 + 25 - 1]   # 돌아온 지 25분째
 
 
 def test_longer_limit_is_not_overtaken_by_window_rule():
