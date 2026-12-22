@@ -437,8 +437,9 @@ def test_score_miss_power_outage_and_matched_control(monkeypatch):
         def process(self, ts, *args):
             i = (ts - start) // loss.MINUTE
             events = [{"event": "start", "module": "test", "onset_ts": ts}] if i in self.events else []
-            return SimpleNamespace(T_rep=None if i == loss.WARMUP else 6., T_est=5.,
-                                   alarm=i == loss.WARMUP - 1, events=events)
+            # 실제 엔진처럼 start 이벤트가 난 분에 alarm이 켜진다. 이벤트가 없으면 공격 전부터 켜진 경보를 흉내 낸다.
+            alarm = i in self.events if self.events else i == loss.WARMUP - 1
+            return SimpleNamespace(T_rep=None if i == loss.WARMUP else 6., T_est=5., alarm=alarm, events=events)
 
     monkeypatch.setattr(loss, "StreamingDetector", Detector)
     data = pd.DataFrame({"T_true": 4., "attack": [None] * loss.WARMUP + ["offset"] * loss.DURATION})
@@ -453,7 +454,10 @@ def test_score_miss_power_outage_and_matched_control(monkeypatch):
     assert missed["MAE_restored_all"] == 1 and missed["restored_min"] == loss.DURATION
     closes = [start + (i + 1) * loss.MINUTE + 90_000 for i in range(n)]
     assert loss.score([loss.WARMUP], data, frame, start)["delay_min"] == 0
-    assert loss.score([loss.WARMUP], data, frame, start, closed_at=closes)["delay_min"] == 1
+    # 90초를 기다린 경보도 원인이 된 분으로 센다. 공격 직전 분의 오경보는 탐지가 되지 않는다 (#170).
+    assert loss.score([loss.WARMUP], data, frame, start, closed_at=closes)["delay_min"] == 0
+    before = loss.score([loss.WARMUP - 1], data, frame, start, closed_at=closes)
+    assert not before["detected"] and before["false_alarms"] == 1
     data["attack"] = None
     control = loss.score([loss.WARMUP - 1, loss.WARMUP, n - 1], data, frame, start)
     assert control["control_alarms"] == 2 and control["control_detected"]
