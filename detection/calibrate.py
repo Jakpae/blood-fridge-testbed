@@ -1,9 +1,9 @@
-"""학습(보정) 아티팩트 만들기. simulation/step2_train.py의 train_one()을 그대로 쓴다.
+"""학습(보정) 아티팩트 만들기. simulation/step2_train.py의 train_one()을 옮기고 모델과 임계값 규칙을 고쳤다 (#173).
 
 두 가지 입력을 지원한다.
 1) --sim: simulation 물리 모델로 정상 운전 데이터를 만들어 학습한다 (에뮬레이터와 짝을 맞출 때).
    - --quick: 학습 4일, 검증 2일×4, 보정 2일×2 (약 20초)
-   - 기본: step1_generate.py와 같은 분량 (학습 10일, 검증 2일×15, 보정 2일×10, 약 2~3분)
+   - 기본: step1_generate.py와 같은 분량 (학습 10일, 검증 2일×15, 보정 2일×10, 약 30초)
 2) --csv: 실측 정상 운전 데이터 (1분 간격, `python -m detection export` 출력). 열: T, W, Ta와 P(bar) 또는 Te(°C).
    결측은 비워 둔다 (10분 이하는 보간). 앞 40%를 학습에 쓰고, 나머지를 1일 단위로 잘라
    검증과 보정에 2:1로 나눈다 (겹치지 않게). 최소 4일이 필요하다.
@@ -17,15 +17,77 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from ._simlib import sim_config, sim_core
+from ._simlib import sim_config, sim_core, sim_detect, sim_models
+from .batch import H, raw_signals
 from .binning import fill_pressure_from_te
+from .plant_models import PlantThermal, PlantVirtual
 
 DAY = sim_config.DAY
+THR_MARGIN = sim_config.THR_MARGIN
+ALARM_YEARS = 1.0     # 모듈 하나마다 정상 운전에서 이 햇수에 한 번쯤 넘는 수준 (모듈이 8개면 합쳐서 한 해 8번쯤)
+MIN_BLOCKS = 4        # 정상 구간이 이보다 적으면 분포를 맞추지 않고 최댓값만 쓴다
+# 누적(CUSUM) 점수의 최소 임계값. 정상 자료의 점수가 모두 0에 가까우면 임계값도 0이 되어 작은 흔들림에 경보가 난다
+THR_FLOOR = {"thermal": 2.0, "thermal_P": 2.0, "cusum_T": 3.0, "virtual": 3.0, "switch": 3.0, "switch_P": 3.0}
+MODEL_VERSION = 2     # 2: plant_models.py의 열모델·가상 센서 (#173). 표시가 없는 아티팩트는 simulation/의 모델이다
 
 
-def _train_one():
-    import step2_train   # simulation/ (sys.path는 _simlib가 잡아 둔다)
-    return step2_train.train_one
+def rmse(a, b):
+    return float(np.sqrt(np.nanmean((a - b) ** 2)))
+
+
+def yearly_level(block_max, block_days):
+    """구간별 최댓값에 검벨 분포를 맞춰(적률법), ALARM_YEARS년에 한 번 넘는 수준을 구한다."""
+    beta = np.std(block_max, ddof=1) * np.sqrt(6) / np.pi
+    mu = np.mean(block_max) - np.euler_gamma * beta
+    p = 1 - min(block_days / (365 * ALARM_YEARS), 0.5)
+    return float(mu - beta * np.log(-np.log(p)))
+
+
+def thresholds(signals, art):
+    """정상 구간들의 원신호 → 모듈별 임계값: max(최댓값 × 1.1, 1년에 한 번 수준, 최소값).
+
+    원본은 최댓값 × 1.1만 썼다. 최댓값은 보정에 쓴 며칠에 우연히 무엇이 들어갔는지에 크게 흔들려,
+    같은 냉장고도 다시 보정할 때마다 오경보율이 달라졌다."""
+    scores = [sim_detect.scores(s, art) for s in signals]
+    days = float(np.mean([len(next(iter(sc.values()))) for sc in scores])) / DAY
+    out = {}
+    for k in scores[0]:
+        mx = np.array([sc[k][H:].max() for sc in scores], float)
+        level = yearly_level(mx, days) if len(mx) >= MIN_BLOCKS else 0.0
+        out[k] = max(float(mx.max()) * THR_MARGIN, level, THR_FLOOR.get(k, 0.0))
+    return out
+
+
+def train(tr, va, ca):
+    """냉장고 한 대의 모델을 학습하고 임계값을 정한다. (아티팩트 dict, 요약 dict)
+
+    simulation/step2_train.py의 train_one()을 옮기고 열모델과 가상 센서를 plant_models.py의 것으로 바꿨다 (#173)."""
+    art, info = {}, {}
+    art["power"] = sim_models.PowerState().fit(tr["W"])
+    info["power_acc"] = float(np.mean([np.mean(art["power"].predict(v["W"]) == np.where(v["d"] == 1, 2, v["u"]))
+                                       for v in va]))
+    state = art["power"].predict(tr["W"])
+    T, P, Ta = (tr[c].to_numpy(float) for c in ("T_rep", "P_rep", "Ta"))
+    feats = u, d, since = sim_models.state_features(state)
+    plain = PlantThermal(use_correction=False).fit(T, Ta, *feats)
+    art["thermal"] = th = PlantThermal().fit(T, Ta, *feats)
+    info.update(a=th.a, b=th.b, h=th.h)
+    art["virtual"] = PlantVirtual().fit(P, *feats, Ta, T)
+    on, off = sim_detect.switch_points(state)
+    art["switch_T"] = (float(np.mean(T[on - 1])), float(np.mean(T[off - 1])))
+    TP = np.column_stack([T, P])
+    art["mu_TP"] = TP.mean(0)
+    art["icov_TP"] = np.linalg.inv(np.cov(TP.T) + 1e-6 * np.eye(2))
+
+    sigs = [raw_signals(v, art) for v in va]
+    art["scale"] = {k: sim_detect.robust_scale(np.concatenate([s[k][H:] for s, _ in sigs])) for k in sigs[0][0]}
+    art["attr_limit"] = 2.0
+    art["thr"] = thresholds([s for s, _ in sigs] + [raw_signals(c, art)[0] for c in ca], art)
+    info["rmse30_phys"] = float(np.mean([rmse(v["T_rep"].to_numpy(float), plain.open_loop(
+        v["T_rep"].to_numpy(float), v["Ta"].to_numpy(float), e["u"], e["d"], e["since"], H)) for (_, e), v in zip(sigs, va)]))
+    info["rmse30_hybrid"] = float(np.mean([rmse(v["T_rep"].to_numpy(float), e["T_sim"]) for (_, e), v in zip(sigs, va)]))
+    info["virtual_mae"] = float(np.mean([np.nanmean(np.abs(s["virtual"])) for s, _ in sigs]))
+    return art, info
 
 
 def sim_datasets(plant_index: int, quick: bool, start_min: int = 0):
@@ -96,10 +158,11 @@ def csv_datasets(path):
 
 def calibrate(tr, va, ca, meta: dict) -> dict:
     t0 = time.time()
-    art, info = _train_one()(tr, va, ca)
+    art, info = train(tr, va, ca)
     if meta.get("source") == "csv":
         info["power_acc"] = float("nan")   # 실측에는 정답 운전 상태가 없다 (csv_datasets 참고)
-    art["_meta"] = {**meta, "info": {k: float(v) for k, v in info.items()}, "train_seconds": time.time() - t0}
+    art["_meta"] = {**meta, "model_version": MODEL_VERSION, "info": {k: float(v) for k, v in info.items()},
+                    "train_seconds": time.time() - t0}
     return art
 
 

@@ -15,7 +15,7 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
 3. 예열: 처음 WINDOW_H(30)분은 점수만 계산하고 경보는 내지 않는다 (배치 임계값·평가와 같은 기준).
    재시작할 때는 state_dict()로 저장한 상태를 load_state()로 되살려 예열을 건너뛴다 (service.py).
 4. 결측 입력: T, P가 빠지면 NaN으로 둔다 (배치와 같다. CUSUM은 NaN에서 값을 유지한다).
-   W, Ta가 빠진 분은 복원과 가상 센서에는 직전 값을 이어 쓰지만, 전력을 증거로 쓰는 검사에서는
+   W, Ta가 빠진 분은 복원에는 직전 값을 이어 쓰지만, 전력을 증거로 쓰는 검사에서는
    그 분의 운전 상태를 '모름'으로 둔다. 직전 상태를 사실로 보면 두절 중의 냉각 가동을 놓쳐 오경보가 난다.
    - thermal: 두절 내내 냉각한 경우와 내내 정지한 경우의 예측 사이를 가능한 범위로 본다. 범위 안이면 판단을 보류하고
      (NaN, CUSUM 유지) 벗어나면 벗어난 만큼만 잔차로 쓴다. 검사를 끄지 않으므로 전력 메시지를 드문드문 막는 것으로는
@@ -33,6 +33,7 @@ import numpy as np
 
 from ._simlib import sim_config, sim_detect, sim_models
 from .fast_trees import speed_up
+from .plant_models import possible_pressures
 
 H = sim_config.WINDOW_H
 CUSUM_K = sim_config.CUSUM_K
@@ -137,6 +138,9 @@ class StreamingDetector:
         self.art = art
         self.th = speed_up(art["thermal"], "g")
         self.virtual = speed_up(art["virtual"], "m")
+        self.two_minutes = getattr(self.th, "uses_next", False)          # 이전 형식의 아티팩트(simulation/ 모델)는 False
+        self.ambient = getattr(self.virtual, "uses_ambient", False)
+        self.context = getattr(self.virtual, "CONTEXT", 3)               # 가상 센서가 앞쪽에서 더 필요로 하는 분 수
         self.modules = list(modules)
         self.n_max = buffer_min
         self.cols = {k: deque(maxlen=buffer_min) for k in ("ts", "T", "P", "W", "Ta", "W_miss")}
@@ -232,7 +236,7 @@ class StreamingDetector:
         return {k: np.asarray(v, float) for k, v in self.cols.items()}
 
     def _step(self) -> MinuteResult:
-        art, th = self.art, self.th
+        art = self.art
         a = self._arrays()
         T, P, W, Ta = a["T"], a["P"], a["W"], a["Ta"]
         n = len(T)
@@ -240,13 +244,8 @@ class StreamingDetector:
         state, started = live_states(art["power"], W)
         u, d, since = sim_models.state_features(state)
 
-        # 가상 온도 센서: 마지막 H+4분만 예측한다 (pressure_features가 3분 전까지 지연값을 쓰므로 앞 3분은 버림)
-        Tv = np.full(n, np.nan)
-        k0 = max(0, t - H - 3)
-        sl = slice(k0, n)
-        pad = max(0, 4 - (n - k0))   # 처음 몇 분은 앞을 첫 값으로 채운다 (pressure_features의 지연값 처리와 같음)
-        f = lambda x: np.concatenate([np.full(pad, x[k0]), x[sl]]) if pad else x[sl]
-        Tv[sl] = self.virtual.predict(f(P), f(u), f(d), f(since))[pad:]
+        miss = a["W_miss"] > 0
+        Tv = self._virtual_temp(P, Ta, u, d, since)
 
         sig = {}
         sig["z_T"] = T[t]
@@ -255,9 +254,10 @@ class StreamingDetector:
         sig["maha"] = float(np.sqrt(x @ art["icov_TP"] @ x))
         sig["cusum_T"] = T[t]
         sig["virtual"] = T[t] - Tv[t]
+        if self.ambient and (miss[max(0, t - H):].any() or np.isnan(P[max(0, t - self.context):]).any()):
+            sig["virtual"] = T[t] - self._virtual_range(T, P, Ta, state, miss, t)
         sig["virtual_pt"] = sig["virtual"]
-        miss = a["W_miss"] > 0
-        if miss[max(0, t - H):t].any():
+        if miss[max(0, t - H):t + self.two_minutes].any():      # 새 열모델은 지금 분의 상태도 쓴다
             T_sim, Tv_sim = self._open_loop_range(T, Tv, Ta, state, miss, t)
         else:
             T_sim, Tv_sim = self._open_loop_last(T, Tv, Ta, u, d, since, t)
@@ -299,6 +299,43 @@ class StreamingDetector:
         self.alarm = alarm
         return res
 
+    def _virtual_temp(self, P, Ta, u, d, since, last=H + 1):
+        """가상 온도 센서로 마지막 last분을 추정한다 (그 앞은 NaN). 지연값에 필요한 앞쪽 몇 분을 함께 넣는다."""
+        n = len(P)
+        out = np.full(n, np.nan)
+        k0 = max(0, n - last - self.context)
+        sl = slice(k0, n)
+        pad = max(0, self.context + 1 - (n - k0))   # 처음 몇 분은 앞을 첫 값으로 채운다 (pressure_features의 지연값 처리와 같음)
+        f = lambda x: np.concatenate([np.full(pad, x[k0]), x[sl]]) if pad else x[sl]
+        extra = (f(Ta),) if self.ambient else ()
+        out[sl] = self.virtual.predict(f(P), f(u), f(d), f(since), *extra)[pad:]
+        if self.ambient:
+            out[:self.context] = np.nan             # 처음 몇 분은 지연값이 모자라 추정하지 않는다 (batch.py와 같다)
+        return out
+
+    def _virtual_range(self, T, P, Ta, state, miss, t):
+        """최근에 압력이나 전력이 빠졌을 때의 가상 온도. 빠진 동안 가능했던 압력 경로와 운전 상태로 모두 추정해,
+        보고 온도가 그 범위를 벗어나면 가까운 쪽 경계를 돌려준다. 압력으로 추정할 수 없는 분은 NaN이다.
+        범위 안이면 판단을 미룬다(NaN, 누적 점수 유지). 짧게 막아 점수를 깎는 공격을 막기 위해서다.
+        전력이 HIDDEN_CYCLE_MIN분 이상 이어서 끊겼을 때만 어긋남을 0으로 보아 점수를 줄인다. 그대로 두면 두절이 긴 동안
+        범위를 살짝 벗어난 분만 쌓여 정상인데도 경보가 난다. 이만큼 끊기면 power_lost가 따로 울린다."""
+        k0 = max(0, t - self.context - HIDDEN_CYCLE_MIN)
+        states = possible_states(state, miss) if miss[max(0, t - H):].any() else (state,)
+        paths = possible_pressures(P[k0:], [s[k0:] for s in states], self.context, HIDDEN_CYCLE_MIN)
+        if not paths or np.isnan(T[t]):
+            return np.nan
+        est = [self._virtual_temp(p, Ta[k0:], *(x[k0:] for x in f), last=1)[-1]
+               for f in map(sim_models.state_features, states) for p in paths]
+        if miss[max(0, t - HIDDEN_CYCLE_MIN + 1):].all():
+            return float(np.clip(T[t], min(est), max(est)))
+        return _outside(T[t], min(est), max(est))
+
+    def _advance(self, T, Ta, feats, i):
+        """열모델로 i분 → i+1분을 굴린다. feats는 T의 줄마다 쓸 (u, d, since) 배열이다."""
+        at = lambda j: tuple(np.array([f[k][j] for f in feats], float) for k in range(3))
+        nxt = {"nxt": at(i + 1)} if self.two_minutes else {}
+        return self.th.step(T, np.full(len(T), Ta[i]), *at(i), **nxt)
+
     def _open_loop_last(self, T, Tv, Ta, u, d, since, t):
         """ThermalModel.open_loop()의 마지막 한 점: t-H의 값에서 출발해 t-H..t-1의 입력으로 H분 굴린다.
         보고 온도(T)와 가상 센서(Tv) 두 출발점을 한 번에 굴린다."""
@@ -310,8 +347,7 @@ class StreamingDetector:
             if not ok.any():
                 break
             nxt = np.full(2, np.nan)
-            k = int(ok.sum())
-            nxt[ok] = self.th.step(sim[ok], np.full(k, Ta[i]), np.full(k, u[i]), np.full(k, d[i]), np.full(k, since[i]))
+            nxt[ok] = self._advance(sim[ok], Ta, [(u, d, since)] * int(ok.sum()), i)
             sim = nxt
         return float(sim[0]), float(sim[1])
 
@@ -325,9 +361,9 @@ class StreamingDetector:
         # 네 줄을 한 번에 굴린다: (보고 온도, 가상 센서) × (가장 많이 냉각, 가장 적게 냉각)
         sim = np.array([T[t - H], Tv[t - H]] * 2, float)
         ok = ~np.isnan(sim)
+        rows = [f for f, use in zip([feats[0], feats[0], feats[1], feats[1]], ok) if use]
         for i in range(t - H, t):
-            u, d, since = (np.repeat([f[k][i] for f in feats], 2)[ok] for k in range(3))
-            sim[ok] = self.th.step(sim[ok], np.full(len(u), Ta[i]), u, d, since)
+            sim[ok] = self._advance(sim[ok], Ta, rows, i)
         return tuple(_outside(x, *sorted(ab)) for x, ab in ((T[t], sim[[0, 2]]), (Tv[t], sim[[1, 3]])))
 
     def _scores(self, sig):
@@ -374,7 +410,7 @@ class StreamingDetector:
         Ta, u, d, since = inputs
         v = np.array([T0], float)
         for i in range(start, end):
-            v = self.th.step(v, Ta[i:i + 1], u[i:i + 1], d[i:i + 1], since[i:i + 1])
+            v = self._advance(v, Ta, [(u, d, since)], i)
         return float(v[0])
 
     def _alarm_start(self, res, module, T, Tv, inputs, t):
@@ -407,8 +443,9 @@ class StreamingDetector:
         self.roll_T = None
 
     def _set_estimate(self, res, Tv, t):
-        """step3_evaluate와 같다: 온도만 거짓('T', '?') → 가상 온도 센서, 온도·압력 모두 거짓 → 전력 기반 열 모델."""
-        if self.alarm_info["cause"] in ("T", "?"):
+        """step3_evaluate와 같다: 온도만 거짓('T', '?') → 가상 온도 센서, 온도·압력 모두 거짓 → 전력 기반 열 모델.
+        압력이 빠져 가상 센서가 값을 내지 못하는 분도 열 모델로 복원한다."""
+        if self.alarm_info["cause"] in ("T", "?") and not (self.ambient and np.isnan(Tv[t])):
             res.T_est, res.method = float(Tv[t]), "virtual"
         else:
             res.T_est, res.method = float(self.roll_T), "thermal"
