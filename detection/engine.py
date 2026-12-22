@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ._simlib import sim_config, sim_detect, sim_models
+from .fast_trees import speed_up
 
 H = sim_config.WINDOW_H
 CUSUM_K = sim_config.CUSUM_K
@@ -134,7 +135,8 @@ class StreamingDetector:
         if buffer_min < MIN_BUFFER:
             raise ValueError(f"buffer_min은 {MIN_BUFFER}분 이상이어야 한다")
         self.art = art
-        self.th = art["thermal"]
+        self.th = speed_up(art["thermal"], "g")
+        self.virtual = speed_up(art["virtual"], "m")
         self.modules = list(modules)
         self.n_max = buffer_min
         self.cols = {k: deque(maxlen=buffer_min) for k in ("ts", "T", "P", "W", "Ta", "W_miss")}
@@ -244,7 +246,7 @@ class StreamingDetector:
         sl = slice(k0, n)
         pad = max(0, 4 - (n - k0))   # 처음 몇 분은 앞을 첫 값으로 채운다 (pressure_features의 지연값 처리와 같음)
         f = lambda x: np.concatenate([np.full(pad, x[k0]), x[sl]]) if pad else x[sl]
-        Tv[sl] = art["virtual"].predict(f(P), f(u), f(d), f(since))[pad:]
+        Tv[sl] = self.virtual.predict(f(P), f(u), f(d), f(since))[pad:]
 
         sig = {}
         sig["z_T"] = T[t]
