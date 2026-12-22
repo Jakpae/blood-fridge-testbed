@@ -82,6 +82,9 @@ def broker(folder):
     # 기존 브로커가 있으면 접속하지 않고 중단한다.
     for port in (1883, 8883):
         with socket.socket() as sock:
+            # 이전 회차의 TIME_WAIT만 허용한다. Windows는 사용 중인 포트도 공유할 수 있어 제외한다.
+            if os.name != "nt":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((HOST, port))
     subprocess.run([os.getenv("OPENSSL_BIN", "openssl"), "req", "-x509", "-newkey", "rsa:2048",
                     "-nodes", "-days", "1", "-subj", "/CN=localhost",

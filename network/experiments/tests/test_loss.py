@@ -334,13 +334,18 @@ def test_summary_excludes_missed_delay_and_normal_controls():
                  detected=hit, delay_min=ttd, MAE_reported=None, MAE_restored=None)
             for i, (kind, hit, ttd) in enumerate([("none", None, None), ("offset", True, 0),
                                                  ("multi", True, 8), ("compoff_replay", False, None)])]
+    rows[1]["alert_delay_min"] = 1.25
+    rows[2]["alert_delay_min"] = 8.5
     result, = loss.summarize(rows)
+    assert result["alert_delay_min"] == 4.875 and result["alert_delay_min_n"] == 2
     assert result["detection_rate"] == 2 / 3
     assert result["delay_min"] == 4 and result["delay_min_n"] == 2
     assert result["MAE_restored"] is None
     by_kind = {r["cps_attack"]: r for r in loss.summarize(rows, by_kind=True)}
     assert by_kind["none"]["detection_rate"] is None
     assert by_kind["compoff_replay"]["detection_rate"] == 0
+    assert by_kind["offset"]["alert_delay_min"] == 1.25
+    assert by_kind["none"]["alert_delay_min"] is None
     assert by_kind["offset"]["delay_min"] == 0
     assert by_kind["offset"]["delta_delay_min_n"] == 0
     assert by_kind["offset"]["delta_delay_min_mean"] is None
@@ -571,9 +576,22 @@ def test_yaml_control_window_and_episode_fields(monkeypatch):
     alarms = pd.DataFrame({"ts": np.arange(1, 4) * loss.MINUTE, "event": "start"})
     monkeypatch.setattr(evaluate, "from_messages", lambda messages: (gt, est, alarms))
     control, = episode_rows({}, config, [], [])
+    assert control["alert_delay_min"] is None
     assert control["control_alarms"] == 1 and control["control_detected"]
     gt.loc[6:11, "attack"] = "offset"
     row, = episode_rows({}, config, [], [])
     assert row["control_alarms"] is None and row["delay_obs_min"] == 0
     assert row["MAE_reported_all"] == 2 and row["MAE_restored_all"] == 1
     assert row["reported_min"] == row["restored_min"] == 1
+
+    # #172 평가기의 소수 분 값이 회차 CSV까지 그대로 전달되는지 확인한다.
+    original = evaluate.evaluate
+
+    def with_alert(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["episodes"][0]["alert_delay_min"] = 1.25
+        return result
+
+    monkeypatch.setattr(evaluate, "evaluate", with_alert)
+    row, = episode_rows({}, config, [], [])
+    assert row["alert_delay_min"] == 1.25

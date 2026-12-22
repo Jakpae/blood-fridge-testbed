@@ -8,12 +8,67 @@ Python 3.12 이상과 `network/experiments/requirements.txt`, Mosquitto 2, OpenS
 
 ```sh
 python -m pip install -r network/experiments/requirements.txt
-for seed in 2026 2027 2028; do
-  python -m network.experiments expc --seed "$seed" --output "network/experiments/results/expc-m1-$seed" || break
-done
 python -m pytest network/experiments/tests/test_expc.py -q
 BFT_EXPC_LIVE=1 python -m pytest network/experiments/tests/test_expc.py -q
 ```
+
+### M1 맥북에서 Docker로 재측정
+
+이전 측정과 같은 Linux 네트워크 스택과 Mosquitto를 사용한다. Docker Desktop에서
+ARM64 Linux 컨테이너 하나로 세 시드를 연속 실행한다. 빌드용 임시 폴더에는 의존성 목록만 복사한다.
+아래 명령은 저장소 루트에서 같은 터미널로 실행한다.
+
+```sh
+set -e
+ctx=$(mktemp -d)
+for dir in network network/experiments detection; do
+  mkdir -p "$ctx/$dir"
+  cp "$dir/requirements.txt" "$ctx/$dir/"
+done
+docker build --platform linux/arm64 -t bft-expc:m1 -f - "$ctx" <<'DOCKER'
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends mosquitto openssl
+COPY . /deps/
+RUN python -m pip install --no-cache-dir -r /deps/network/experiments/requirements.txt
+ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+WORKDIR /repo
+USER 1000:1000
+DOCKER
+```
+
+macOS 호스트에서 CPU 이름과 실행 환경을 별도로 기록한다. 시드별 시작·종료 시각은
+`run.log`에 남긴다. 호스트의 `top` 기록에서 첫 표본은 제외하고 각 시드 시간대의
+`CPU usage` 행을 확인한다. 전체 사용률은 100%에서 idle 비율을 뺀 값이다.
+
+```sh
+mkdir -p network/experiments/results
+out=$(mktemp -d "$PWD/network/experiments/results/expc-m1.XXXXXX")
+echo "$out"
+(
+  set -e
+  sysctl -n machdep.cpu.brand_string > "$out/host-cpu.txt"
+  uname -m >> "$out/host-cpu.txt"
+  top -l 0 -s 1 -n 0 > "$out/host-top.log" &
+  sampler=$!
+  trap 'kill "$sampler" 2>/dev/null || true' EXIT
+  sleep 1
+  kill -0 "$sampler"
+  docker run --rm --platform linux/arm64 --network none --cpus 1 \
+    -v "$PWD:/repo:ro" -v "$out:/out" bft-expc:m1 sh -ec '
+      mosquitto -h | head -1
+      for seed in 2026 2027 2028; do
+        echo "start $seed $(date -u +%FT%TZ)"
+        python -m network.experiments expc --seed "$seed" --output "/out/seed-$seed"
+        echo "end $seed $(date -u +%FT%TZ)"
+      done' > "$out/run.log" 2>&1
+)
+```
+
+`host-top.log`의 현지 시각과 `run.log`의 UTC 시각을 맞춰 비교한다. 컨테이너의 `cpu.csv`는
+Linux 가상 머신 기준일 수 있다. ARM64 Linux에서 CPU 이름이 비어 있거나 `unknown`이면
+`host-cpu.txt`의 값을 보고한다.
+
+### 측정 조건과 결과
 
 매번 새 출력 경로를 쓴다. 임시 브로커는 127.0.0.1에만 바인딩한다. 서버 인증서와 개인키는
 임시 폴더에 생성하며 클라이언트는 해당 인증서와 IP를 검증한다. 운영 브로커와 키를 공유하지 않는다.
@@ -48,8 +103,6 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
 - `summary.csv`에 CPU 이름, 실행 아키텍처, 측정 시간으로 가중한 평균 CPU 사용률을 기록한다.
   `cpu.csv`는 첫 연결부터 마지막 연결 종료까지 약 1초마다 시스템 전체 사용률(%), 구간 길이(초),
   UTC 종료 시각을 기록한다. 마지막 짧은 구간도 포함한다. 인증서 생성과 통계 계산은 제외한다.
-  M1에서는 macOS 네이티브 Python으로 실행하고 `architecture`가 `arm64`인지 확인한다.
-  Docker 안에서 실행하면 CPU 정보와 부하가 가상 머신 기준일 수 있다.
 
 ## 손실률별 탐지·복원 실험
 
@@ -163,7 +216,9 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   `online`은 규약 v1.5에 따라 마감 전 도착한 `ok`와 `late`를 쓴다. 분이 끝나고 두 노드 모두
   해당 분의 마지막 표본(:50)이나 이후 표본을 보냈으면 즉시 닫는다. 아니면 분 끝부터 최대 90초를
   기다린다. 기한과 동시에 도착하면 구간을 먼저 닫는다. 수신 기록으로 재구성한 마감 시각을
-  경보 시각으로 사용한다. 평가기는 분 단위라 60초 이상 기다리면 탐지 지연에 1분이 더해진다.
+  경보 시각으로 사용한다. #172 평가기는 경보가 발생한 구간 기준의 탐지 지연(`delay_min`)과
+  대기까지 포함한 알림 지연(`alert_delay_min`, 소수 분)을 구분한다. 알림 지연은 회차 CSV에 기록하고
+  두 요약에 중앙값과 유효 회차 수를 남긴다. 해당 필드가 없는 이전 평가기에서는 값이 비고 건수는 0이다.
   `stored`는 저장 가능한 `ok`와 `late`를 원래 측정 분에 복원하는 사후 재생이다. 경보 시각은
   대기 없이 분 끝으로 두므로 실시간 지연으로 해석하지 않는다. InfluxDB는 실행하지 않는다.
   두 경우 모두 30초 초과~3600초 이하를 `late`, 3600초 초과를 `stale`로 판정한다.

@@ -316,7 +316,7 @@ def summarize(rows, *, by_kind=False):
         detected = [r["detected"] for r in group if r["detected"] is not None]
         out = dict(zip(keys, key), trials=len(group), episodes=len(detected), hits=sum(detected),
                    detection_rate=statistics.mean(detected) if detected else None)
-        for field in ("msg_received_ratio", "late_ratio", "stale_ratio", "delay_min",
+        for field in ("msg_received_ratio", "late_ratio", "stale_ratio", "delay_min", "alert_delay_min",
                       "MAE_reported", "MAE_restored", "MAE_reported_all", "MAE_restored_all",
                       "reported_min", "restored_min", "delay_obs_min"):
             values = [r[field] for r in group if r.get(field) is not None and math.isfinite(r[field])]

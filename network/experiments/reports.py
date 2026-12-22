@@ -2,7 +2,7 @@
 import math
 
 EPISODE_FIELDS = (
-    "start_min", "length_min", "detected", "delay_min", "delay_obs_min", "alarm_before",
+    "start_min", "length_min", "detected", "delay_min", "alert_delay_min", "delay_obs_min", "alarm_before",
     "cross_6c_min", "margin_6c_min", "MAE_reported", "MAE_restored", "MAE_reported_all",
     "MAE_restored_all", "reported_min", "restored_min", "onset_err_min", "sensors",
 )

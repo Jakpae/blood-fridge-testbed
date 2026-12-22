@@ -3,6 +3,7 @@ import csv
 import json
 import os
 import secrets
+import socket
 from collections import Counter
 
 import pytest
@@ -116,17 +117,33 @@ def test_no_overwrite_or_external_target(tmp_path):
 
 
 @pytest.mark.skipif(os.getenv("BFT_EXPC_LIVE") != "1", reason="전용 루프백 브로커 시험")
-def test_broker_roundtrip(tmp_path, monkeypatch):
+@pytest.mark.parametrize("port", [1883, 8883])
+def test_busy_port_still_rejected(tmp_path, port):
+    with socket.socket() as listener:
+        listener.bind((expc.HOST, port))
+        listener.listen()
+        with pytest.raises(OSError), expc.broker(tmp_path):
+            pytest.fail("사용 중인 포트에 브로커를 시작했습니다")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(os.getenv("BFT_EXPC_LIVE") != "1", reason="전용 루프백 브로커 시험")
+def test_consecutive_broker_roundtrips(tmp_path, monkeypatch):
     monkeypatch.setattr(expc, "COUNT", 10)
     monkeypatch.setattr(expc, "TRIALS", 1)
     monkeypatch.setattr(expc, "RECONNECTS", 2)
-    out = tmp_path / "output"
-    assert main(["expc", "--output", str(out)]) == 0
+    for seed in (2026, 2027):
+        out = tmp_path / str(seed)
+        assert main(["expc", "--seed", str(seed), "--output", str(out)]) == 0
+        check_roundtrip(out, seed)
+
+
+def check_roundtrip(out, seed):
     assert {p.name for p in out.iterdir()} == {
         "overhead_metrics.csv", "summary.csv", "trial_summary.csv", "paired_summary.csv", "cpu.csv"}
     with (out / "overhead_metrics.csv").open(encoding="utf8", newline="") as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == 48
+    assert len(rows) == 48 and all(int(r["seed"]) == seed for r in rows)
     assert sum(bool(r["connect_ms"]) for r in rows) == 12
     assert all(not r["esp32_power_mw"] and not r["wire_bytes"] for r in rows)
     for mode in expc.MODES:
