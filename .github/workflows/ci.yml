@@ -14,6 +14,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  issues: read            # PR 라벨을 읽는다
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -51,7 +52,7 @@ jobs:
           # (이력 탐색을 줄이는 --first-parent와 다르다. 일반 커밋은 그대로 모두 검사한다.)
           ./gitleaks git --no-banner --redact -v -c .github/gitleaks.toml --log-opts="--diff-merges=first-parent $range" .
       - name: 담당 폴더 침범 검사 (경고만) + 규약 파일 변경 라벨 검사 (실패)
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}     # gitleaks가 실패해도 검사한다
         env:
           BRANCH: ${{ github.event.pull_request.head.ref }}
           GH_TOKEN: ${{ github.token }}

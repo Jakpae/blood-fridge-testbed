@@ -1,8 +1,8 @@
-"""바뀐 파일을 보고 CI에서 돌릴 작업을 정한다 (Actions 사용 시간을 아끼기 위해서다, #10).
+"""바뀐 파일을 보고 PR에서 돌릴 작업을 정한다 (필요한 시험만 돌려 결과를 빨리 본다, #10).
 
 - 문서(*.md)만 바뀌면 시험을 돌리지 않는다.
 - 바뀐 폴더와, 그 폴더의 코드를 가져다 쓰는 폴더만 시험한다.
-- 수동 실행(workflow_dispatch)은 모두 돌린다. 바뀐 파일을 알아내지 못해도 모두 돌린다.
+- main push와 수동 실행(workflow_dispatch)은 모두 돌린다. 바뀐 파일을 알아내지 못해도 모두 돌린다.
 """
 import json
 import os
@@ -14,8 +14,8 @@ USED_BY = {
     "emulator/": ["emulator", "detection", "network"],
     "detection/": ["detection", "network"],
     "gateway/": ["gateway"],
-    "gateway/collector/": ["detection", "network"],    # integrity.py를 함께 쓴다
-    "network/": ["network"],
+    "gateway/collector/": ["detection", "network", "dashboard"],    # integrity.py(셋 다)와 topology.py(network)를 쓴다
+    "network/": ["network", "gateway"],                # gateway 시험이 network observe로 인증과 ACL을 확인한다
     "dashboard/": ["dashboard"],
 }
 ALL = ["emulator", "detection", "gateway", "network", "dashboard"]
@@ -35,7 +35,7 @@ def changed_files():
     if os.environ.get("EVENT") != "pull_request":
         return None
     try:
-        out = subprocess.run(["git", "diff", "--name-only", f"{os.environ['BASE']}...{os.environ['HEAD']}"],
+        out = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{os.environ['BASE']}...{os.environ['HEAD']}"],
                              capture_output=True, text=True, check=True).stdout
     except (KeyError, subprocess.CalledProcessError):
         return None
