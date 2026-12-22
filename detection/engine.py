@@ -315,7 +315,9 @@ class StreamingDetector:
 
     def _virtual_range(self, T, P, Ta, state, miss, t):
         """최근에 압력이나 전력이 빠졌을 때의 가상 온도. 빠진 동안 가능했던 압력 경로와 운전 상태로 모두 추정해,
-        보고 온도가 그 범위 안이면 NaN, 벗어나면 가까운 쪽 경계를 돌려준다 (_open_loop_range와 같은 규칙)."""
+        보고 온도에 가장 가까운 값을 돌려준다. 보고 온도가 범위 안이면 어긋남은 0이고 누적 점수는 줄어든다.
+        (점수를 그대로 두면, 두절이 긴 동안 범위를 살짝 벗어난 분만 쌓여 정상인데도 경보가 난다.)
+        압력으로 추정할 수 없는 분은 NaN이다."""
         k0 = max(0, t - self.context - HIDDEN_CYCLE_MIN)
         states = possible_states(state, miss) if miss[max(0, t - H):].any() else (state,)
         paths = possible_pressures(P[k0:], [s[k0:] for s in states], self.context, HIDDEN_CYCLE_MIN)
@@ -323,7 +325,7 @@ class StreamingDetector:
             return np.nan
         est = [self._virtual_temp(p, Ta[k0:], *(x[k0:] for x in f), last=1)[-1]
                for f in map(sim_models.state_features, states) for p in paths]
-        return _outside(T[t], min(est), max(est))
+        return float(np.clip(T[t], min(est), max(est)))
 
     def _advance(self, T, Ta, feats, i):
         """열모델로 i분 → i+1분을 굴린다. feats는 T의 줄마다 쓸 (u, d, since) 배열이다."""

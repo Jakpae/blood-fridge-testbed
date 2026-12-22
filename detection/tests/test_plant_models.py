@@ -108,6 +108,16 @@ def test_burst_loss_does_not_raise_alarms(art, normal):
     assert [e["module"] for r in res for e in r.events if e["event"] == "start"] == []
 
 
+def test_long_power_outage_does_not_build_up_score(art, normal):
+    """전력이 90분씩 끊겨도, 가능한 범위를 살짝 벗어난 분만 쌓여 경보가 나지는 않는다."""
+    df = normal[0].iloc[:1440]
+    out = (np.arange(len(df)) % 360) >= 270
+    eng = StreamingDetector(art)
+    res = [eng.process(i * 60_000, r.T_rep, r.P_rep, np.nan if out[i] else r.W, np.nan if out[i] else r.Ta)
+           for i, r in enumerate(df.itertuples())]
+    assert [e["module"] for r in res for e in r.events if e["event"] == "start"] == []
+
+
 def test_estimate_survives_missing_pressure_during_alarm(art):
     """경보 중에 온도·압력이 빠져도 복원 온도는 열모델로 이어진다."""
     df = episode("offset")
