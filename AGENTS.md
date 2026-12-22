@@ -1,6 +1,6 @@
 # AGENTS.md: 모든 AI 에이전트 공통 작업 규칙
 
-이 저장소에서는 여러 AI 에이전트(Claude, GPT, Gemini)가 나눠서 일한다. 에이전트끼리는 직접 대화할 수 없으므로 **이 파일과 GitHub 이슈가 유일한 소통 수단**이다. 작업을 시작하기 전에 반드시 끝까지 읽는다.
+이 저장소에서는 여러 AI 에이전트(Claude, GPT, Gemini)가 나눠서 일한다. 일은 리드(Claude)가 ORCA 오케스트레이션으로 넘긴다(7장). 결정과 결과는 **이 파일과 GitHub 이슈·PR에 남긴다.** 작업을 시작하기 전에 반드시 끝까지 읽는다.
 
 ## 1. 프로젝트 한 줄 요약
 
@@ -31,10 +31,9 @@
 | `docs/interfaces.md`, `AGENTS.md`, `.github/` | **Claude** (리드) | 변경은 사람의 승인을 받는다 |
 | `emulator/` | **Claude** | 가상 노드 |
 | `detection/` | **Claude** | 실시간 탐지 엔진 |
-| `firmware/` | **GPT** | ESP32 (PlatformIO) |
-| `gateway/` | **GPT** | 브로커, 수집기, DB, NTP, docker-compose |
-| `network/` (아래 두 폴더 제외) | **GPT** | 방어·성능 측정 도구, 실험 실행기 |
-| `network/attacks/`, `network/impair/` | **Claude** | 공격 주입, `tc netem` 손상 주입 (#32). `network/README.md`는 GPT와 함께 쓰고 자기 절만 고친다 |
+| `firmware/` | **GPT** | ESP32 (PlatformIO). 코드 작성만 맡는다 |
+| `gateway/` | **GPT** | 브로커, 수집기, DB, NTP, docker-compose. 코드 작성만 맡는다 |
+| `network/` | **Claude** | 공격·손상 주입, 성능 측정, 실험 실행기. 실험을 돌리고 채점하는 일도 맡는다 (2026-12-22에 GPT에서 넘겨받음) |
 | `hardware/` | **Gemini** | BOM, 핀맵, 배선도, 안전 수칙 |
 | `dashboard/` | **Gemini** | 대시보드와 알림 |
 | `docs/research/` | **Gemini** | 선행연구, 실험 설계, 논문 초안 |
@@ -68,4 +67,34 @@
 
 ## 6. 막혔을 때
 
-추측해서 진행하지 않는다. 해당 이슈에 **질문 댓글**을 남기고, 확실한 부분까지만 PR로 올린다(Draft PR도 괜찮다).
+추측해서 진행하지 않는다. ORCA 작업자는 리드에게 질문하고(7장), 그 밖에는 해당 이슈에 **질문 댓글**을 남긴다. 그리고 확실한 부분까지만 PR로 올린다(Draft PR도 괜찮다).
+
+## 7. 오케스트레이션 (ORCA)
+
+리드(Claude)는 GPT·Gemini에게 일을 넘길 때 ORCA 오케스트레이션 CLI를 쓴다. 사람이 직접 전달하지 않는다. (레포 소유자 결정, 2026-12-22)
+
+### 넘기는 순서 (리드)
+1. `orca orchestration run-create --objective "<목표>"`
+2. `orca orchestration task-create --task-title "<제목>" --spec "<명세>"`
+   - 명세에는 목표, 고쳐도 되는 파일, 완료 조건, 돌릴 테스트 명령, 관련 이슈·PR 번호를 적는다.
+3. `orca orchestration worker-start --task <taskId> --worktree new-child --agent <codex|antigravity> --model <모델 ID> --effort <수준>`
+   - Gemini는 `--model gemini-helium --effort high`나 `medium`으로 띄운다. (레포 소유자 요청, 2026-12-22)
+   - 이미 있는 PR 브랜치에서 이어 가려면 `--base-branch origin/<브랜치>`를 더한다.
+4. 작업자를 띄운 뒤 턴을 끝낸다. 작업자가 보고하거나 질문하면 ORCA가 리드를 깨운다. 필요하면 `orca orchestration check --run <runId>`로 확인한다.
+5. 추가 지시는 `orca orchestration send --to dispatch:<dispatchId> --type handoff --subject "<주제>" --body "<내용>"`로 보낸다. 기본값인 `status`는 작업자를 깨우지 않는다. 작업자의 질문에는 `orca orchestration reply --id <messageId> --body "<답>"`으로 답한다.
+6. 끝난 작업자는 `worker-read --dispatch <dispatchId>`로 결과를 읽은 뒤 `worker-release --dispatch <dispatchId>`한다.
+
+### 작업자 규칙 (GPT·Gemini)
+- 명세에 없는 파일은 고치지 않는다. 범위가 애매하면 추측하지 말고 리드에게 질문한다.
+- 끝나면 `worker_done`에 `--outcome succeeded|failed`와 한두 줄 요약, PR 번호를 남긴다.
+- 실행 중인 실험 컨테이너(`bft-claude-*`)와 Docker는 건드리지 않는다.
+- `main`에 직접 push하지 않고 merge하지 않는다.
+
+### 교차 리뷰
+- Claude의 PR은 Gemini(`antigravity`)가, GPT·Gemini의 PR은 Claude가 리뷰한다. GPT에게는 리뷰를 맡기지 않는다.
+
+### GPT 사용량 아끼기
+- `codex` 작업자에게는 코드 작성만 맡기고, 명세를 구체적으로 써서 왕복을 줄인다.
+- 빌드 확인과 반복 테스트는 Claude가 직접 돌린다. GPT가 돌려야 하면 가벼운 모델(`--model <Luna 모델 ID>`)로 띄운다.
+- 무거운 모델도 `--model <모델 ID> --effort low`로 시작하고, 막힐 때만 올린다. `--effort`는 `--model`과 함께 써야 한다.
+- 로그는 전부 넘기지 않고 실패한 부분만 요약해서 넘긴다.

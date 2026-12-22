@@ -64,7 +64,7 @@ python -m pytest network/tests -q
 
 ---
 
-# 공격·손상 주입 (Claude 담당: `attacks/`, `impair/`)
+# 공격·손상 주입 (`attacks/`, `impair/`)
 
 이 두 폴더는 **방어 검증용**이다. 게이트웨이 수집기가 조작된 메시지를 올바른 verdict로 막는지, 통신 손상이 탐지·복원에 어떤 영향을 주는지 확인한다. 실제 혈액 보관 장비 프로토콜은 다루지 않고, 이 테스트베드의 MQTT 규약(`docs/interfaces.md`)만 대상으로 한다 (AGENTS.md 2-6).
 
