@@ -185,6 +185,22 @@ def append_rows(path: Path, rows: list[dict]):
         writer.writerows(rows)
 
 
+def model_record(fridge, path, generated):
+    """모델 파일의 지문과 보정 방식을 남기되, 학습 데이터 경로는 내보내지 않는다."""
+    from detection.calibrate import load_artifact
+
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        stream.seek(0)
+        meta = load_artifact(stream).get("_meta", {})
+    kind = "unknown"
+    if meta.get("source") == "csv":
+        kind = "csv"
+    elif meta.get("source") == "sim" and isinstance(meta.get("quick"), bool):
+        kind = "quick" if meta["quick"] else "full"
+    return dict(fridge_id=fridge, model_kind=kind, generated=generated, sha256=digest)
+
+
 async def execute(config, output, models, binary):
     if not binary:
         raise ValueError("Mosquitto가 필요합니다")
@@ -194,7 +210,8 @@ async def execute(config, output, models, binary):
     output.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory(prefix="bft-study-") as tmp:
         base = Path(tmp)
-        if models is None:
+        generated = models is None
+        if generated:
             models = base
             for index, fridge in enumerate(config.fridges):
                 async with (
@@ -209,6 +226,8 @@ async def execute(config, output, models, binary):
         for fridge in config.fridges:
             if not (models / f"{fridge}.joblib").is_file():
                 raise ValueError(f"{fridge} 학습 모델이 없습니다")
+        append_rows(output / "models.csv", [
+            model_record(fridge, models / f"{fridge}.joblib", generated) for fridge in config.fridges])
         for trial in range(1, config.repeat + 1):
             folder = base / str(trial)
             folder.mkdir()

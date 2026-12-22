@@ -7,10 +7,71 @@ Python 3.12 이상과 `network/experiments/requirements.txt`, Mosquitto 2, OpenS
 절대 경로를 지정한다. 1883과 8883이 모두 비어 있어야 한다. 전용 네트워크 공간을 권장한다.
 
 ```sh
-python -m network.experiments expc --seed 2026 --output network/experiments/results/expc-20261222
+python -m pip install -r network/experiments/requirements.txt
 python -m pytest network/experiments/tests/test_expc.py -q
 BFT_EXPC_LIVE=1 python -m pytest network/experiments/tests/test_expc.py -q
 ```
+
+### M1 맥북에서 Docker로 재측정
+
+이전 측정과 같은 Linux 네트워크 스택과 Mosquitto를 사용한다. Docker Desktop에서
+ARM64 Linux 컨테이너 하나로 세 시드를 연속 실행한다. 빌드용 임시 폴더에는 의존성 목록만 복사한다.
+아래 명령은 저장소 루트에서 같은 터미널로 실행한다.
+
+```sh
+(
+set -e
+ctx=$(mktemp -d)
+for dir in network network/experiments detection; do
+  mkdir -p "$ctx/$dir"
+  cp "$dir/requirements.txt" "$ctx/$dir/"
+done
+docker build --platform linux/arm64 -t bft-expc:m1 -f - "$ctx" <<'DOCKER'
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends mosquitto openssl
+COPY . /deps/
+RUN python -m pip install --no-cache-dir -r /deps/network/experiments/requirements.txt
+ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+WORKDIR /repo
+USER 1000:1000
+DOCKER
+)
+```
+
+macOS 호스트에서 CPU 이름과 실행 환경을 별도로 기록한다. 시드별 시작·종료 시각은
+`run.log`에 남긴다. 호스트의 `top` 기록에서 첫 표본은 제외하고 각 시드 시간대의
+`CPU usage` 행을 확인한다. 전체 사용률은 100%에서 idle 비율을 뺀 값이다.
+저장소를 읽기 전용으로 연결하므로 시뮬레이션 설정이 만드는 폴더는 호스트에서 미리 만든다.
+
+```sh
+mkdir -p network/experiments/results simulation/data simulation/models simulation/results
+out=$(mktemp -d "$PWD/network/experiments/results/expc-m1.XXXXXX")
+echo "$out"
+(
+  set -e
+  sysctl -n machdep.cpu.brand_string > "$out/host-cpu.txt"
+  uname -m >> "$out/host-cpu.txt"
+  top -l 0 -s 1 -n 0 > "$out/host-top.log" &
+  sampler=$!
+  trap 'kill "$sampler" 2>/dev/null || true' EXIT
+  sleep 1
+  kill -0 "$sampler"
+  docker run --rm --platform linux/arm64 --network none --cpus 1 \
+    -v "$PWD:/repo:ro" -v "$out:/out" bft-expc:m1 sh -ec '
+      mosquitto -h | head -1
+      for seed in 2026 2027 2028; do
+        echo "start $seed $(date -u +%FT%TZ)"
+        python -m network.experiments expc --seed "$seed" --output "/out/seed-$seed"
+        echo "end $seed $(date -u +%FT%TZ)"
+      done' > "$out/run.log" 2>&1
+)
+```
+
+`host-top.log`의 현지 시각과 `run.log`의 UTC 시각을 맞춰 비교한다. 컨테이너의 `cpu.csv`는
+Linux 가상 머신 기준일 수 있다. ARM64 Linux에서 CPU 이름이 비어 있거나 `unknown`이면
+`host-cpu.txt`의 값을 보고한다.
+
+### 측정 조건과 결과
 
 매번 새 출력 경로를 쓴다. 임시 브로커는 127.0.0.1에만 바인딩한다. 서버 인증서와 개인키는
 임시 폴더에 생성하며 클라이언트는 해당 인증서와 IP를 검증한다. 운영 브로커와 키를 공유하지 않는다.
@@ -24,7 +85,7 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
 | C-04 | hmac_tls | 8883 | 서명 봉투 |
 
 - 회차마다 시드로 모드 순서를 섞는다. 같은 가상 냉장고의 전력·환경 표본을 번갈아 보내며
-  각 지속 연결에서 워밍업 50건을 제외하고 1,000건씩 5회 측정한다. QoS 1로 한 건씩 보내고
+  각 지속 연결에서 워밍업 50건을 제외하고 1,000건씩 30회 측정한다(모드별 30,000건). QoS 1로 한 건씩 보내고
   PUBACK과 구독자 수신을 모두 확인한 후 다음 건을 보낸다. 실제 10초 간격을 기다리지 않는다.
 - `overhead_metrics.csv`의 `e2e_latency_ms`는 발행자의 본문 인코딩 직전부터 구독자의 디코딩
   완료까지 같은 PC의 단조 시계로 잰다. 서명 모드에는 봉투 생성과 검증을 포함한다. 에뮬레이터
@@ -33,8 +94,18 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
 - C-05는 모드별로 새 발행자 연결을 50회 수립한다. `connect_ms`는 TCP 연결 시작부터
   TLS 사용 시 핸드셰이크를 거쳐 MQTT CONNACK까지다. 인증서 로딩은 제외한다.
   지속 연결에서는 회차 첫 행에만 연결 시간을 기록한다. C-05에서는 메시지를 발행하지 않는다.
-- `summary.csv`는 모드·연결 방식별 평균 페이로드와 지연·연결 시간의 p50·p95·p99를 담는다.
-  순위는 올림으로 정한다. 재연결 50회의 p99는 해당 모드의 최댓값이다.
+- `summary.csv`는 모드·연결 방식별 평균 페이로드와 지연·연결 시간의 중앙값(p50), p95, p99,
+  최댓값(`_max`)과 유효 건수(`_n`)를 담는다. p95·p99는 순위를 올림한다. 순위가 마지막 한 건이 되는
+  p95는 20건 미만, p99는 100건 미만에서 비운다. 지속 연결 수립 30회와 재연결 50회는 p99가 비고,
+  각 모드의 지속 연결 메시지 30,000건은 두 백분위수를 모두 기록한다.
+- `trial_summary.csv`는 회차·모드별 페이로드와 지연 중앙값, 연결 시간, 실행 순서를 남긴다.
+  `paired_summary.csv`는 네 모드의 여섯 쌍에서 같은 회차의 중앙값 차이(`sec_mode − baseline`, ms)를
+  먼저 구한 뒤 그 차이들의 중앙값과 95% 구간을 기록한다. 지속 연결은 지연과 연결 시간, 재연결은
+  연결 시간을 비교한다. 시드별로 유효한 회차 쌍을 복원추출해 10,000번 중앙값을 구하고
+  2.5·97.5백분위수를 쓴다. 2쌍 미만이면 구간은 비운다. 서로 다른 실행의 시드는 합치지 않는다.
+- `summary.csv`에 CPU 이름, 실행 아키텍처, 측정 시간으로 가중한 평균 CPU 사용률을 기록한다.
+  `cpu.csv`는 첫 연결부터 마지막 연결 종료까지 약 1초마다 시스템 전체 사용률(%), 구간 길이(초),
+  UTC 종료 시각을 기록한다. 마지막 짧은 구간도 포함한다. 인증서 생성과 통계 계산은 제외한다.
 
 ## 손실률별 탐지·복원 실험
 
@@ -49,17 +120,22 @@ python -m network.experiments loss --trials 1 --kinds offset --output network/ex
 ### B-09 순수 메시지 드롭
 
 아래 예는 보간 표본에서 독립 손실과 12틱 연속 손실을 비교한다.
-5개 손실률 × 2개 채널 조건 × 2개 손실 방식 × 4개 시나리오 × 30회로 2,400행을 만든다.
+5개 손실률 × 2개 채널 조건 × 2개 손실 방식 × 5개 시나리오(정상 대조 포함) × 30회로 3,000행을 만든다.
 0%에서는 같은 기준 에피소드를 반복 표기하므로 채널·손실 방식별 행을 독립 표본으로 합치지 않는다.
-모델을 생략하면 실행마다 fr01용 모델을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
+모델을 생략하면 실행마다 fr01용 간이 모델(`--quick`)을 한 번 임시 학습한다. 미리 학습해 반복 사용할 때는
 직접 만든 신뢰할 수 있는 joblib 파일만 지정한다. 모든 실행에서 새 출력 폴더를 지정한다.
+
+`loss`와 YAML `scenario` 모두 결과 폴더의 `models.csv`에 냉장고별 모델 파일의 SHA-256 지문과
+실행 중 자동 학습 여부(`generated`)를 남긴다. `model_kind`는 파일의 보정 메타데이터에 따라
+시뮬레이션 간이 학습은 `quick`, 정식 학습은 `full`, CSV 학습은 `csv`, 확인할 수 없으면 `unknown`이다.
+정식 학습을 하려면 다음 예시의 보정 명령에서 `--quick`을 뺀다.
 
 ```sh
 python -m detection calibrate --sim 0 --quick --out detection/artifacts/fr01.joblib
 python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --intra interp --noise 1 --burst-ticks 1 12 --targets env_only both --jobs 4 --output network/experiments/results/b09-interp
 ```
 
-7종 전체와 더 긴 연속 손실을 비교하려면 위에서 만든 모델로 다음 명령을 실행한다.
+정상 대조 없이 공격 7종 전체와 더 긴 연속 손실을 비교하려면 위에서 만든 모델로 다음 명령을 실행한다.
 독립 손실과 12·30·90·180틱(2·5·15·30분) 연속 손실, 두 채널 조건, 손실률 5개,
 종류별 30개 시드로 에피소드 10,500행과 종류별 요약 350행을 만든다.
 
@@ -69,8 +145,8 @@ python -m network.experiments loss --artifact detection/artifacts/fr01.joblib --
 
 - `--rates 0 1 5 10 20`이 기본값이다. [기존 YAML](../impair/scenarios/)에서 설정을 읽는다.
   `--targets env_only`는 환경 채널만, `both`는 환경과 전력 채널 모두에 드롭을 적용한다. 기본값은 `env_only`다.
-- `--kinds offset multi defrost_replay compoff_replay`가 기본이다.
-  `none`(정상 대조), `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
+- `--kinds offset multi defrost_replay compoff_replay none`이 기본이다. `none`은 정상 대조군이다.
+  `--kinds`를 지정하면 나열한 종류만 실행한다. `spike`, `drift`, `defrost_freeze`도 선택할 수 있다.
   가상 냉장고의 전날 기록을 먼저 생성하고 정상 240분과 시나리오 90분을 평가한다.
   `spike`는 90분 동안 변조가 한 번도 발생하지 않아도 탐지 평가에서는 한 에피소드로 센다.
   위 시드 중 2037·2044·2051이 이에 해당한다. 지연은 평가 구간 시작부터 재므로 첫 변조까지의 대기도 포함한다.
@@ -143,7 +219,9 @@ BFT_NETWORK_LIVE=1 python -m network.experiments loss --mode edge --kinds defros
   `online`은 규약 v1.5에 따라 마감 전 도착한 `ok`와 `late`를 쓴다. 분이 끝나고 두 노드 모두
   해당 분의 마지막 표본(:50)이나 이후 표본을 보냈으면 즉시 닫는다. 아니면 분 끝부터 최대 90초를
   기다린다. 기한과 동시에 도착하면 구간을 먼저 닫는다. 수신 기록으로 재구성한 마감 시각을
-  경보 시각으로 사용한다. 평가기는 분 단위라 60초 이상 기다리면 탐지 지연에 1분이 더해진다.
+  경보 시각으로 사용한다. #172 평가기는 경보가 발생한 구간 기준의 탐지 지연(`delay_min`)과
+  대기까지 포함한 알림 지연(`alert_delay_min`, 소수 분)을 구분한다. 알림 지연은 회차 CSV에 기록하고
+  두 요약에 중앙값과 유효 회차 수를 남긴다. 해당 필드가 없는 이전 평가기에서는 값이 비고 건수는 0이다.
   `stored`는 저장 가능한 `ok`와 `late`를 원래 측정 분에 복원하는 사후 재생이다. 경보 시각은
   대기 없이 분 끝으로 두므로 실시간 지연으로 해석하지 않는다. InfluxDB는 실행하지 않는다.
   두 경우 모두 30초 초과~3600초 이하를 `late`, 3600초 초과를 `stale`로 판정한다.

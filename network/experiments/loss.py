@@ -18,7 +18,12 @@ from threadpoolctl import threadpool_limits
 
 from detection.binning import MinuteBinner
 from detection.calibrate import load_artifact
-from detection.engine import ENV_LOST_MIN, POWER_LOST_MIN, ChannelWatch, StreamingDetector
+from detection.engine import (
+    ENV_LOST_MIN,
+    POWER_LOST_MIN,
+    ChannelWatch,
+    StreamingDetector,
+)
 from detection.evaluate import evaluate
 from emulator._simlib import ATTACKS, DAY, FRIDGES
 from emulator.runner import INTRA_MODES, TELE_PERIOD_S, TICKS_PER_MIN, VirtualFridge
@@ -28,7 +33,7 @@ from gateway.collector.integrity import verify
 from network.impair.scenario import NetemScenario
 from network.metrics import ages
 
-from .pipeline import append_rows
+from .pipeline import append_rows, model_record
 from .reports import EPISODE_FIELDS
 from .runtime import ROOT
 
@@ -311,7 +316,7 @@ def summarize(rows, *, by_kind=False):
         detected = [r["detected"] for r in group if r["detected"] is not None]
         out = dict(zip(keys, key), trials=len(group), episodes=len(detected), hits=sum(detected),
                    detection_rate=statistics.mean(detected) if detected else None)
-        for field in ("msg_received_ratio", "late_ratio", "stale_ratio", "delay_min",
+        for field in ("msg_received_ratio", "late_ratio", "stale_ratio", "delay_min", "alert_delay_min",
                       "MAE_reported", "MAE_restored", "MAE_reported_all", "MAE_restored_all",
                       "reported_min", "restored_min", "delay_obs_min"):
             values = [r[field] for r in group if r.get(field) is not None and math.isfinite(r[field])]
@@ -339,15 +344,19 @@ def summarize(rows, *, by_kind=False):
 def run(args, artifact):
     profiles = cases(args.mode, args.targets, args.rates, args.intra, args.noise, args.burst_ticks,
                      args.edge_delay_ms)
+    model.cache_clear()
+    records = []
     tasks = []
     for index in range(args.fridges):
         selected = [replace(p, fridge_index=index, random_start=args.random_start) for p in profiles]
         path = args.models / f"fr{index + 1:02}.joblib" if args.models else artifact
         if args.models and not path.is_file():
             raise ValueError(f"냉장고별 모델이 없습니다 ({path})")
+        records.append(model_record(selected[0].fridge_id, path, args.models is None and args.artifact is None))
         tasks.extend((path, kind, args.seed + i, i + 1, selected)
                      for i in range(args.trials) for kind in args.kinds)
     args.output.mkdir(parents=True, exist_ok=False)
+    append_rows(args.output / "models.csv", records)
     rows = []
 
     def save(batch):
@@ -395,7 +404,7 @@ def main(argv):
     cli.add_argument("--targets", nargs="+", choices=TARGETS, default=["env_only"])
     cli.add_argument("--rates", type=int, nargs="+", choices=RATES, default=RATES)
     cli.add_argument("--kinds", nargs="+", choices=(*CORE, "none", "spike", "drift", "defrost_freeze"),
-                     default=CORE)
+                     default=(*CORE, "none"))
     args = cli.parse_args(argv)
     if args.fridges > 1 and not args.models:
         cli.error("여러 냉장고를 시험하려면 --models를 지정하세요")
