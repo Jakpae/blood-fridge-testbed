@@ -120,18 +120,21 @@ def test_long_power_outage_does_not_build_up_score(art, normal):
 
 
 def test_power_missing_in_current_minute_is_unknown_state(art, normal):
-    """새 열모델은 지금 분의 상태도 쓴다. 지금 분의 전력만 빠져도 직전 상태로 단정하지 않는다."""
+    """새 열모델은 지금 분의 상태도 쓴다. 지금 분의 전력만 빠져도 직전 상태(정지)로 단정하지 않는다.
+    켜졌을 수도, 아닐 수도 있으므로 가능한 범위 안이면 판단을 미루고(NaN), 밖이면 벗어난 만큼만 센다."""
     df, (u, _, _) = normal
-    on = [i for i in np.flatnonzero(np.diff(u) == 1) + 1 if i > 60][0]
-    eng = StreamingDetector(art)
-    for i, r in enumerate(df.iloc[:on].itertuples()):
-        eng.process(i * 60_000, r.T_rep, r.P_rep, r.W, r.Ta)
-    known = StreamingDetector(art)
-    known.load_state(eng.state_dict())
-    r = df.iloc[on]
-    a = known.process(on * 60_000, r.T_rep, r.P_rep, r.W, r.Ta).signals["thermal"]
-    b = eng.process(on * 60_000, r.T_rep, r.P_rep, np.nan, np.nan).signals["thermal"]
-    assert np.isfinite(a) and np.isnan(b)       # 켜졌을 수도, 아닐 수도 있으므로 판단을 미룬다
+    unknown = []
+    for on in [i for i in np.flatnonzero(np.diff(u) == 1) + 1 if i > 60][:4]:
+        eng, known = StreamingDetector(art), StreamingDetector(art)
+        for i, r in enumerate(df.iloc[on - 40:on].itertuples()):
+            eng.process(i * 60_000, r.T_rep, r.P_rep, r.W, r.Ta)
+        known.load_state(eng.state_dict())
+        r = df.iloc[on]
+        a = known.process(40 * 60_000, r.T_rep, r.P_rep, r.W, r.Ta).signals["thermal"]
+        b = eng.process(40 * 60_000, r.T_rep, r.P_rep, np.nan, np.nan).signals["thermal"]
+        assert np.isfinite(a) and (np.isnan(b) or abs(b) <= abs(a) + 1e-9)
+        unknown.append(np.isnan(b))
+    assert any(unknown)
 
 
 def test_short_power_block_does_not_lower_score(art):
