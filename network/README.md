@@ -86,7 +86,7 @@ python -m network.attacks --tls --cafile gateway/certs/generated/ca.crt   # 8883
 | `unknown_node` | `unknown_node` | 키 목록에 없는 노드 ID로 보낸다 |
 | `id_spoof` | `id_mismatch` | 한 노드 본문을 다른 노드 토픽으로 발행한다 |
 | `replay`, `boot_rewind` | `replay` | 가로챈 정상 표본을 다시 보낸다 (`--capture-seconds`로 먼저 수집) |
-| `stale_replay` | `stale` | 게이트웨이가 받지 못한 프레임을 3600초 넘게 지나 재전송한다. 이미 받은 프레임이면 `replay`로 먼저 막힌다. 단위 시험에서만 확인하며 명령줄 도구는 보내지 않는다 |
+| `stale_replay` | `stale` | 게이트웨이가 받지 못한 프레임을 3600초 넘게 지나 재전송한다. 이미 받은 프레임이면 `replay`로 먼저 막힌다. 명령줄 도구는 보내지 않고, 아래 EXP-A 실행기와 단위 시험에서 확인한다 |
 | `no_tag` | `malformed` | `tag` 필드를 지운다 |
 | `bad_json` | `malformed` | JSON으로 읽을 수 없는 페이로드를 보낸다 |
 | `non_ascii_tag` | `auth_fail` | 비ASCII 문자 태그를 보낸다. 검증 함수가 예외로 멈추지 않는지 확인한다(#78) |
@@ -98,6 +98,29 @@ python -m network.attacks --tls --cafile gateway/certs/generated/ca.crt   # 8883
 - **계정과 client ID**: 게이트웨이는 계정마다 client ID를 하나로 정해 두고 다른 ID의 접속을 거부한다(#135). `--username`을 주면 그 계정의 ID를 자동으로 쓴다. 같은 계정의 노드가 접속해 있으면 그 연결이 끊기므로, 지금 쓰지 않는 계정으로 시험한다. ID 도용이 거부되는지 볼 때만 `--client-id`로 바꾼다.
 - **시계 조작 계열**: NTP 위조처럼 노드 시계를 틀어지게 만든 상황을 모사한다. 키 없는 공격자는 `future`까지 가지 못하고 `auth_fail`에서 막힌다(서명 검사가 신선도 검사보다 먼저다). 거부된 메시지는 게이트웨이의 `(boot, seq)`를 갱신하지 않는다. 그래서 큰 `boot`를 써도 실제 노드의 다음 메시지에 영향이 없다. 운영 키에는 쓰지 않는다.
 - 발행 뒤 실제 판정은 `python -m network verdict <gateway.db>`로 확인한다. 30초~1시간 지연은 거부가 아니라 `late` 수용임에 유의한다(규약 v1.2).
+
+### EXP-A 반복 실험 (`campaign.py`, 실험 설계 5.1절)
+
+127.0.0.1에만 묶은 임시 Mosquitto에서 공격을 회차마다 한 번씩 무작위 순서로 보내고, 그 사이에 정상 표본을 섞는다. 게이트웨이 역할의 구독자가 `gateway/collector/integrity.py`의 `verify()`로 판정하고, 수집기처럼 `ok`·`late`일 때만 `(boot, seq)`를 갱신한다. 정상 노드와 공격자는 서로 다른 MQTT 연결이며, 메시지를 하나 보내고 판정이 기록된 뒤 다음을 보낸다. 노드 키는 실행할 때마다 메모리에서 새로 만든다.
+
+```sh
+python -m network.attacks.campaign --output network/experiments/results/expa-20261222   # 공격별 100회, 정상 2,000건, 시드 1000부터
+python -m network.attacks.campaign --output out --trials 5 --normal 40 --offline          # 브로커 없이 판정 논리만
+```
+
+| 시나리오 | 보내는 것 | 기대 판정 |
+| --- | --- | --- |
+| A-01 | `no_signature`, `no_tag`, `bad_json`, `non_ascii_tag` | `auth_fail`, `malformed` |
+| A-02~A-04 | `forged_signature`, `id_spoof`, `unknown_node` | `auth_fail`, `id_mismatch`, `unknown_node` |
+| A-05 | 게이트웨이가 방금 받은 정상 표본 재전송 | `replay` |
+| A-06 | 노드가 재부팅해 새 `boot`로 보낸 뒤 이전 `boot`의 프레임 재전송 | `replay` |
+| A-07 | 가로채 전달되지 않은 프레임을 3600초 넘게 지나 재전송 / 대조: 60~120초 늦은 정상 프레임 | `stale` / `late` |
+| A-08 | 시계가 틀어진 정상 노드 (`future_ts`, `past_stale`) | `future`, `stale` |
+| A-10 | 정상 표본 | `ok` |
+
+- 출력: `verdicts.csv`(메시지별 판정), `verdict_summary.csv`(공격별 건수, 일치율, Clopper-Pearson 양측 95% 하한, 판정 분포), `meta.json`. 기대와 다른 판정이 하나라도 있으면 종료 코드 1이다.
+- 하지 않는 것: A-09(중간자 변조), A-03의 ACL 차단(익명 브로커라 계정이 없다), TLS(8883) 경로, 수집기 재시작 직후의 재전송. 판정은 실제 Compose 수집기가 아니라 같은 `verify()`와 갱신 규칙으로 한다.
+- 2026-12-22 결과(`main` 7360092, 공격별 100회, 정상 2,207건): 공격 13종 모두 100/100으로 기대한 판정에 막혔다(95% 하한 0.964). 정상 표본은 모두 `ok`였다(95% 하한 0.998). 3,507건에 4초 걸렸다.
 
 ## `impair/` — `tc netem` 손상 주입
 
