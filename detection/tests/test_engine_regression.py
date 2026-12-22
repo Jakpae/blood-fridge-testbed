@@ -1,4 +1,4 @@
-"""스트리밍 엔진이 simulation/의 배치 탐지와 같은 결과를 내는지 확인한다.
+"""스트리밍 엔진이 배치 탐지(detection/batch.py)와 같은 결과를 내는지 확인한다.
 
 비교 방법
 - 같은 데이터 구간(공격 시작 240분 전 ~ 90분 후)을 배치와 스트리밍에 똑같이 넣는다.
@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from detection._simlib import sim_detect
+from detection.batch import raw_signals
 from detection.engine import FINAL_MODULES, StreamingDetector
 
 import attacks  # simulation/ (detection._simlib가 sys.path에 넣어 둔다)
@@ -41,7 +42,7 @@ def test_signals_equal_causal_batch(art):
     df = episode("offset")
     res = stream(art, df)
     for t in list(range(35, len(df), 23)) + [len(df) - 1]:
-        sig, _ = sim_detect.raw_signals(df.iloc[:t + 1].reset_index(drop=True), art)
+        sig, _ = raw_signals(df.iloc[:t + 1].reset_index(drop=True), art)
         for k in ("z_T", "z_P", "maha", "virtual", "thermal", "thermal_P", "switch", "switch_P"):
             a, b = res[t].signals[k], sig[k][t]
             assert (np.isnan(a) and np.isnan(b)) or a == pytest.approx(b, abs=1e-9), f"t={t} {k}: {a} vs {b}"
@@ -50,7 +51,7 @@ def test_signals_equal_causal_batch(art):
 @pytest.mark.parametrize("kind", ["offset", "multi", "defrost_replay", "compoff_replay"])
 def test_alarm_matches_batch(art, kind):
     df = episode(kind)
-    sig, _ = sim_detect.raw_signals(df, art)
+    sig, _ = raw_signals(df, art)
     batch = sim_detect.alarms(sim_detect.scores(sig, art), art, FINAL_MODULES)
     res = stream(art, df)
     live = np.array([r.alarm for r in res])
