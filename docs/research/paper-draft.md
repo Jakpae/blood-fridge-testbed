@@ -1,9 +1,9 @@
-# 논문 초안 1~2장: 서론 및 관련 연구 (`paper-draft.md`)
+# 논문 초안 1~4장: 서론, 관련 연구, 시스템 아키텍처 및 탐지 엔진 (`paper-draft.md`)
 
 - **국문 가제**: 대역 외 전력 계측과 경량 인증 MQTT 기반 혈액 냉장고 센서 위변조 실시간 탐지·복원 테스트베드 설계 및 네트워크 성능 평가
 - **영문 가제**: *Out-of-Band Power-Assisted Real-Time Detection and Temperature Reconstruction of Stealthy Sensor Tampering in Blood Cold-Chain Refrigerators: Testbed Design and Network Evaluation*
-- **작성 범위**: 1장(서론), 2장(관련 연구) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌(학술 논문 25편 + 보관 규정 1건 + 2026년 공식 경보 1건·보도 2건) 기준
-- **집필 원칙**: 실험 결과 수치(탐지 지연, 복원 오차, 차단율, 처리 시간 등)는 본 실험(#8 및 실물 데이터 수집) 완료 후 3~5장 집필 단계에서 반영하며, 본 초안에는 포함하지 않는다.
+- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.5), [`threat-model.md`](threat-model.md), `detection/` 및 `simulation/` 현재 `main` 기준
+- **집필 원칙**: 5장의 본 실험 결과 수치(실시간 손실·지연, B-09 재측정, EXP-C 보안 오버헤드 등)는 측정 완료 후 별도로 반영하며, 본 초안에는 포함하지 않는다. 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 함께 표기한다.
 
 ---
 
@@ -110,6 +110,187 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 
 ---
 
+## 3. 시스템 아키텍처 및 위협 모델 (System Architecture & Threat Model)
+
+본 장에서는 암호학적 전송 보호(제1 방어선)와 대역 외 전력 계측 기반 물리 교차 검증(제2 방어선)의 책임 경계를 명확히 분리한 테스트베드 구조, 통신 무결성 규약(`v1.5`, [`docs/interfaces.md`](../interfaces.md)), 그리고 2계층 공격자 모델 및 핵심 신뢰 가정([`threat-model.md`](threat-model.md))을 정의한다. OT 보안의 일반 분류 체계는 NIST SP 800-82 Rev. 3 [[30](https://doi.org/10.6028/NIST.SP.800-82r3)]을 참고하였다.
+
+### 3.1 테스트베드 전체 구조 및 신뢰 경계
+
+본 테스트베드는 그림 1과 같이 **비신뢰 영역(제어망)**, **신뢰 영역 1(대역 외 계측 채널)**, **신뢰 영역 2(게이트웨이 TCB 및 격리망 `10.42.0.0/24`)**의 세 구역으로 나뉜다. 실제 의료기관 혈액 보관 장비에는 일절 연결하지 않으며(`AGENTS.md` 2-6), 1차 논문(`D1` 안 B)에서는 소프트웨어 에뮬레이터(`emulator/`)와 ESP32 노드를 격리망 게이트웨이에 연결해 검증한다.
+
+![Fig. 1. 시스템 아키텍처 및 신뢰 경계 다이어그램](../figures/system-architecture-ko.png)
+
+*Fig. 1. 제안 테스트베드의 3개 신뢰 구역(비신뢰 제어망 `env`, 신뢰 1 대역 외 계측 `pwr`, 신뢰 2 게이트웨이 TCB)과 데이터·제어 흐름(`docs/figures/system-architecture-ko.png`). 실물 대신 `emulator/`가 `pwr`과 `env`를 모사하며, `gt`는 평가 전용 정답 데이터로 탐지기(`det`)에 전달하지 않는다.*
+
+각 구성요소의 역할과 신뢰 경계는 다음과 같다([`docs/interfaces.md`](../interfaces.md) 1장).
+
+1. **전력 노드(`pwr`, 신뢰 영역 1)**: 냉장고 AC 전원선에서 비접촉 변류기(CT)와 `PZEM-004T` 계측 모듈로 유효전력(`W`), 전압(`V`), 전류(`I`), 역률(`PF`), 누적 전력량(`Wh`)을 측정하고, 외기(실내) 온도(`Ta`)를 함께 수집해 `bft/v1/{site}/{fridge}/pwr/tele`로 발행한다. 외기 온도 `Ta`는 열모델의 외란 입력이므로, 공격자가 `Ta`까지 오염시켜 역산 결과를 왜곡하지 못하도록 신뢰 채널(`pwr`) 쪽에 배치한다([`docs/interfaces.md`](../interfaces.md) 1장). 실운영 환경에서는 `pwr` 경로를 제어망과 물리적·네트워크 계층(유선·별도 VLAN·격리 AP 등)으로 완전히 분리해야 하나, 본 테스트베드 MVP에서는 동일 격리망 브로커 위에서 **노드별 독립 MQTT 계정과 독립 32바이트 HMAC 키**로 논리적 분리를 구현한다.
+2. **환경 노드(`env`, 비신뢰 영역)**: 냉장고의 표시 온도(`T`)와 증발기 배관 표면 온도(`Te`; 냉매 흡입 압력 `P`의 비침습 대체 신호, 선택적으로 `P`·응축기 온도 `Tc` 지원)를 측정해 `bft/v1/{site}/{fridge}/env/tele`로 발행한다. 제어망에 노출된 **공격 대상 노드**로 가정하며, 네트워크 공격(계층 1)뿐 아니라 센서·펌웨어 장악 후 정상 서명된 거짓 값을 발행하는 위장 공격(계층 2)까지 발생할 수 있다.
+3. **게이트웨이 TCB(`gateway/`, 신뢰 영역 2)**: 격리망(`10.42.0.0/24`) 내에서 Docker Compose로 실행되는 신뢰 컴퓨팅 기반(Trusted Computing Base)이다.
+   - **Mosquitto 브로커**: 노드·서비스별 계정과 Dynamic Security ACL(기본 거부 정책)을 강제한다(`gateway/broker/policy.py`). 기본 구성에서는 평문 포트 `1883`을 게이트웨이 호스트 내부(`127.0.0.1`)에만 열고, 격리망 노출은 `8883`(TLS)만 허용한다(`1883` 격리망 개방은 EXP-C 평문 비교 실험 시 별도 구성으로만 수행; [`docs/interfaces.md`](../interfaces.md) 2장). TLS CA 개인키는 `certs/private/ca.key`로 분리해 일회성 `cert-init` 작업에만 마운트하고 평상시 오프라인 백업 후 분리 보관이 가능하며, 노드에는 공개 `ca.crt`만 배포한다(`gateway/certs/README.md`).
+   - **수집기(`collector`)**: 모든 서명 토픽(`pwr/tele`, `env/tele`, `gt/tele`, `det/est`, `det/alarm`)을 구독해 무결성 검증 결과를 전량 SQLite `verdict` 로그에 기록하고, 수용 판정(`ok`, `late`)을 받은 측정값만 InfluxDB(`tele` 버킷, 평가 정답 `gt/tele`는 별도 `gt` 버킷)에 저장한다(`gateway/collector/integrity.py`, [`docs/interfaces.md`](../interfaces.md) 7장).
+   - **시간 동기화(`chrony`)**: 격리망 로컬 NTP(UDP 123) 서버를 제공한다. 노드는 부팅 시와 1시간마다 SNTP로 시각을 동기화하며, 동기화 전(`status.sync=false`)에는 `tele`를 발행하지 않는다([`docs/interfaces.md`](../interfaces.md) 5장).
+4. **실시간 탐지 엔진(`det`) 및 평가 정답(`gt`)**: `det`은 게이트웨이 내부에서 별도 프로세스로 실행되며 `pwr/tele`와 `env/tele`만 구독하고 `det/est`(1분 추정값)와 `det/alarm`(경보 이벤트)을 서명 발행한다. `gt/tele`는 에뮬레이터만 발행하는 실제 온도·문 열림·공격 라벨 정답 데이터이며, 브로커 ACL로 `det`의 `gt/#` 구독을 차단하고 평가 계정(`eval`)만 읽도록 격리한다(`gateway/broker/policy.py`).
+5. **대시보드 및 경보(`dashboard/`)**: 별도 Compose 스택으로 실행되며, 구독 전용 `dashboard` 계정(`pwr`/`env`/`det`의 `status`와 `det/alarm`만 수신 허용, `gt/status` 제외; `gateway/broker/policy.py`)으로 경보 브리지·Prometheus·Grafana를 구동한다.
+
+### 3.2 통신 규약 및 무결성 설계 (규약 `v1.5`)
+
+모든 구성요소는 공개 인터페이스 규약 `v1.5`([`docs/interfaces.md`](../interfaces.md))를 단일 기준으로 삼는다. 노드 전체 식별자는 `{site}/{fridge}/{node}`(기본 `lab01/fr01/{node}`) 형식이며, MQTT 토픽은 `bft/v1` 접두사를 사용한다. 측정값(`tele`)과 경보(`det/alarm`)는 QoS 1·비유지(`retain=false`), 온라인 상태(`status`)는 QoS 1·유지(`retain=true`) 및 유언 메시지(LWT, `{"online":false}`)로 발행한다.
+
+**서명 봉투 구조.** `tele`, `det/est`, `det/alarm`의 페이로드는 `simulation/integrity.py`에서 계승해 밀리초 시각(`ts`)과 부팅 카운터(`boot`)를 추가한 UTF-8 JSON 이중 봉투 `{"body":"...","tag":"..."}`를 사용한다([`docs/interfaces.md`](../interfaces.md) 3장). `body`는 공백 없는 압축 JSON **문자열**로 담고, `tag`는 노드별 32바이트 사전 공유 키로 계산한 $\text{HMAC-SHA256}(K_{\text{id}}, \text{UTF-8}(\text{body}))$의 소문자 16진수 64자 문자열이다. 수신 측은 `body`를 재직렬화하지 않고 수신된 UTF-8 바이트 그대로 검증하므로, C(ESP32)와 Python(게이트웨이·탐지기) 간 부동소수점 표기 차이로 인한 검증 실패를 원천 차단한다.
+
+**시간 정렬 및 주기.** 노드는 1 Hz로 샘플링하고 10초마다 평균값을 발행한다(`TELE_PERIOD_S = 10`). `ts`는 UTC 기준 10초 구간(`:00, :10, ..., :50`)의 **시작 시각**(Unix epoch ms)으로 정렬하여 한 분에 속하는 6개 메시지가 정확히 같은 UTC 1분 구간에 귀속되게 한다([`docs/interfaces.md`](../interfaces.md) 5장). 에뮬레이터 가속 재생(`speed > 1`) 시에는 시뮬레이션 시각을 `ts`에 넣고 탐지기는 `--clock=message` 모드로 신선도 검사를 비활성화한다.
+
+**접근 제어 및 클라이언트 ID 바인딩.** Mosquitto Dynamic Security는 기본 거부(`defaultACLAccess`: `publishClientSend`, `publishClientReceive`, `subscribe` 모두 `false`, `unsubscribe`만 `true`) 정책 아래, 비밀번호를 PBKDF2-HMAC-SHA512(12바이트 salt, 100,000회 반복)로 해시 저장하고 계정마다 고정 `clientid`를 강제한다(`gateway/broker/policy.py`, `gateway/collector/topology.py`). 예컨대 수집기는 `gateway`, 탐지기는 `det-{site}-{fridge}`, 대시보드는 `bft-dashboard-bridge`, 전력·환경 노드는 `{site}-{fridge}-{node}`로 고정되어 타 계정의 `clientid` 도용 및 연결 강제 해제를 방지한다.
+
+**8단계 무결성 검증 및 `late` 수용.** 게이트웨이 수집기와 실시간 탐지기는 동일한 `verify()` 함수(`gateway/collector/integrity.py`, `detection/integrity.py`)를 공유하여 아래 순서로 검사하고 **최초 실패 코드**를 `verdict`에 기록한다([`docs/interfaces.md`](../interfaces.md) 6장).
+
+1. **구문·스키마(`malformed`)**: UTF-8 JSON 파싱 실패, `NaN`/`Infinity` 상수(`parse_constant`), `body`/`tag`/`id` 문자열 또는 `v` 객체 누락, `boot`·`seq`·`ts`의 엄격한 정수 범위($0 \le x < 2^{63}$) 위반.
+2. **미등록 노드(`unknown_node`)**: `body.id`가 키 저장소에 없음.
+3. **토픽-ID 불일치(`id_mismatch`)**: `topic.rpartition("/")[0] != "bft/v1/" + id`.
+4. **서명 검증(`auth_fail`)**: `tag`의 비ASCII 여부 차단(`tag.isascii()`) 후 `hmac.compare_digest` 상수 시간 비교 실패.
+5. **순번 단조성(`replay`)**: `(boot, seq)`가 디스크에 영속화된 해당 노드의 마지막 수신값보다 사전순으로 작거나 같음. 재시작 직후를 노린 재전송을 막기 위해 수집기와 탐지기 모두 마지막 카운터를 디스크에 저장한다.
+6. **과거 기한 초과(`stale`)**: `age = now_ms - ts`가 한도를 초과. 규약 `v1.2` 이후 **`tele` 토픽과 `det/*` 토픽의 한도가 다르다**—`tele`는 펌웨어 오프라인 보관 한도(10초 표본 360개 = 3,600 s)와 일치시켜 **3,600 s(`TELE_LIMIT_MS`) 초과**만 `stale`로 거부하고, 실시간 추론·경보인 `det/est`·`det/alarm`은 **30 s(`FRESH_MS`) 초과** 시 `stale`로 거부한다(`gateway/collector/integrity.py:6-7, 57-59`).
+7. **미래 시각(`future`)**: `ts - now_ms > 5,000 ms` (`age < -5,000`, `gateway/collector/integrity.py:60`).
+8. **지연 수용(`late`) 및 정상(`ok`)**: `tele` 토픽에서 `30 s < age <= 3,600 s`이면 거부하지 않고 **`late`로 수용**하여 `ok`와 동일한 시계열 버킷에 불리언 필드 `late=true`를 붙여 저장한다(시리즈 분리를 막기 위해 태그가 아닌 필드로 기록; [`docs/interfaces.md`](../interfaces.md) 7장, `gateway/collector/integrity.py:62`). **`ok`와 `late` 모두** 마지막 `(boot, seq)`를 갱신하므로, 동일 `late` 표본의 재전송은 `replay`로 거부된다. 실시간 탐지기는 자기 1분 구간이 닫히기 전에 도착한 `late` 표본을 `ok`와 동일하게 사용한다(규약 `v1.5`).
+
+**늦게 발행된 `det/*` 시각 규칙 및 채널 두절 경보 분리 (규약 `v1.5`).** `det/est`와 `det/alarm`의 `ts`는 원칙적으로 집계 구간 끝 시각(`bin_ts + 60 s`)이나, 표본을 기다리느라 구간 종료 후 **15 s(`BACKDATE_MAX_MS`)를 초과**해 내보내면 발행 시각을 `ts`로 기록해 30 s `stale` 한도에 걸리지 않게 한다(`detection/service.py:23, 330, 336-347`, [`docs/interfaces.md`](../interfaces.md) 4장). 수신·평가 측은 `ts`가 아닌 `bin_ts`로 해당 분을 식별하며, 같은 시각에 복수 메시지가 발생할 때는 `ts`를 1 ms씩 증가시켜 덮어쓰기를 방지한다. 또한 `det/alarm`의 `module`이 `"power_lost"`(`v1.3`/`v1.4`) 또는 `"env_lost"`(`v1.5`)이면 위변조 경보가 아닌 **채널 두절 경보**로 구분한다. 두 경보는 `sensors="?"`로 발행되며 평가 및 대시보드 알림에서 위변조 경보와 별도 집계·표시된다.
+
+### 3.3 공격자 모델, 핵심 가정 및 공격 표면 매핑
+
+2026년 냉장설비 원격 제어기(`Danfoss AK-SC/AK-SM`, `Copeland xweb`, `Dixell xweb`) 침해 전반에 대한 CERT-FR 공식 경보(`CERTFR-2026-ALE-012`, [[17](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/)])와 프랑스 슈퍼마켓·혈액원(EFS) 피해 보도([[18](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [19](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)])—여기서 공식 경보 [[17](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/)]는 피해 기관을 특정하지 않으며 슈퍼마켓·EFS 사례는 보도 [[18](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/), [19](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)]에 근거한다—및 CPS 스텔스 공격 문헌([[1](https://doi.org/10.1145/1952982.1952995), [3](https://doi.org/10.1145/2976749.2978388), [5](https://doi.org/10.1109/ALLERTON.2009.5394956)])을 바탕으로 공격자를 두 계층으로 모델링한다([`threat-model.md`](threat-model.md) 4장).
+
+- **계층 1 — 제어망 네트워크 공격자**: 제어망(Wi-Fi/Ethernet) 트래픽을 도청(평문 1883 환경)하거나 미서명·위조 서명·타 노드 ID 사칭 메시지를 주입하고, 가로챈 정상 봉투를 단순 재전송하거나 `boot` 되감기·장기 지연 재전송을 수행할 수 있다. 유효한 HMAC 키, TLS 서버 개인키, `pwr` 채널 및 게이트웨이 내부에는 접근할 수 없다. 제1 방어선(TLS·ACL·`clientid` 바인딩·8단계 검증)이 대응한다.
+- **계층 2 — 제어망·설비 장악 공격자**: 냉장설비 공급업체 침해(원격 관리 경로 추정 [[19](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)])나 제어망 침투를 통해 제상 일정·히터(`"notamment les plages de dégivrage"`, [[17](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/)])를 강제 가동하거나 압축기를 정지시키면서, 동시에 장악한 `env` 노드와 키($K_{\text{env}}$)로 거짓 `T`·`Te`/`P`를 **유효한 서명과 최신 `(boot, seq, ts)`**로 발행한다. 테스트베드가 다루는 물리 공격 시나리오 7종(`simulation/attacks.py`)은 단순 센서 조작 4종(`offset`, `spike`, `drift`, `multi`)과 제어 조작 결합 위장 공격 3종(`defrost_freeze`, `defrost_replay`, `compoff_replay`)이다. 제2 방어선(4장)이 대응한다.
+
+**핵심 신뢰 가정(A1~A4, [`threat-model.md`](threat-model.md) 3장).** 본 연구의 보안 보장은 다음 네 가지 가정 위에 성립한다.
+- **A1 (핵심 — 계측 채널 격리)**: `pwr` 노드, AC 전원선 계측부(CT/`PZEM-004T`), 외기 온도 센서(`Ta`), `pwr` 전송 경로 및 키($K_{\text{pwr}}$)에는 공격자가 접근·변조·차단·위조할 수 없다.
+- **A2 (TCB 무결성)**: 게이트웨이 호스트, Mosquitto 브로커, 수집기, 실시간 탐지기, `chrony` NTP 서버, SQLite `verdict` 및 InfluxDB 저장소는 침해되지 않았다.
+- **A3 (정상 보정 데이터)**: `calibrate`에 투입되는 학습·검증·보정 기간 데이터(시뮬레이션 정상 구간 또는 실측 4일 이상)는 위변조가 없는 정상 운전이다.
+- **A4 (전력 상태 분리성)**: 대상 냉장고는 정속형 압축기와 제상 히터를 갖추어 대기·냉각·제상 상태가 유효전력 수준으로 구분된다.
+
+**범위 밖(Out of Scope, [`threat-model.md`](threat-model.md) 6장).** ① **A1 위반**: `pwr` 노드·키·경로 동시 침해, 전원선 계측기 우회·더미 부하 주입, 공격 전 구간에 걸친 `pwr` 완전 차단(단기·간헐 두절은 4.4절의 이중 경계 검사와 `power_lost`로 완화), MVP 공유 AP 자체 장악; ② **A2~A4 위반**: 게이트웨이/NTP 루트 장악, 보정 데이터 포이즈닝, 인버터 가변속·펠티어 냉장고; ③ **전력 비관측 외란 및 기타**: 문 강제 개방·외부 열풍기 가열, 냉매 누설 등 기계적 고장과 공격의 자동 구분, 1 °C 미만 과냉 은폐 공격(현재 단측 `ONE_SIDED_LOW` 검사), 실제 의료기관 혈액 보관 장비 연결.
+
+표 2는 구성요소별 공격 표면과 두 방어 계층 및 `verdict` 코드의 매핑을 정리한 것이다. *(※ `threat-model.md`는 현재 일부 절에 `v1`/`v1.2` 표기가 남아 있으나, 표 2는 현행 `main`의 규약 `v1.5` 및 `network/attacks/campaign.py` 기준으로 기술하였다.)*
+
+**Table 2. 공격 표면별 위협, 방어 계층 및 규약 `v1.5` 판정 매핑**
+
+| 공격 표면 / 유형 | 세부 시나리오 | 제1 방어선 (전송·프로토콜) | 제2 방어선 (물리·채널 감시) | 기대 `verdict` / 상태 | 범위 |
+| --- | --- | --- | --- | --- | :---: |
+| **형식·서명 누락** (`A-01`) | `no_tag`, `bad_json` / `no_signature`, `non_ascii_tag` | 8단계 검증 1·4단계(`parse_constant`, `tag.isascii()`) | — | `malformed` / `auth_fail` | 범위 내 (EXP-A) |
+| **서명 위조·사칭** (`A-02`~`A-04`) | `forged_signature`, `id_spoof`, `unknown_node` | 2·3·4단계 + Dynamic Security ACL + 고정 `clientid` | — | `auth_fail`, `id_mismatch`, `unknown_node` | 범위 내 *(ACL·`clientid`는 별도 검증)* |
+| **재전송·되감기** (`A-05`, `A-06`) | `replay`, `boot_rewind` | 5단계 `(boot, seq)` 디스크 영속 단조 검사 | — | `replay` | 범위 내 (EXP-A) |
+| **지연·시계 오차** (`A-07`, `A-08`) | `stale_replay`, `past_stale` / `future_ts` / `late_control`(대조) | 6·7·8단계 (`tele`: 30~3,600 s `late`, `>3,600 s` `stale`; `det/*`: `>30 s` `stale`; 미래 `>5 s` `future`) | 마감 전 도착한 `late`만 실시간 모델 투입; 초과 시 `env_lost` 가능 | `stale`, `future`, `late`(수용) | 범위 내 (EXP-A) |
+| **중간자 변조** (`A-09`) | 제어망 평문 패킷 변조 | TLS 8883 + HMAC-SHA256 | — | *(미구현, 향후 확장)* | 제외(`A-09`) |
+| **`env` 단독 센서 위조** | `offset`, `spike`, `drift` | 통과 (`ok`) | 8개 모듈 + 원인 `T` → 가상 센서 복원(`virtual`) | `ok` → `det/alarm` | 범위 내 |
+| **제어 조작 + `T`,`P` 일관 위장** | `multi`, `defrost_freeze`, `defrost_replay`, `compoff_replay` | 통과 (`ok`) | `pwr` 기반 열모델 CUSUM + 원인 `T+P` → 열모델 복원(`thermal`) | `ok` → `det/alarm` | 범위 내 |
+| **제어망·전력 채널 두절·지연 방해** | 단기 손실, 간헐 드롭, `>90 s` 메시지 지연 | `tele` `late` 수용(≤3,600 s) | `power_lost`/`env_lost` 별도 경보, 전력 결측 이중 경계 검사 | `ok`/`late` → 두절 경보 | 범위 내 |
+| **`pwr` 침해·물리 우회·장기 마비** | A1 위반(동시 위조, 더미 부하, 장기 단선) | — | 역산 근거 소실·우회 가능 | 탐지 불가 | **범위 밖** |
+| **문 개방·고장·인버터·과냉 은폐** | A2~A4 위반 및 비관측 외란 | — | 현 모델 미대응 | 한계 | **범위 밖** |
+
+---
+
+## 4. 전력 기반 실시간 위변조 탐지 및 온도 복원 엔진 (Detection & Reconstruction Engine)
+
+본 장에서는 배치 기준선(`simulation/models.py`, `simulation/detect.py`, `simulation/step2_train.py`)을 미래 데이터 없이 1분 단위로 동작하도록 이식하고 규약 `v1.5` 결측·지연·채널 두절 대응을 통합한 실시간 스트리밍 엔진(`detection/`)의 설계를 기술한다. 모든 수식과 상수에는 근거 파일 및 행 번호를 병기한다.
+
+```mermaid
+flowchart TD
+    IN_P["pwr/tele (10 s)<br/>W, V, I, PF, Wh, Ta"] --> VER["8단계 무결성 검증<br/>gateway/collector/integrity.py"]
+    IN_E["env/tele (10 s)<br/>T, Te (또는 P)"] --> VER
+    VER -->|"ok 또는 late"| BIN["MinuteBinner (UTC 1분 평균)<br/>양 노드 완료 시 즉시 / 최대 90 s 대기<br/>Te → psat_r134a(Te)"]
+    VER -->|"거부 코드"| DROP["폐기 · verdict 집계"]
+    BIN -->|"마감 뒤 도착"| LATE_DROP["실시간 제외 · 계수"]
+    BIN -->|"1분 구간 (T, P, W, Ta)"| CW["ChannelWatch<br/>power_lost / env_lost"]
+    BIN -->|"1분 구간 (T, P, W, Ta)"| GMM["PowerState (3-성분 GMM)<br/>def_floor & min_defrost=5분"]
+    GMM -->|"u, d, since"| VT["VirtualTemp (HGBR)<br/>Tsat(P) 지연 특징 → Tv"]
+    GMM -->|"u, d, since"| TH["ThermalModel (Huber + HGBR)<br/>도메인 게이트 & 30분 개루프"]
+    TH -->|"W 결측 시 이중 경계"| SIG["8개 원신호 & 표준화<br/>z_T, z_P, maha, cusum_T,<br/>virtual, virtual_pt, thermal, switch"]
+    VT --> SIG
+    SIG --> CUS["강건 CUSUM / 점별 임계값<br/>(thermal 단측 k=2.0, 그 외 k=1.0)"]
+    CUS -->|"예열 30분 이후 경보"| ATTR["원인 판별 attribute()<br/>T / T+P / ? & onset_ts"]
+    ATTR --> EST["복원 온도 T_est<br/>reported / gap_thermal / virtual / thermal"]
+    CW --> PUB["서명 발행 (det/est, det/alarm)<br/>지연 >15 s 시 ts = 발행 시각"]
+    EST --> PUB
+```
+
+*Fig. 2. 규약 `v1.5` 기반 실시간 스트리밍 탐지·복원 파이프라인(`detection/binning.py`, `detection/engine.py`, `detection/service.py`).*
+
+### 4.1 10초→UTC 1분 구간 집계, 마감 정책 및 압력 변환
+
+탐지 엔진의 시뮬레이션 모델 스텝은 1분이므로, `MinuteBinner`(`detection/binning.py:46-103`)는 10초 주기로 도착하는 `pwr/tele`와 `env/tele` 메시지를 `ts`(10초 구간 시작 시각) 기준 UTC 1분 구간(`MIN_MS = 60_000 ms`, `TELE_MS = 10_000 ms`, `detection/binning.py:18-19`)으로 모아서 평균낸다.
+
+- **조기 마감 및 최대 90 s 대기(규약 `v1.5`, `detection/binning.py:20, 77-94`)**: 수신 측 무결성 검증이 `(boot, seq)`의 엄격한 증가만 허용하므로, 어떤 노드에서 해당 분의 마지막 슬롯(`last_slot = (m + 1) * MIN_MS - TELE_MS`, 즉 `:50`) 또는 그 이후 표본을 수신했다면 그 분의 이전 표본은 나중에 도착해도 `replay`로 거부된다. 따라서 `pwr`와 `env` 두 노드 모두 `newest[n] >= last_slot`을 만족하고 해당 분이 끝났으면(`m < ended`) **지연 없이 즉시 구간을 닫는다**. 그렇지 않으면 분 종료 후 최대 **`GRACE_MS = 90_000 ms`(90초)**까지 기다린 뒤 닫는다. *(참고: `MinuteBinner.__init__`의 기본 인자 `15_000`은 이전 실험 도구 호환용이며, 실시간 `DetectorService`는 항상 `GRACE_MS = 90_000`을 전달한다; `detection/service.py:113`.)*
+- **`late` 표본 수용 및 공백 분 생성(`detection/binning.py:57-75, 88-93`)**: 자기 1분 구간이 닫히기 전에 도착한 `late` 표본은 `ok`와 동일하게 평균에 포함한다. 이미 닫힌 구간은 다시 열지 않으며, 마감 이후 도착한 표본은 버리고 개수(`self.late`)만 센다. 엔진이 연속된 1분 간격을 가정하므로 데이터가 전혀 없는 분도 `None` 값의 빈 구간으로 내보낸다. 가속 재생(`--clock=message`)에서는 노드별 MQTT 도착 속도 차이에 따른 누락을 막기 위해 살아 있는 노드들의 최신 `ts` 중 최솟값을 워터마크로 삼는다(`stall_s = 10.0 s`, `stall_ms = 1,800,000 ms`, `idle_close_s = 30.0 s`; `detection/service.py:113, 188-205`).
+- **증발기 온도 → 포화압력 변환(`detection/binning.py:23-32`, `simulation/sim.py:17-24`)**: `env/tele`에 냉매 압력 `P`(kPa)가 있으면 `P / 100.0` [bar]을 사용하고, 없으면 비침습 증발기 배관 온도 `Te`(°C)를 R-134a 2점 근사 포화압력식으로 변환한다:
+  $$P_{\text{sat}}(T_e) = \exp\!\left(10.975 - \frac{2705.0}{T_e + 273.15}\right) \;[\text{bar abs}], \qquad T_{\text{sat}}(P) = \frac{2705.0}{10.975 - \ln P} - 273.15 \;[^{\circ}\text{C}]$$
+  가상 온도 센서(`VirtualTemp`)가 다시 $T_{\text{sat}}(P)$를 입력으로 취하므로 냉매 종류와 무관하게 증발 온도 `Te`를 직접 전달하는 것과 등가이다(`detection/README.md`).
+
+### 4.2 비지도 전력 상태 분류 (`PowerState`)
+
+`PowerState`(`simulation/models.py:16-51`)는 라벨 없이 유효전력 $W$ 시계열에 3-성분 가우시안 혼합 모델(`GaussianMixture(3, random_state=0)`)을 적합하고, 성분 평균의 오름차순으로 `0=idle`(정지), `1=cool`(냉각), `2=defrost`(제상)를 부여한다. 압축기 기동 직후 1~2분의 돌입전력이 제상 히터와 혼동되는 현상을 억제하기 위해 두 단계 후처리를 적용한다.
+
+1. **전력 하한 필터**: 학습 데이터에서 제상으로 분류된 표본 중앙값보다 30 W 이상 낮은 값은 제상에서 제외하고 냉각으로 재분류한다(`def_floor = median(W[s==2]) - 30`, `simulation/models.py:27-31, 36`).
+2. **최소 제상 지속 필터**: 연속된 제상 구간 길이가 `min_defrost = 5`분 미만이면 냉각(`1`)으로 보정한다(`simulation/models.py:34, 40-51`).
+
+분류 결과로부터 이진 운전 지시변수 $u_k = \mathbb{I}[s_k = 1]$, $d_k = \mathbb{I}[s_k = 2]$, 그리고 현재 상태 지속 시간 $\text{since}_k = \min(\text{연속 동일 상태 분 수}, 600)$을 산출한다(`simulation/models.py:54-61`).
+
+### 4.3 물리-ML 하이브리드 열모델과 가상 온도 센서
+
+**1차 열물리-ML 하이브리드 열모델 (`ThermalModel`, `simulation/models.py:65-161`).** 1분 단위 고내 온도 전이식은 다음과 같다:
+
+$$T_{k+1} = T_k + a(T_{a,k} - T_k) - b u_k + h d_k + \mathbb{I}_{\text{dom}}(k) \cdot g(u_k, d_k, \text{since}_k, T_{a,k}, T_{a,k} - T_k)$$
+
+- **물리층 $(a, b, h)$**: 절편 없는(`fit_intercept=False`) `HuberRegressor(epsilon=1.35, alpha=0.0, max_iter=500)`로 추정한다(`simulation/models.py:84`). 절편을 생략하는 이유는 $T_a - T$가 거의 일정하여 상수항과 단열 손실 계수 $a$가 공선성을 띠기 때문이며, 문 열림처럼 드물고 큰 양의 이상치에 끌리지 않도록 최소제곱 대신 Huber 손실을 사용한다.
+- **도메인 제한 ML 보정층 $g(\cdot)$**: 물리층 잔차에 절대오차 손실 기반 `HistGradientBoostingRegressor(loss="absolute_error", max_iter=200, learning_rate=0.05, random_state=0)`을 적합하여 주변 온도에 따른 냉각 효율 변화나 기동 램프 같은 비선형 오차를 보정한다(`simulation/models.py:96-101`). 다만 학습 분포를 벗어난 장시간 제상이나 고온 외삽 구간에서 트리 보정기가 왜곡된 값을 내는 것을 막기 위해 도메인 게이트를 둔다(`simulation/models.py:92-95, 109-112`):
+  $$\mathbb{I}_{\text{dom}}(k) = \mathbb{I}\!\left[q_{0.005} \le T_{a,k} - T_k \le q_{0.995} \;\land\; \text{since}_k \le \text{since}_{\max}(s_k)\right]$$
+  여기서 $[q_{0.005}, q_{0.995}]$는 학습 데이터의 $T_a - T$ 분위수 범위이고, $\text{since}_{\max}(s_k)$는 상태별 학습 최대 지속시간이다. 게이트 밖에서는 보정층을 0으로 차단하고 해석 가능한 물리층만 사용한다. 또한 파라미터 불확실성은 6시간 블록(`block=360`) 복원추출 30회(`n_boot=30`)의 Huber 부트스트랩으로 추정한다(`simulation/models.py:117-129`).
+
+**가상 온도 센서 (`VirtualTemp`, `simulation/models.py:171-186`).** 증발기 포화온도 $T_s = T_{\text{sat}}(P)$의 현재값과 지연값·기울기, 그리고 전력에서 추정한 운전 상태 7개 특징 $[T_{s,k}, T_{s,k-1}, T_{s,k-3}, T_{s,k}-T_{s,k-3}, u_k, d_k, \text{since}_k]$을 입력으로 `HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0)`을 학습하여 독립 추정 온도 $T_{v,k}$를 출력한다. 스트리밍 엔진에서는 30분 열모델 개루프 창과 지연 특징 3분을 포함해 마지막 $H + 4$분만 국소 계산한다(`detection/engine.py:213-218`).
+
+**보정 데이터 및 신뢰 구간 (`simulation/config.py:96`, `simulation/step2_train.py:21, 93-96`, `detection/calibrate.py:45-74`).** 시뮬레이션 기본 보정은 냉장고별 학습 10일, 검증 30일(2일×15회), 보정 20일(2일×10회)을 사용하며(`--quick`: 4/8/4일), 실측 CSV(`calibrate --csv`)는 최소 **4일** 이상이 필요하고 앞 40%를 학습, 나머지를 1일 단위로 검증:보정 2:1로 분할한다. 결측 보간 한도는 `GAP_FILL_MIN = 10`분(`T`·`P` 선형 보간, `W`·`Ta` 직전 값)이며 초과 시 학습을 거부한다. 복원 신뢰 구간은 `HORIZONS = [10, 30, 60, 120, 180, 240, 300, 360]`분 개루프 절대오차와 가상 센서 오차의 95% 분위수로 산출한다(`simulation/step2_train.py:21, 93-96`).
+
+### 4.4 강건 CUSUM, 결측·두절 대응, 원인 판별 및 온도 복원
+
+**탐지 모듈 및 점수화 (`simulation/detect.py:8-115`, `simulation/config.py:90-98`, `detection/engine.py:35-43, 301-318`).** 최종 엔진(`FINAL_MODULES`)은 8개 모듈을 병행 운용한다: 점별 판정 4종(`POINTWISE`: `z_T`, `z_P`, `maha`, `virtual_pt`)과 누적합(CUSUM) [[6](https://doi.org/10.1093/biomet/41.1-2.100)] 4종(`cusum_T`, `virtual`, `thermal`, `switch`). 여기서 `thermal`은 $T_t - \hat{T}_{t|t-H}$($H = \text{WINDOW\_H} = 30$분 개루프 예측), `switch`는 전력으로 포착한 정지↔냉각 전환 직전 보고 온도와 학습 평균 전환 온도(`art["switch_T"]`)의 차이며, `thermal_P`와 `switch_P`는 원인 판별 전용 보조 신호다.
+
+각 원신호 $x_t$는 검증 정상 데이터에서 구한 중앙값과 MAD 기반 척도 $\sigma = \max(1.4826 \cdot \text{median}(|x - \text{med}|), 10^{-6})$으로 표준화한다(`simulation/detect.py:8-12`). 단, `ONE_SIDED_LOW = {"thermal", "thermal_P"}`는 조용한 현장에서 척도가 과도하게 작아져 임계값이 비대해지는 것을 막기 위해 하한 **`THERMAL_SCALE_FLOOR = 0.2` °C**를 적용한다(`simulation/config.py:98`, `simulation/detect.py:93-97`). 점별 모듈은 $|z_t|$(`NaN`이면 0)를 점수로 쓰며, CUSUM 모듈은 `NaN`에서 누적값을 유지하고 유효 시점에서 $z_c = \text{clip}(z_t, -Z_{\text{CLIP}}, Z_{\text{CLIP}})$ ($Z_{\text{CLIP}} = 4.0$)으로 다음 점화식을 갱신한다:
+$$S^+_t = \max(0, S^+_{t-1} + z_c - k), \qquad S^-_t = \max(0, S^-_{t-1} - z_c - k)$$
+문 열림은 항상 실제 온도를 예측보다 높이므로 `thermal`·`thermal_P`는 여유값 **$k = 2.0$**으로 과열 은폐 방향($S^-_t$)만 단측 누적하고, 나머지 CUSUM 모듈은 **$k = \text{CUSUM\_K} = 1.0$**으로 $\max(S^+_t, S^-_t)$를 출력한다(`simulation/detect.py:78, 102-106`, `detection/engine.py:312-316`). 각 모듈 임계값은 검증 정상 최댓값에 여유 배수 **`THR_MARGIN = 1.1`**을 곱해 설정한다(`simulation/config.py:93`, `simulation/step2_train.py:79`). 처음 `WINDOW_H = 30`분은 예열 구간으로 점수만 갱신하고 경보를 억제한다(`detection/engine.py:251-254`).
+
+**전력 결측 구간의 이중 경계 검사 (`detection/engine.py:45, 85-98, 228-241, 286-299`).** `W`가 빠진 분을 직전 상태로 단정하면 두절 중 숨은 냉각 가동을 놓쳐 `thermal` 오경보가 발생한다. 따라서 창 `[t-H, t)` 안에 결측 분(`W_miss > 0`)이 존재하면 `possible_states()`로 두 가설 경로를 동시에 30분 개루프 굴림한다. 두절 앞뒤 상태가 같고 결측 길이가 **`HIDDEN_CYCLE_MIN = 5`분** 미만이면 중간에 다른 상태가 끼어들기 어렵다고 보아 기존 상태를 유지하지만, 그 이상이거나 미종료 두절이면 가능한 최다 냉각(`cold`: `1=cool`)과 최소 냉각(`warm`: 제상 인접 시 `2`, 아니면 `0=idle`) 두 예측 구간 `[lo, hi]`를 산출한다. 측정값이 구간 안에 있으면 판단을 보류(`NaN`, CUSUM 유지)하고, 벗어나면 가까운 경계를 예측값으로 삼는다. `switch`는 두절과 맞닿은 전환(`miss[t] or miss[t-1]`)을 판정에서 제외한다.
+
+**채널 두절 감시 (`ChannelWatch`, `detection/engine.py:398-479`).** `power_lost`(전력 `W` 감시)와 `env_lost`(표시 온도 `T` 감시)는 위변조 경보와 독립적으로 동작한다. 연속 **`5`분**(`POWER_LOST_MIN = ENV_LOST_MIN = 5`) 이상 값이 없거나, 간헐 방해를 포착하기 위해 최근 **`30`분(`POWER_LOST_WINDOW`) 중 `15`분(`POWER_LOST_IN_WINDOW`) 이상** 값이 없으면 `start`를 발행하고(`onset_ts` = 최초 결측 분, `sensors = "?"`), 값이 들어온 분에 최근 30분 결측이 15분 미만으로 내려가거나 연속 5분 회복되면 `end`를 발행한다. 탐지기 프로세스가 꺼져 있던 재시작 공백(`outage=True`)은 두절로 세거나 해제하지 않는다.
+
+**조작 시작 추정, 원인 판별 및 복원 온도 `T_est` (`simulation/detect.py:118-151`, `detection/engine.py:327-395`).** 점별 모듈(`z_T`, `z_P`, `maha`, `virtual_pt`)의 `onset_ts`는 경보 발생 분이며, CUSUM 모듈은 점수가 직전에 0이었던 마지막 분까지 역추적한다. 원인 판별 `attribute()`는 구간 내 절대 표준화 잔차 평균을 임계값 **`attr_limit = 2.0`**(`simulation/step2_train.py:80`)과 비교해 ① 보고 온도 `T`, ② 가상 온도 `Tv`, ③ 전력 기반 열모델의 3중 정합성으로 조작 범위를 결정한다:
+
+- ① $\ne$ ②, ② $=$ ③ → **`"T"`** (온도 센서 단독 위조)
+- ① $\ne$ ②, ② $\ne$ ③ 또는 ① $=$ ②, ① $\ne$ ③ → **`"T+P"`** (온도·압력 동시 또는 일관 위조)
+- 그 외 → **`"?"`**
+
+이에 따라 `T_est`는 ① 경보 없음·`T` 존재 시 보고값(`reported`), ② 경보 없음·`T` 결측 시 직전 보고값에서 열모델 굴림(`gap_thermal`), ③ 경보·원인 `"T"` 또는 `"?"` 시 가상 온도 센서(`virtual`), ④ 경보·원인 `"T+P"` 시 추정 시작 직전 값에서 전력 기반 열모델 굴림(`thermal`)으로 복원한다(`detection/engine.py:377-395`).
+
+### 4.5 배치 기준선 대비 실시간 스트리밍의 구조적 차이 및 서비스 운영
+
+표 3은 배치 기준선(`simulation/`)과 실시간 스트리밍 엔진(`detection/`)의 구조적 차이와 구현된 운영 메커니즘을 요약한다.
+
+**Table 3. 배치 기준선(`simulation/`) 대비 실시간 스트리밍 엔진(`detection/`)의 구조적·설계 비교**
+
+| 비교 항목 | 배치 기준선 (`simulation/`) | 실시간 스트리밍 엔진 (`detection/`) | 근거 파일 |
+| --- | --- | --- | --- |
+| **실행 단위 및 인과성** | 에피소드 전체 시계열 일괄 입력(비인과). `PowerState.predict()`의 5분 미만 제상 보정이 미래 시점을 참조 | 1분 구간 순차 처리(인과적). 제상 직후 1~4분은 아직 냉각으로 보일 수 있음 | `detection/engine.py:7-10`, `simulation/models.py:34-51` |
+| **구간 집계·지연 처리** | 이상적 1분 표본 전제 | 10초→UTC 1분 평균, 양 노드 완료 시 즉시 / 미완료 시 최대 `90 s` 대기, 마감 전 `late` 수용 | `detection/binning.py:20, 77-94` |
+| **전력 결측 처리** | 결측 없음 전제 | `W` 결측 시 직전 값 유지(복원·가상센서), `thermal`은 이중 경계(`HIDDEN_CYCLE_MIN=5분`), `switch`는 인접 전환 생략 | `detection/engine.py:16-24, 85-98, 228-241, 286-299` |
+| **채널 두절 경보** | 없음 | `power_lost`·`env_lost` 별도 발행(연속 5분 또는 30분 중 15분 이상), 재시작 공백 제외 | `detection/engine.py:398-479` |
+| **원인 판별 구간** | `[경보 시점, 에피소드 끝]` 1회 판정 | 시작 시 `[추정 시작, 지금]`, 유지 중 매분 `[경보 시점, 지금]` 재판정(`end` 이벤트가 최종) | `detection/engine.py:11-12, 348-375` |
+| **버퍼·예열·재시작 복원** | 전체 구간 메모리 보관, 예열(`[WINDOW_H:]`) 후평가 | 링 버퍼(`buffer_min=1440`, 하한 `640`), 예열 `30`분; `STATE_VERSION=2` 상태 파일(`artifact_id` 지문 검증, 최대 공백 `30`분·역행 `2`분 이내 이어 쓰기) | `detection/engine.py:46-54, 129-177`, `detection/service.py:22-24, 274-292` |
+| **발행 `ts` 규칙** | 해당 없음 | 구간 끝 시각(`bin_ts + 60 s`); 대기 지연 `>15 s`(`BACKDATE_MAX_MS`) 시 발행 시각 사용, 동시 발행 `+1 ms` | `detection/service.py:23, 330, 336-347` |
+| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종의 시점 절단 배치와 일치성 검증; 1분 처리 시간은 개발 PC(`Ryzen 5 7500F`) 약 45 ms, `Raspberry Pi 5` `(미측정)` | `detection/README.md` |
+
+운영 상의 알려진 한계로서, 공격이 종료된 뒤에도 `switch` 등 일부 CUSUM 점수는 다음 상태 전환 시점까지 값을 유지하여 경보가 자동 해제되지 않을 수 있으며, 재시작 공백 중 종료된 경보의 `end` 이벤트는 발행되지 않고 재시작 직후 `det/est`의 `alarm=false`로만 확인된다(`detection/README.md`). 또한 90초 최대 대기 시간(`GRACE_MS`)은 현 실험 지연 분포 기준의 초기 설계값이며, 실제 현장 망에서는 재조정이 필요하다.
+
+---
+
 ## 참고문헌 (`literature.md` 항목 1:1 매핑)
 
 1. (`literature.md` 1.1) Y. Liu, P. Ning, and M. K. Reiter, "False data injection attacks against state estimation in electric power grids," *ACM Transactions on Information and System Security*, vol. 14, no. 1, pp. 1–33, 2011. DOI: [https://doi.org/10.1145/1952982.1952995](https://doi.org/10.1145/1952982.1952995)
@@ -141,3 +322,4 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 27. (`literature.md` 5.3) R. E. Abbadi and H. Jamouli, "Stabilization of Cyber Physical System with Data Packet Dropout and Replay Attack via Switching System Approach," in *Proc. 4th Conf. Control and Fault Tolerant Systems (SysTol)*, 2019, pp. 325–329. DOI: [https://doi.org/10.1109/SYSTOL.2019.8864787](https://doi.org/10.1109/SYSTOL.2019.8864787)
 28. (`literature.md` 5.4) A. Sargolzaei, K. Yazdani, A. Abbaspour, C. D. Crane, and W. E. Dixon, "Detection and Mitigation of False Data Injection Attacks in Networked Control Systems," *IEEE Transactions on Industrial Informatics*, vol. 16, no. 6, pp. 4281–4292, 2020. DOI: [https://doi.org/10.1109/TII.2019.2952067](https://doi.org/10.1109/TII.2019.2952067)
 29. (`literature.md` 3장 배경 공식 규정) U.S. FDA, `21 CFR § 640.11(a)`, *Additional Standards for Human Blood and Blood Products — Red Blood Cells: Storage* (1–6 °C). URL: [https://www.law.cornell.edu/cfr/text/21/640.11](https://www.law.cornell.edu/cfr/text/21/640.11)
+30. (`threat-model.md` 인용) NIST, *Guide to Operational Technology (OT) Security*, NIST Special Publication 800-82 Rev. 3. DOI: [https://doi.org/10.6028/NIST.SP.800-82r3](https://doi.org/10.6028/NIST.SP.800-82r3) *(저자 목록·발행월 등 서지 세부 항목은 `(미확인)`, DOI는 `threat-model.md` 인용 기준)*
