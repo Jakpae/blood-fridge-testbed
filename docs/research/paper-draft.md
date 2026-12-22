@@ -2,8 +2,8 @@
 
 - **국문 가제**: 대역 외 전력 계측과 경량 인증 MQTT 기반 혈액 냉장고 센서 위변조 실시간 탐지·복원 테스트베드 설계 및 네트워크 성능 평가
 - **영문 가제**: *Out-of-Band Power-Assisted Real-Time Detection and Temperature Reconstruction of Stealthy Sensor Tampering in Blood Cold-Chain Refrigerators: Testbed Design and Network Evaluation*
-- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진), 5장(실험 결과) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.5), [`threat-model.md`](threat-model.md), `detection/` 및 `simulation/` 현재 `main` 기준
-- **집필 원칙**: 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 표기하며, 5장의 모든 수치는 [이슈 #177](https://github.com/Jakpae/blood-fridge-testbed/issues/177) 지정 출처와 후속 원인 분석 출처([#173 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994))에서만 가져와 출처 링크를 병기한다. **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진, 5.6절의 "고친 뒤" 60일 값만 새 실시간 엔진 결과**로 분리하며, 같은 시드로 전후를 비교하는 표 11·12 말고는 두 엔진의 결과를 한 표에 섞지 않는다(5.6절의 1,000일 값은 배치 계산 결과로 별도 구분한다).
+- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진), 5장(실험 결과) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.5), [`threat-model.md`](threat-model.md), `detection/`(`origin/claude/173-plant-models`, [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), merge 전) 및 `simulation/` 기준선 참조
+- **집필 원칙**: 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 표기하며(4장의 #183 변경부는 `origin/claude/173-plant-models` 브랜치 기준), 5장의 모든 수치는 [이슈 #177](https://github.com/Jakpae/blood-fridge-testbed/issues/177) 및 [이슈 #184](https://github.com/Jakpae/blood-fridge-testbed/issues/184) 지정 출처([#173 원인 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994), [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), [#8 새 엔진 재평가 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880), [#173 `switch` 분석 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7959194897))에서만 가져와 출처 링크를 병기한다. **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진, 5.6절의 "고친 뒤" 60일 값은 `#174`(`main` `94cdfce`) 실시간 엔진, 5.7절은 `#183`(merge 전, B-09·실시간 재채점은 커밋 `78a271f`) 엔진 결과**로 분리하며, 같은 시드·같은 조건에서 엔진만 다름이 확실한 표(표 11·12, 표 13, 표 14) 말고는 서로 다른 엔진의 결과를 한 표에 섞지 않는다(5.6절의 1,000일 값은 배치 계산 결과로 별도 구분한다).
 
 ---
 
@@ -42,7 +42,7 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 본 논문의 주요 기여는 다음과 같다.
 
 1. **이종 채널 분리 기반 2계층 심층 방어 아키텍처 및 공개 인터페이스 규약 정립**: 제어망 환경 노드(`env`)와 분리된 대역 외 전력·외기 계측 노드(`pwr`)를 도입하여, 제1 방어선(TLS·ACL·HMAC-SHA256·영속 `(boot, seq)`·`ts` 신선도 검사)이 네트워크 전송 공격을 차단하고 제2 방어선(전력 기반 물리 교차 검증)이 정상 서명된 센서 위장 공격까지 포착하는 책임 분리형 보안 구조와 재현 가능한 공통 인터페이스 규약(`v1.2`, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨)을 제시한다 (RQ1).
-2. **비침습 실시간 스트리밍 위변조 탐지·원인 분리·온도 복원 파이프라인 구현**: 비인과적 미래 참조를 제거한 비지도 전력 상태 분류(GMM), 학습 분포 밖 과열 구간에서의 외삽 실패 위험을 완화하도록 설계한 1차 열물리-기계학습 하이브리드 열모델, 증발기 배관 표면 온도 기반 가상 온도 센서 설계, 문 열림 외란과 결측을 견디는 강건 CUSUM 및 조작 원인 센서 판별(`T` 단독 대 `T+P` 동시 위조)을 1분 단위 실시간 스트리밍 엔진으로 통합하고 상황별 실제 온도 복원 메커니즘을 구축한다 *(실물 냉장고 보정·공격 검증은 후속 확장, D1)* (RQ2).
+2. **비침습 실시간 스트리밍 위변조 탐지·원인 분리·온도 복원 파이프라인 구현**: 비인과적 미래 참조를 제거한 비지도 전력 상태 분류(GMM·`live_states()`), 앞뒤 두 분의 운전 상태를 반영하고 학습 분포 밖 외삽 위험을 완화하도록 설계한 1차 열물리-기계학습 하이브리드 열모델(`PlantThermal`), 주변 온도와 선형식을 결합한 가상 온도 센서(`PlantVirtual`), 검벨 분포 및 최소값 기반 임계값 규칙, 압력·전력 결측 범위 판단, 문 열림 외란을 견디는 강건 CUSUM 및 조작 원인 센서 판별(`T` 단독 대 `T+P` 동시 위조)을 1분 단위 실시간 스트리밍 엔진으로 통합하고 상황별 실제 온도 복원 메커니즘을 구축한다 *(개선 엔진은 [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183) merge 전, 실물 냉장고 보정·공격 검증은 후속 확장, D1)* (RQ2).
 3. **4종 보안 전송 모드의 공격 차단성 및 임베디드 오버헤드 실측 평가 체계**: `평문`, `HMAC`, `TLS`, `HMAC+TLS` 4개 보안 조건에서 다종의 네트워크 주입·재전송·중간자 공격 차단율을 검증함과 동시에, 지속 연결과 재연결 환경에서의 와이어 바이트·종단 간 지연·핸드셰이크 시간·ESP32 리소스 비용을 정량 비교하여 의료·콜드체인 IoT 배포를 위한 실증적 설계 근거를 제공한다 *(※ 편집 주석: 순수 `평문(plain)` 모드는 현행 시스템에 없으므로 실험용 구성이 별도로 필요하며, 구체 수치는 실험 결과에 따라 확정한다)* (RQ1, RQ3).
 4. **네트워크 손상과 물리 기반 이상 탐지 간의 종단 간 결합 영향 규명**: 격리망 트래픽 제어(`tc netem`)와 오프라인 재생(`B-09`)을 병행하여 패킷 손실·극한 지연(`B-06`)·시각 신선도 및 `late` 저장 정책(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨)이 실시간 CUSUM 탐지 지연, 안전 상한(6 °C) 도달 전 경보 여유, 그리고 결측·공격 구간 온도 복원 정확도에 미치는 연쇄 영향과 계측 채널 분리(`env_only` 대 `both`)의 보호 효과를 정량적으로 규명한다 *(※ 편집 주석: 실험 결과에 따라 확정)* (RQ2).
 
@@ -193,7 +193,7 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 
 ## 4. 전력 기반 실시간 위변조 탐지 및 온도 복원 엔진 (Detection & Reconstruction Engine)
 
-본 장에서는 배치 기준선(`simulation/models.py`, `simulation/detect.py`, `simulation/step2_train.py`)을 미래 데이터 없이 1분 단위로 동작하도록 이식하고 규약 `v1.5` 결측·지연·채널 두절 대응을 통합한 실시간 스트리밍 엔진(`detection/`)의 설계를 기술한다. 모든 수식과 상수에는 근거 파일 및 행 번호를 병기한다.
+본 장에서는 배치 기준선(`simulation/models.py`, `simulation/detect.py`, `simulation/step2_train.py`)을 미래 데이터 없이 1분 단위로 동작하도록 이식하고 규약 `v1.5` 결측·지연·채널 두절 대응과 오경보 원인 수정([PR #174](https://github.com/Jakpae/blood-fridge-testbed/pull/174), [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183) merge 전)을 통합한 실시간 스트리밍 엔진(`detection/`)의 설계를 기술한다. 모든 수식과 상수에는 근거 파일 및 행 번호를 병기한다(`PlantThermal`·`PlantVirtual`·검벨 임계값·압력/전력 결측 범위 판단은 `origin/claude/173-plant-models` 브랜치 기준; 기준선 `simulation/`은 수정하지 않는다).
 
 ```mermaid
 flowchart TD
@@ -203,19 +203,19 @@ flowchart TD
     VER -->|"거부 코드"| DROP["폐기 · verdict 집계"]
     BIN -->|"마감 뒤 도착"| LATE_DROP["실시간 제외 · 계수"]
     BIN -->|"1분 구간 (T, P, W, Ta)"| CW["ChannelWatch<br/>power_lost / env_lost"]
-    BIN -->|"1분 구간 (T, P, W, Ta)"| GMM["PowerState (3-성분 GMM)<br/>def_floor & min_defrost=5분"]
-    GMM -->|"u, d, since"| VT["VirtualTemp (HGBR)<br/>Tsat(P) 지연 특징 → Tv"]
-    GMM -->|"u, d, since"| TH["ThermalModel (Huber + HGBR)<br/>도메인 게이트 & 30분 개루프"]
-    TH -->|"W 결측 시 이중 경계"| SIG["8개 원신호 & 표준화<br/>z_T, z_P, maha, cusum_T,<br/>virtual, virtual_pt, thermal, switch"]
+    BIN -->|"1분 구간 (T, P, W, Ta)"| GMM["PowerState (3-성분 GMM)<br/>live_states() · def_floor · min_defrost=5분"]
+    GMM -->|"u, d, since"| VT["PlantVirtual (Ridge + HGBR)<br/>Tsat(P) 지연·Ta 특징 → Tv"]
+    GMM -->|"u, d, since"| TH["PlantThermal (Huber + HGBR)<br/>앞뒤 2분 상태 · 도메인 게이트 · 30분 개루프"]
+    TH -->|"P·W 결측 시 범위 판단"| SIG["8개 원신호 & 표준화<br/>z_T, z_P, maha, cusum_T,<br/>virtual, virtual_pt, thermal, switch"]
     VT --> SIG
-    SIG --> CUS["강건 CUSUM / 점별 임계값<br/>(thermal 단측 k=2.0, 그 외 k=1.0)"]
+    SIG --> CUS["강건 CUSUM / 점별 임계값<br/>(thermal 단측 k=2.0, 그 외 k=1.0)<br/>max(최댓값×1.1, 검벨 1년 수준, 최소값)"]
     CUS -->|"예열 30분 이후 경보"| ATTR["원인 판별 attribute()<br/>T / T+P / ? & onset_ts"]
     ATTR --> EST["복원 온도 T_est<br/>reported / gap_thermal / virtual / thermal"]
     CW --> PUB["서명 발행 (det/est, det/alarm)<br/>지연 >15 s 시 ts = 발행 시각"]
     EST --> PUB
 ```
 
-*Fig. 2. 규약 `v1.5` 기반 실시간 스트리밍 탐지·복원 파이프라인(`detection/binning.py`, `detection/engine.py`, `detection/service.py`).*
+*Fig. 2. 규약 `v1.5` 및 탐지 엔진 개선(`#183`, merge 전) 기반 실시간 스트리밍 탐지·복원 파이프라인(`detection/binning.py`, `detection/plant_models.py`, `detection/calibrate.py`, `detection/engine.py`, `detection/service.py`).*
 
 ### 4.1 10초→UTC 1분 구간 집계, 마감 정책 및 압력 변환
 
@@ -225,51 +225,77 @@ flowchart TD
 - **`late` 표본 수용 및 공백 분 생성(`detection/binning.py:57-75, 88-93`)**: 자기 1분 구간이 닫히기 전에 도착한 `late` 표본은 `ok`와 동일하게 평균에 포함한다. 이미 닫힌 구간은 다시 열지 않으며, 마감 이후 도착한 표본은 버리고 개수(`self.late`)만 센다. 엔진이 연속된 1분 간격을 가정하므로 데이터가 전혀 없는 분도 `None` 값의 빈 구간으로 내보낸다. 가속 재생(`--clock=message`)에서는 노드별 MQTT 도착 속도 차이에 따른 누락을 막기 위해 살아 있는 노드들의 최신 `ts` 중 최솟값을 워터마크로 삼는다(`stall_s = 10.0 s`, `stall_ms = 1,800,000 ms`, `idle_close_s = 30.0 s`; `detection/service.py:113, 188-205`).
 - **증발기 온도 → 포화압력 변환(`detection/binning.py:23-32`, `simulation/sim.py:17-24`)**: `env/tele`에 냉매 압력 `P`(kPa)가 있으면 `P / 100.0` [bar]을 사용하고, 없으면 비침습 증발기 배관 온도 `Te`(°C)를 R-134a 2점 근사 포화압력식으로 변환한다:
   $$P_{\text{sat}}(T_e) = \exp\!\left(10.975 - \frac{2705.0}{T_e + 273.15}\right) \;[\text{bar abs}], \qquad T_{\text{sat}}(P) = \frac{2705.0}{10.975 - \ln P} - 273.15 \;[^{\circ}\text{C}]$$
-  가상 온도 센서(`VirtualTemp`)가 다시 $T_{\text{sat}}(P)$를 입력으로 취하므로 냉매 종류와 무관하게 증발 온도 `Te`를 직접 전달하는 것과 등가이다(`detection/README.md`).
+  가상 온도 센서(`PlantVirtual`, 이전 `VirtualTemp`)가 다시 $T_{\text{sat}}(P)$를 입력으로 취하므로 냉매 종류와 무관하게 증발 온도 `Te`를 직접 전달하는 것과 등가이다(`detection/README.md`).
 
 ### 4.2 비지도 전력 상태 분류 (`PowerState`)
 
 `PowerState`(`simulation/models.py:16-51`)는 라벨 없이 유효전력 $W$ 시계열에 3-성분 가우시안 혼합 모델(`GaussianMixture(3, random_state=0)`)을 적합하고, 성분 평균의 오름차순으로 `0=idle`(정지), `1=cool`(냉각), `2=defrost`(제상)를 부여한다. 압축기 기동 직후 1~2분의 돌입전력이 제상 히터와 혼동되는 현상을 억제하기 위해 두 단계 후처리를 적용한다.
 
 1. **전력 하한 필터**: 학습 데이터에서 제상으로 분류된 표본 중앙값보다 30 W 이상 낮은 값은 제상에서 제외하고 냉각으로 재분류한다(`def_floor = median(W[s==2]) - 30`, `simulation/models.py:27-31, 36`).
-2. **최소 제상 지속 필터**: 연속된 제상 구간 길이가 `min_defrost = 5`분 미만이면 냉각(`1`)으로 보정한다(`simulation/models.py:34, 40-51`).
+2. **최소 제상 지속 필터**: 연속된 제상 구간 길이가 `min_defrost = 5`분 미만이면 냉각(`1`)으로 보정한다(`simulation/models.py:34, 40-51`). *(실시간 스트리밍에서는 `live_states()`가 끝에서 이어지는 5분 미만의 제상을 일단 제상으로 유지한다; 4.5절 표 3 참고, `detection/engine.py:117-131`.)*
 
 분류 결과로부터 이진 운전 지시변수 $u_k = \mathbb{I}[s_k = 1]$, $d_k = \mathbb{I}[s_k = 2]$, 그리고 상태가 바뀐 뒤 지난 분 수(바뀐 첫 분은 0) $\text{since}_k = \min(\text{경과 분 수}, 600)$을 산출한다(`simulation/models.py:54-61`).
 
-### 4.3 물리-ML 하이브리드 열모델과 가상 온도 센서
+### 4.3 물리-ML 하이브리드 열모델과 가상 온도 센서 (`#183` 개선)
 
-**1차 열물리-ML 하이브리드 열모델 (`ThermalModel`, `simulation/models.py:65-161`).** 1분 단위 고내 온도 전이식은 다음과 같다:
+**왜 모델과 임계값을 바꾸었는가.** `simulation/` 기준선 모델을 스트리밍 엔진으로 옮겨 정상 운전 1,000일 오경보를 분석한 결과 세 가지 원인이 확인되었다([#173 원인 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994), `detection/plant_models.py:1-10`, `detection/calibrate.py:46-50`). 첫째, 원본 열모델(`ThermalModel`)은 $k$분에서 $k+1$분으로의 온도 변화를 앞 분($k$)의 운전 상태만으로 설명하였다. 다음 분($k+1$)에 압축기가 꺼지면 온도는 이미 오르는데도 모델은 "아직 냉각 중"으로 학습하게 되며, 이런 표본이 냉각 끝자락에 몰려 보정층이 "냉각이 6분을 넘으면 덜 식는다"고 잘못 익혔다. 그 결과 냉각이 길게 이어지는 제상 직후에 예측이 빗나갔다(실물의 1분 평균에도 앞뒤 두 분의 상태가 섞인다). 둘째, 원본 가상 온도 센서(`VirtualTemp`)는 주변 온도($T_a$)를 입력으로 쓰지 않고 상태 지속 시간으로 온도를 짐작하여, 춥거나 더운 날과 표본이 적은 제상 구간에서 한쪽으로 치우쳤다. 셋째, 원본 임계값 규칙(정상 최댓값 $\times 1.1$)은 보정에 쓴 며칠에 우연히 무엇이 들어갔는지에 크게 흔들려 같은 냉장고도 다시 보정할 때마다 오경보율이 달라졌다. 이에 기준선(`simulation/`)은 그대로 두고 `detection/` 아래에서 두 모델과 임계값 규칙을 교체하였다(`MODEL_VERSION = 2`, `detection/calibrate.py:31, 164`; 표시가 없는 이전 형식 아티팩트도 그대로 실행되나 수정 효과는 없다).
 
-$$T_{k+1} = T_k + a(T_{a,k} - T_k) - b u_k + h d_k + \mathbb{I}_{\text{dom}}(k) \cdot g(u_k, d_k, \text{since}_k, T_{a,k}, T_{a,k} - T_k)$$
+**앞뒤 2분 상태 기반 열모델 (`PlantThermal`, `detection/plant_models.py:27-99`).** $k$분에서 $k+1$분으로의 고내 온도 전이식은 앞뒤 두 분의 운전 상태 $(u_k, d_k)$와 $(u_{k+1}, d_{k+1})$를 모두 사용한다:
 
-- **물리층 $(a, b, h)$**: 절편 없는(`fit_intercept=False`) `HuberRegressor(epsilon=1.35, alpha=0.0, max_iter=500)`로 추정한다(`simulation/models.py:84`). 절편을 생략하는 이유는 $T_a - T$가 거의 일정하여 상수항과 단열 손실 계수 $a$가 공선성을 띠기 때문이며, 문 열림처럼 드물고 큰 양의 이상치에 끌리지 않도록 최소제곱 대신 Huber 손실을 사용한다.
-- **도메인 제한 ML 보정층 $g(\cdot)$**: 물리층 잔차에 절대오차 손실 기반 `HistGradientBoostingRegressor(loss="absolute_error", max_iter=200, learning_rate=0.05, random_state=0)`을 적합하여 주변 온도에 따른 냉각 효율 변화나 기동 램프 같은 비선형 오차를 보정한다(`simulation/models.py:96-101`). 다만 학습 분포를 벗어난 장시간 제상이나 고온 외삽 구간에서 트리 보정기가 왜곡된 값을 내는 것을 막기 위해 도메인 게이트를 둔다(`simulation/models.py:92-95, 109-112`):
-  $$\mathbb{I}_{\text{dom}}(k) = \mathbb{I}\!\left[q_{0.005} \le T_{a,k} - T_k \le q_{0.995} \;\land\; \text{since}_k \le \text{since}_{\max}(s_k)\right]$$
-  여기서 $[q_{0.005}, q_{0.995}]$는 학습 데이터의 $T_a - T$ 분위수 범위이고, $\text{since}_{\max}(s_k)$는 상태별 학습 최대 지속시간이다. 게이트 밖에서는 보정층을 0으로 차단하고 해석 가능한 물리층만 사용한다. 또한 파라미터 불확실성은 6시간 블록(`block=360`) 복원추출 30회(`n_boot=30`)의 Huber 부트스트랩으로 추정한다(`simulation/models.py:117-129`).
+$$T_{k+1} = T_k + a(T_{a,k} - T_k) - b_0 u_k - b_1 u_{k+1} + h_0 d_k + h_1 d_{k+1} + \mathbb{I}_{\text{dom}}(k) \cdot g(u_{k+1}, d_{k+1}, \text{since}_{k+1}, u_k, d_k, \text{since}_k, T_{a,k}, T_{a,k} - T_k)$$
 
-**가상 온도 센서 (`VirtualTemp`, `simulation/models.py:171-186`).** 증발기 포화온도 $T_s = T_{\text{sat}}(P)$의 현재값과 지연값·기울기, 그리고 전력에서 추정한 운전 상태 7개 특징 $[T_{s,k}, T_{s,k-1}, T_{s,k-3}, T_{s,k}-T_{s,k-3}, u_k, d_k, \text{since}_k]$을 입력으로 `HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0)`을 학습하여 독립 추정 온도 $T_{v,k}$를 출력한다. 스트리밍 엔진에서는 30분 열모델 개루프 창과 지연 특징 3분을 포함해 마지막 $H + 4$분만 국소 계산한다(`detection/engine.py:213-218`).
+- **물리층 $(a, b_0, b_1, h_0, h_1)$**: 절편 없는(`fit_intercept=False`) `HuberRegressor(epsilon=1.35, alpha=0.0, max_iter=500)`로 추정하며, 요약 계수는 $b = b_0 + b_1$, $h = h_0 + h_1$로 저장한다(`detection/plant_models.py:48-49`). 절편을 생략하는 이유는 $T_a - T$가 거의 일정하여 상수항과 단열 손실 계수 $a$가 공선성을 띠기 때문이며, 문 열림처럼 드물고 큰 양의 이상치에 끌리지 않도록 최소제곱 대신 Huber 손실을 사용한다.
+- **도메인 제한 ML 보정층 $g(\cdot)$**: 물리층 잔차에 절대오차 손실 기반 `HistGradientBoostingRegressor(loss="absolute_error", max_iter=200, learning_rate=0.05, random_state=0)`을 적합하여 주변 온도에 따른 냉각 효율 변화나 기동 램프 같은 비선형 오차를 보정한다(`detection/plant_models.py:58-59`). 학습 분포를 벗어난 장시간 제상이나 고온 외삽 구간에서 트리 보정기가 왜곡된 값을 내는 것을 막기 위해 원본과 동일한 도메인 게이트를 둔다(`detection/plant_models.py:52-55, 70-73`):
+  $$\mathbb{I}_{\text{dom}}(k) = \mathbb{I}\!\left[q_{0.005} \le T_{a,k} - T_k \le q_{0.995} \;\land\; \text{since}_{k+1} \le \text{since}_{\max}(s_{k+1})\right]$$
+  여기서 $[q_{0.005}, q_{0.995}]$는 학습 데이터의 $T_a - T$ 분위수 범위이고, $\text{since}_{\max}(s_{k+1})$은 다음 분 상태별 학습 최대 지속시간이다. 게이트 밖에서는 보정층을 0으로 차단하고 해석 가능한 물리층만 사용한다. 탐지기용 `PlantThermal`에는 부트스트랩(`fit_bootstrap`)을 두지 않는다(`detection/plant_models.py:98-99`). *(원본 `simulation/models.py`의 `ThermalModel`은 단일 분 상태 $(u_k, d_k)$와 `block=360`·`n_boot=30` 부트스트랩을 유지한다.)*
 
-**보정 데이터 및 신뢰 구간 (`simulation/config.py:96`, `simulation/step2_train.py:21, 93-96`, `detection/calibrate.py:45-74`).** 시뮬레이션 기본 보정은 냉장고별 학습 10일, 검증 30일(2일×15회), 보정 20일(2일×10회)을 사용하며(`--quick`: 4/8/4일), 실측 CSV(`calibrate --csv`)는 최소 **4일** 이상이 필요하고 앞 40%를 학습, 나머지를 1일 단위로 검증:보정 2:1로 분할한다. 결측 보간 한도는 `GAP_FILL_MIN = 10`분(`T`·`P` 선형 보간, `W`·`Ta` 직전 값)이며 초과 시 학습을 거부한다. 복원 신뢰 구간은 `HORIZONS = [10, 30, 60, 120, 180, 240, 300, 360]`분 개루프 절대오차와 가상 센서 오차의 95% 분위수로 산출한다(`simulation/step2_train.py:21, 93-96`).
+**주변 온도·선형 기저 기반 가상 온도 센서 (`PlantVirtual`, `detection/plant_models.py:137-171`).** 압력(증발기 포화온도 $T_s = T_{\text{sat}}(P)$)에서 고내 온도로 가는 큰 흐름은 상태별 계수가 다른 **선형식(`Ridge`)**으로 먼저 맞추고, 남은 잔차를 **트리 보정층(`HistGradientBoostingRegressor`)**으로 학습한다(`uses_ambient = True`, `LAGS = 5`, `CONTEXT = 5`). 먼저 상태별 공통 입력 벡터를 다음과 같이 정의한다(`detection/plant_models.py:146-152`):
 
-### 4.4 강건 CUSUM, 결측·두절 대응, 원인 판별 및 온도 복원
+$$\mathbf{c}_k = \left[1,\; T_{s,k}, T_{s,k-1}, \dots, T_{s,k-5},\; T_{a,k},\; u_{k-1}, \dots, u_{k-5},\; d_{k-1}, \dots, d_{k-5}\right]$$
 
-**탐지 모듈 및 점수화 (`simulation/detect.py:8-115`, `simulation/config.py:90-98`, `detection/engine.py:35-43, 301-318`).** 최종 엔진(`FINAL_MODULES`)은 8개 모듈을 병행 운용한다: 점별 판정 4종(`POINTWISE`: `z_T`, `z_P`, `maha`, `virtual_pt`)과 누적합(CUSUM) [[6](https://doi.org/10.1093/biomet/41.1-2.100)] 4종(`cusum_T`, `virtual`, `thermal`, `switch`). 여기서 `thermal`은 $T_t - \hat{T}_{t|t-H}$($H = \text{WINDOW\_H} = 30$분 개루프 예측), `switch`는 전력으로 포착한 정지↔냉각 전환 직전 보고 온도와 학습 평균 전환 온도(`art["switch_T"]`)의 차이며, `thermal_P`와 `switch_P`는 원인 판별 전용 보조 신호다.
+과거 값이 결측(`NaN`)인 지연항은 그다음 분의 값으로 메운다(`lagged()`, `detection/plant_models.py:102-110`). 현재 상태($1 - u_k - d_k$: 정지, $u_k$: 냉각, $d_k$: 제상)별로 서로 다른 선형 계수를 적용한 기저 예측에 주변 온도 $T_{a,k}$를 포함한 8개 특징의 트리 잔차 보정 $m(\cdot)$을 더한다(`detection/plant_models.py:154-171`):
+
+$$\hat{T}_{v,k} = \bigl[(1 - u_k - d_k)\mathbf{c}_k,\; u_k \mathbf{c}_k,\; d_k \mathbf{c}_k\bigr]\,\boldsymbol{\beta} + m\!\left(T_{s,k}, T_{s,k-1}, T_{s,k-3}, T_{s,k}-T_{s,k-3}, u_k, d_k, \text{since}_k, T_{a,k}\right)$$
+
+여기서 선형 기저 계수 $\boldsymbol{\beta}$는 `Ridge(alpha=1.0, fit_intercept=False)`로 추정하고, $m(\cdot)$은 선형 잔차 $T - \hat{T}_{\text{base}}$에 `HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0)`을 적합한다(`detection/plant_models.py:162-164`). 현재 분의 압력 $P_k$가 결측이면 추정 근거가 없으므로 출력은 `NaN`이다(`detection/plant_models.py:168-170`). 스트리밍 엔진에서는 지연 특징(`CONTEXT = 5`분)을 포함해 필요한 마지막 구간만 국소 계산하며, 첫 5분은 지연값이 모자라 추정하지 않는다(`detection/engine.py:143, 302-314`).
+
+**보정 데이터 (`simulation/config.py:96`, `detection/calibrate.py:93-156`).** 시뮬레이션 기본 보정은 냉장고별 학습 10일, 검증 30일(2일×15회), 보정 20일(2일×10회)을 사용하며(`--quick`: 4/8/4일), 실측 CSV(`calibrate --csv`)는 최소 **4일** 이상이 필요하고 앞 40%를 학습, 나머지를 1일 단위로 검증:보정 2:1로 분할한다. 결측 보간 한도는 `GAP_FILL_MIN = 10`분(`T`·`P` 선형 보간, `W`·`Ta` 직전 값)이며 초과 시 학습을 거부한다.
+
+### 4.4 강건 CUSUM, 임계값 규칙, 결측·두절 대응, 원인 판별 및 온도 복원
+
+**탐지 모듈 및 점수화 (`simulation/detect.py:8-115`, `simulation/config.py:90-98`, `detection/engine.py:35-43, 369-392`).** 최종 엔진(`FINAL_MODULES`)은 8개 모듈을 병행 운용한다: 점별 판정 4종(`POINTWISE`: `z_T`, `z_P`, `maha`, `virtual_pt`)과 누적합(CUSUM) [[6](https://doi.org/10.1093/biomet/41.1-2.100)] 4종(`cusum_T`, `virtual`, `thermal`, `switch`). 여기서 `thermal`은 $T_t - \hat{T}_{t|t-H}$($H = \text{WINDOW\_H} = 30$분 개루프 예측), `switch`는 전력으로 포착한 정지↔냉각 전환 직전 보고 온도와 학습 평균 전환 온도(`art["switch_T"]`)의 차이며, `thermal_P`와 `switch_P`는 원인 판별 전용 보조 신호다.
 
 각 원신호 $x_t$는 검증 정상 데이터에서 구한 중앙값과 MAD 기반 척도 $\sigma = \max(1.4826 \cdot \text{median}(|x - \text{med}|), 10^{-6})$으로 표준화한다(`simulation/detect.py:8-12`). 단, `ONE_SIDED_LOW = {"thermal", "thermal_P"}`는 조용한 현장에서 척도가 과도하게 작아져 임계값이 비대해지는 것을 막기 위해 하한 **`THERMAL_SCALE_FLOOR = 0.2` °C**를 적용한다(`simulation/config.py:98`, `simulation/detect.py:93-97`). 점별 모듈은 $|z_t|$(`NaN`이면 0)를 점수로 쓰며, CUSUM 모듈은 `NaN`에서 누적값을 유지하고 유효 시점에서 $z_c = \text{clip}(z_t, -Z_{\text{CLIP}}, Z_{\text{CLIP}})$ ($Z_{\text{CLIP}} = 4.0$)으로 다음 점화식을 갱신한다:
 $$S^+_t = \max(0, S^+_{t-1} + z_c - k), \qquad S^-_t = \max(0, S^-_{t-1} - z_c - k)$$
-문 열림은 항상 실제 온도를 예측보다 높이므로 `thermal`·`thermal_P`는 여유값 **$k = 2.0$**으로 과열 은폐 방향($S^-_t$)만 단측 누적하고, 나머지 CUSUM 모듈은 **$k = \text{CUSUM\_K} = 1.0$**으로 $\max(S^+_t, S^-_t)$를 출력한다(`simulation/detect.py:78, 102-106`, `detection/engine.py:312-316`). 각 모듈 임계값은 검증 정상 최댓값에 여유 배수 **`THR_MARGIN = 1.1`**을 곱해 설정한다(`simulation/config.py:93`, `simulation/step2_train.py:79`). 처음 `WINDOW_H = 30`분은 예열 구간으로 점수만 갱신하고 경보를 억제한다(`detection/engine.py:251-254`).
+문 열림은 항상 실제 온도를 예측보다 높이므로 `thermal`·`thermal_P`는 여유값 **$k = 2.0$**으로 과열 은폐 방향($S^-_t$)만 단측 누적하고, 나머지 CUSUM 모듈은 **$k = \text{CUSUM\_K} = 1.0$**으로 $\max(S^+_t, S^-_t)$를 출력한다(`simulation/detect.py:78, 102-106`, `detection/engine.py:381-390`). 처음 `WINDOW_H = 30`분은 예열 구간으로 점수만 갱신하고 경보를 억제한다(`detection/engine.py:282-286`).
 
-**전력 결측 구간의 이중 경계 검사 (`detection/engine.py:45, 85-98, 228-241, 286-299`).** `W`가 빠진 분을 직전 상태로 단정하면 두절 중 숨은 냉각 가동을 놓쳐 `thermal` 오경보가 발생한다. 따라서 창 `[t-H, t)` 안에 결측 분(`W_miss > 0`)이 존재하면 `possible_states()`로 두 가설 경로를 동시에 30분 개루프 굴림한다. 두절 앞뒤 상태가 같고 결측 길이가 **`HIDDEN_CYCLE_MIN = 5`분** 미만이면 중간에 다른 상태가 끼어들기 어렵다고 보아 기존 상태를 유지하지만, 그 이상이거나 미종료 두절이면 가능한 최다 냉각(`cold`: `1=cool`)과 최소 냉각(`warm`: 제상 인접 시 `2`, 아니면 `0=idle`) 두 예측 구간 `[lo, hi]`를 산출한다. 측정값이 구간 안에 있으면 판단을 보류(`NaN`, CUSUM 유지)하고, 벗어나면 가까운 경계를 예측값으로 삼는다. `switch`는 두절과 맞닿은 전환(`miss[t] or miss[t-1]`)을 판정에서 제외한다.
+**임계값 규칙 (`#183` 개선, `detection/calibrate.py:26-58, 85`).** 원본(`simulation/step2_train.py:79`)은 정상 최댓값 $\times 1.1$만 사용하였으나, `#183`에서는 검증(`va`)과 보정(`ca`) 정상 구간별 최댓값 $M_{k,j}$(예열 `H = 30`분 제외)를 모아 다음 세 값 중 가장 큰 값을 모듈 $k$의 임계값으로 쓴다:
 
-**채널 두절 감시 (`ChannelWatch`, `detection/engine.py:398-479`).** `power_lost`(전력 `W` 감시)와 `env_lost`(표시 온도 `T` 감시)는 위변조 경보와 독립적으로 동작한다. 연속 **`5`분**(`POWER_LOST_MIN = ENV_LOST_MIN = 5`) 이상 값이 없거나, 간헐 방해를 포착하기 위해 최근 **`30`분(`POWER_LOST_WINDOW`) 중 `15`분(`POWER_LOST_IN_WINDOW`) 이상** 값이 없으면 `start`를 발행하고(`onset_ts` = 최초 결측 분, `sensors = "?"`), 값이 들어온 분에 최근 30분 결측이 15분 미만으로 내려가거나 연속 5분 회복되면 `end`를 발행한다. 탐지기 프로세스가 꺼져 있던 재시작 공백(`outage=True`)은 두절로 세거나 해제하지 않는다.
+$$\text{thr}_k = \max\!\left(\text{THR\_MARGIN} \cdot \max_j M_{k,j},\;\; \text{yearly\_level}(M_k, \bar{D}),\;\; \text{THR\_FLOOR}_k\right)$$
 
-**조작 시작 추정, 원인 판별 및 복원 온도 `T_est` (`simulation/detect.py:118-151`, `detection/engine.py:327-395`).** 점별 모듈(`z_T`, `z_P`, `maha`, `virtual_pt`)의 `onset_ts`는 경보 발생 분이며, CUSUM 모듈은 점수가 직전에 0이었던 마지막 분까지 역추적한다. 원인 판별 `attribute()`는 구간 내 절대 표준화 잔차 평균을 임계값 **`attr_limit = 2.0`**(`simulation/step2_train.py:80`)과 비교해 ① 보고 온도 `T`, ② 가상 온도 `Tv`, ③ 전력 기반 열모델의 3중 정합성으로 조작 범위를 결정한다:
+- **여유 배수**: `THR_MARGIN = 1.1`(`simulation/config.py:93`).
+- **검벨 분포 기반 1년 1회 수준(`yearly_level`, `detection/calibrate.py:27-28, 38-43`)**: 구간 평균 길이 $\bar{D}$일과 구간별 최댓값 $M_k$에 적률법으로 검벨(Gumbel) 분포를 적합해, `ALARM_YEARS = 1.0`년마다 모듈 하나당 평균 한 번쯤 넘는 수준을 산출한다(모듈이 8개면 합쳐서 한 해 약 8회 수준):
+  $$\beta = \frac{s_M \sqrt{6}}{\pi}, \qquad \mu = \bar{M} - \gamma \beta, \qquad p = 1 - \min\!\left(\frac{\bar{D}}{365 \cdot \text{ALARM\_YEARS}},\; 0.5\right), \qquad \text{yearly\_level} = \mu - \beta \ln(-\ln p)$$
+  여기서 $s_M$은 표본 표준편차(`ddof=1`), $\gamma$는 오일러 상수(`np.euler_gamma`)이다. 정상 구간 수가 `MIN_BLOCKS = 4` 미만이면 분포를 맞추지 않고 0.0을 돌려준다(`detection/calibrate.py:56`).
+- **누적 점수 최소값(`THR_FLOOR`, `detection/calibrate.py:30`)**: 정상 자료 점수가 모두 0에 가까워 임계값이 0에 수렴하는 것을 막기 위해 `{"thermal": 2.0, "thermal_P": 2.0, "cusum_T": 3.0, "virtual": 3.0, "switch": 3.0, "switch_P": 3.0}`을 하한으로 둔다.
+
+**온도·압력 및 전력이 빠졌을 때의 범위 판단 (`#124`, `#183`, `detection/plant_models.py:113-134`, `detection/engine.py:257-274, 316-331, 354-367`).** 결측 분을 단일 값으로 단정하면 오경보가 나므로, 가능한 경로와 운전 상태의 범위를 계산해 보고 온도가 그 범위를 벗어난 만큼만 잔차로 삼는다(`_outside()`).
+
+- **압력(`P`) 결측 (`possible_pressures()`, `detection/plant_models.py:113-134`)**: `PlantVirtual`은 최근 6분(`CONTEXT = 5`)의 압력을 사용한다. 그 사이에 압력이 빠졌고 현재 압력(`P[t]`)이 존재하면, 운전 상태가 그대로인 동안 압력이 앞값에서 뒷값으로 한 방향으로 변한다고 보고 바뀌는 분만 달리한 후보 압력 경로를 모두 만든다(선형 기저의 최댓값·최솟값은 한 번에 바뀌는 경로에서 나오며, 트리 보정층까지 더한 값에서는 어림이다). 상태가 바뀌는 사이에 빠졌거나 5분 이상 빠졌으면(`right - left > max_gap`, `max_gap = HIDDEN_CYCLE_MIN = 5`, 즉 결측 구간이 5분 이상) 냉각 끝 최저 압력처럼 앞뒤 값 밖으로 나갔다가 돌아올 수 있어 판단하지 않고(`NaN`), 압력이 5분 이어진 뒤에 검사가 돌아온다. 상태가 그대로인 채 1~4분 빠진 경우에는 즉시 범위로 검사한다.
+- **전력(`W`) 결측 (`possible_states()`, `_open_loop_range()`, `_virtual_range()`)**: 두절 앞뒤 상태가 같고 결측 길이가 **`HIDDEN_CYCLE_MIN = 5`분** 미만이면 중간에 다른 상태가 끼어들기 어렵다고 보아 기존 상태를 유지하지만, 그 이상이거나 미종료 두절이면 가능한 최다 냉각(`cold`: `1=cool`)과 최소 냉각(`warm`: 제상 인접 시 `2`, 아니면 `0=idle`) 두 가설을 만든다.
+  - `thermal`, `thermal_P`: 창 `[t-H, t + two_minutes)`에 전력 결측(`W_miss > 0`)이 있으면(2분 상태 모델은 현재 분 `t`도 포함; `detection/engine.py:260`) 두 가설 경로를 30분 개루프 굴림하여 `[lo, hi]` 안이면 판단을 보류(`NaN`, CUSUM 유지)하고 벗어나면 가까운 경계를 예측값으로 쓴다.
+  - `virtual`, `virtual_pt`: 최근 30분에 전력 결측이 있거나 최근 6분에 압력 결측이 있으면(`detection/engine.py:257`) 가능한 운전 상태와 가능한 압력 경로의 모든 조합으로 추정 범위를 구한다(`detection/engine.py:322-331`). 범위 안이면 판단을 미루고(`NaN`, 누적 점수 유지) 짧게 막아 점수를 깎는 공격을 억제한다. 다만 **전력이 5분(`HIDDEN_CYCLE_MIN`) 이상 연속으로 끊겼을 때만** 보고 온도를 범위 안으로 잘라(`np.clip`) 어긋남을 0으로 두고 누적 점수를 줄인다(긴 두절 중 경계 부근 오차가 쌓여 나는 오경보 방지; 5분 끊기면 `power_lost`가 따로 울린다).
+  - `switch`, `switch_P`: 판단 대상 분 `s`(대개 현재 분 `t`, 늦게 밝혀진 기동은 기동 분 `i`)부터 현재까지 전력 결측이 맞닿아 있으면(`miss[s - 1:t + 1].any()`, `detection/engine.py:267-268`) 판정에서 제외한다.
+
+**채널 두절 감시 (`ChannelWatch`, `detection/engine.py:473-554`).** `power_lost`(전력 `W` 감시)와 `env_lost`(표시 온도 `T` 감시)는 위변조 경보와 독립적으로 동작한다. 연속 **`5`분**(`POWER_LOST_MIN = ENV_LOST_MIN = 5`) 이상 값이 없거나, 간헐 방해를 포착하기 위해 최근 **`30`분(`POWER_LOST_WINDOW`) 중 `15`분(`POWER_LOST_IN_WINDOW`) 이상** 값이 없으면 `start`를 발행하고(`onset_ts` = 최초 결측 분, `sensors = "?"`), 값이 들어온 분에 최근 30분 결측이 15분 미만으로 내려가거나 연속 5분 회복되면 `end`를 발행한다. 탐지기 프로세스가 꺼져 있던 재시작 공백(`outage=True`)은 두절로 세거나 해제하지 않는다.
+
+**조작 시작 추정, 원인 판별 및 복원 온도 `T_est` (`simulation/detect.py:118-151`, `detection/engine.py:395-470`).** 점별 모듈(`z_T`, `z_P`, `maha`, `virtual_pt`)의 `onset_ts`는 경보 발생 분이며, CUSUM 모듈은 점수가 직전에 0이었던 마지막 분까지 역추적한다. 원인 판별 `attribute()`는 구간 내 절대 표준화 잔차 평균을 임계값 **`attr_limit = 2.0`**(`detection/calibrate.py:84`)과 비교해 ① 보고 온도 `T`, ② 가상 온도 `Tv`, ③ 전력 기반 열모델의 3중 정합성으로 조작 범위를 결정한다:
 
 - ① $\ne$ ②, ② $=$ ③ → **`"T"`** (온도 센서 단독 위조)
 - ① $\ne$ ②, ② $\ne$ ③ 또는 ① $=$ ②, ① $\ne$ ③ → **`"T+P"`** (온도·압력 동시 또는 일관 위조)
 - 그 외 → **`"?"`**
 
-이에 따라 `T_est`는 ① 경보 없음·`T` 존재 시 보고값(`reported`), ② 경보 없음·`T` 결측 시 직전 보고값에서 열모델 굴림(`gap_thermal`), ③ 경보·원인 `"T"` 또는 `"?"` 시 가상 온도 센서(`virtual`), ④ 경보·원인 `"T+P"` 시 추정 시작 직전 값에서 전력 기반 열모델 굴림(`thermal`)으로 복원한다(`detection/engine.py:377-395`).
+이에 따라 `T_est`는 ① 경보 없음·`T` 존재 시 보고값(`reported`), ② 경보 없음·`T` 결측 시 직전 보고값에서 열모델 굴림(`gap_thermal`), ③ 경보·원인 `"T"` 또는 `"?"` 시 가상 온도 센서(`virtual`; 단, 압력이 빠져 `Tv`가 `NaN`이면 열모델로 대체), ④ 경보·원인 `"T+P"` 시 추정 시작 직전 값에서 전력 기반 열모델 굴림(`thermal`)으로 복원한다(`detection/engine.py:445-470`).
 
 ### 4.5 배치 기준선 대비 실시간 스트리밍의 구조적 차이 및 서비스 운영
 
@@ -279,14 +305,15 @@ $$S^+_t = \max(0, S^+_{t-1} + z_c - k), \qquad S^-_t = \max(0, S^-_{t-1} - z_c -
 
 | 비교 항목 | 배치 기준선 (`simulation/`) | 실시간 스트리밍 엔진 (`detection/`) | 근거 파일 |
 | --- | --- | --- | --- |
-| **실행 단위 및 인과성** | 에피소드 전체 시계열 일괄 입력(비인과). `PowerState.predict()`의 5분 미만 제상 보정이 미래 시점을 참조 | 1분 구간 순차 처리(인과적). 제상 직후 1~4분은 아직 냉각으로 보일 수 있음 | `detection/engine.py:7-10`, `simulation/models.py:34-51` |
+| **실행 단위 및 인과성** | 에피소드 전체 시계열 일괄 입력(비인과). `PowerState.predict()`의 5분 미만 제상 보정이 미래 시점을 참조 | 1분 구간 순차 처리(인과적). `live_states()`가 끝의 5분 미만 제상을 제상으로 유지하고, 나중에 짧은 기동으로 밝혀지면 그때 `switch`를 검사(`#174`) | `detection/engine.py:7-12, 117-131`, `simulation/models.py:34-51` |
+| **모델·임계값 규칙** | 단일 분 상태 `ThermalModel`, `Ta` 없는 트리 `VirtualTemp`, 최댓값 $\times 1.1$ | 앞뒤 2분 상태 `PlantThermal`, `Ta`+선형 기저 `PlantVirtual`(`CONTEXT=5`), `max(최댓값×1.1, 검벨 1년 수준, THR_FLOOR)` (`MODEL_VERSION=2`; 이전 형식 아티팩트는 호환 유지, `#183`) | `detection/plant_models.py:27-171`, `detection/calibrate.py:26-58` |
 | **구간 집계·지연 처리** | 이상적 1분 표본 전제 | 10초→UTC 1분 평균, 양 노드 완료 시 즉시 / 미완료 시 최대 `90 s` 대기, 마감 전 `late` 수용 | `detection/binning.py:20, 77-94` |
-| **전력 결측 처리** | 결측 없음 전제 | `W` 결측 시 직전 값 유지(복원·가상센서), `thermal`은 이중 경계(`HIDDEN_CYCLE_MIN=5분`), `switch`는 인접 전환 생략 | `detection/engine.py:16-24, 85-98, 228-241, 286-299` |
-| **채널 두절 경보** | 없음 | `power_lost`·`env_lost` 별도 발행(연속 5분 또는 30분 중 15분 이상), 재시작 공백 제외 | `detection/engine.py:398-479` |
-| **원인 판별 구간** | `[경보 시점, 에피소드 끝]` 1회 판정 | 시작 시 `[추정 시작, 지금]`, 유지 중 매분 `[경보 시점, 지금]` 재판정(`end` 이벤트가 최종) | `detection/engine.py:11-12, 348-375` |
-| **버퍼·예열·재시작 복원** | 전체 구간 메모리 보관, 예열(`[WINDOW_H:]`) 후평가 | 링 버퍼(`buffer_min=1440`, 하한 `640`), 예열 `30`분; `STATE_VERSION=2` 상태 파일(`artifact_id` 지문 검증, 최대 공백 `30`분·역행 `2`분 이내 이어 쓰기) | `detection/engine.py:46-54, 129-177`, `detection/service.py:22-24, 274-292` |
+| **전력·압력 결측 처리** | 결측 없음 전제 | `W` 결측 시 직전 값 유지(복원), `thermal`은 `[t-H, t+two_minutes)` 범위 검사(`HIDDEN_CYCLE_MIN=5분`), `P` 결측(상태 동일·1~4분) 및 `W` 결측은 `virtual`/`virtual_pt` 범위 판단(5분 이상 연속 `W` 두절 시에만 점수 감쇠), `switch`는 인접 전환 생략, 경보 중 `Tv` 결측 시 `thermal` 복원 전환 | `detection/plant_models.py:113-134`, `detection/engine.py:257-274, 316-331, 354-367, 445-451` |
+| **채널 두절 경보** | 없음 | `power_lost`·`env_lost` 별도 발행(연속 5분 또는 30분 중 15분 이상), 재시작 공백 제외 | `detection/engine.py:473-554` |
+| **원인 판별 구간** | `[경보 시점, 에피소드 끝]` 1회 판정 | 시작 시 `[추정 시작, 지금]`, 유지 중 매분 `[경보 시점, 지금]` 재판정(`end` 이벤트가 최종) | `detection/engine.py:13-14, 416-443` |
+| **버퍼·예열·재시작 복원** | 전체 구간 메모리 보관, 예열(`[WINDOW_H:]`) 후평가 | 링 버퍼(`buffer_min=1440`, 하한 `640`), 예열 `30`분; `STATE_VERSION=2` 상태 파일(`artifact_id` 지문 검증, 최대 공백 `30`분·역행 `2`분 이내 이어 쓰기; 아티팩트 재보정 시 예열 30분부터 시작) | `detection/engine.py:48-55, 134-212`, `detection/service.py:22-24, 274-292` |
 | **발행 `ts` 규칙** | 해당 없음 | 구간 끝 시각(`bin_ts + 60 s`); 대기 지연 `>15 s`(`BACKDATE_MAX_MS`) 시 발행 시각 사용, 동시 발행 `+1 ms` | `detection/service.py:23, 330, 336-347` |
-| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종(`z_T`, `z_P`, `maha`, `virtual`, `thermal`, `thermal_P`, `switch`, `switch_P` — Fig. 2의 탐지 모듈 8개와는 `cusum_T`·`virtual_pt` 대신 원인 판별용 `thermal_P`·`switch_P`를 포함한다는 점에서 다름)의 시점 절단 배치와 일치성 검증; 1분 처리 시간은 개발 PC(`Ryzen 5 7500F`, Windows 11, Python 3.12, scikit-learn 1.9.1, 24시간 버퍼 300분 측정) **약 7 ms**(중앙값 6.7 ms, 95백분위 9.3 ms; 최적화 전 동일 환경 36.5 ms / 95백분위 43.4 ms, [#176](https://github.com/Jakpae/blood-fridge-testbed/pull/176)), `Raspberry Pi 5` `(미측정)` | `detection/README.md` |
+| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종(`z_T`, `z_P`, `maha`, `virtual`, `thermal`, `thermal_P`, `switch`, `switch_P`)의 시점 절단 배치와 일치성 검증(제상 시작 직후 4분과 늦은 기동 판정 제외); 1분 처리 시간(`Ryzen 5 7500F`, Windows 11, Python 3.12, scikit-learn 1.9.1, 24시간 버퍼)은 새 엔진(`#183`) **약 6 ms**(중앙값 6.3 ms, 95백분위 7.0 ms; 200분 측정), 최근 30분 압력·전력 결측 시 **약 9 ms**(중앙값 9.1 ms, 95백분위 11.9 ms; 100분 측정). *(참고: 이전 모델 최적화 측정은 원래 36.5 ms → 빠른 트리 6.7 ms / 95백분위 9.3 ms, [#176](https://github.com/Jakpae/blood-fridge-testbed/pull/176); `Raspberry Pi 5` `(미측정)`)* | `detection/README.md` (`#183`) |
 
 운영 상의 알려진 한계로서, 공격이 종료된 뒤에도 `switch` 등 일부 CUSUM 점수는 다음 상태 전환 시점까지 값을 유지하여 경보가 자동 해제되지 않을 수 있으며, 재시작 공백 중 종료된 경보의 `end` 이벤트는 발행되지 않고 재시작 직후 `det/est`의 `alarm=false`로만 확인된다(`detection/README.md`). 또한 90초 최대 대기 시간(`GRACE_MS`)은 현 실험 지연 분포 기준의 초기 설계값이며, 실제 현장 망에서는 재조정이 필요하다.
 
@@ -294,7 +321,7 @@ $$S^+_t = \max(0, S^+_{t-1} + z_c - k), \qquad S^-_t = \max(0, S^-_{t-1} - z_c -
 
 ## 5. 실험 결과 (Experimental Results)
 
-본 장은 소프트웨어 에뮬레이터(`emulator/`), 로컬 격리망 Mosquitto 브로커, 실시간 탐지 엔진(`detection/`)을 활용해 수행한 1차 평가 결과를 보고한다. **엔진 버전 분리 원칙**에 따라 **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진**의 결과이며, **5.6절의 "고친 뒤" 60일 값만 새 실시간 엔진([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174), `main` `94cdfce`)**의 결과이다(5.6절의 정상 운전 1,000일 재측정 값은 같은 모델을 배치 계산으로 돌린 별도 결과로 분리한다). 같은 시드로 전후를 비교하는 표 11·12 말고는 두 엔진의 결과를 한 표에 섞지 않으며, 서로 다른 시드 조건의 오경보 건수를 백분율 감소로 비교하지 않는다. 모든 수치는 지정된 출처에서만 인용하고 출처 링크를 병기한다.
+본 장은 소프트웨어 에뮬레이터(`emulator/`), 로컬 격리망 Mosquitto 브로커, 실시간 탐지 엔진(`detection/`)을 활용해 수행한 1차 평가 결과를 보고한다. **엔진 버전 분리 원칙**에 따라 **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진**, **5.6절의 "고친 뒤" 60일 값은 `#174`(`main` `94cdfce`) 실시간 엔진**(1,000일 값은 같은 모델의 배치 계산으로 별도 구분), **5.7절은 열모델·가상 센서·임계값·결측 범위 판단을 고친 `#183` 엔진([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), merge 전; B-09·실시간 재채점은 커밋 `78a271f`)**의 결과이다. 같은 시드·같은 조건에서 엔진만 다름이 확실한 표(표 11·12, 표 13, 표 14) 말고는 서로 다른 엔진의 결과를 한 표에 섞지 않으며, 서로 다른 시드 조건의 오경보 건수를 백분율 감소로 비교하지 않는다. 모든 수치는 지정된 출처에서만 인용하고 출처 링크를 병기한다.
 
 ### 5.1 공격 메시지 검증 (EXP-A)
 
@@ -435,27 +462,83 @@ TCP/QoS 1 재전송 없이 표본이 끝내 사라지는 오프라인 순수 드
 - 표 10(시드 2026~2085·3000~3007)과 표 11(시드 6000~6029)은 **서로 다른 시드**이므로 "오경보가 몇 % 감소했다"고 쓰지 않는다.
 - 수정 후 새 실시간 엔진에서도 정상 운전 60일 중 3건(`cusum_T` 2, `thermal` 1, 하루 0.05건, 단측 95% 상한 0.13)의 오경보가 남았다([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174)).
 - **배치 계산을 통한 1,000일 재측정 ([#173 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994))**: `#174`로 고친 엔진과 같은 모델을 실시간 엔진이 아니라 **배치 계산**으로 돌려(가상 냉장고 한 대, 잡음 없는 분 평균 입력, 실시간 엔진 미측정) 새 시드의 정상 운전 **1,000일(2일 × 500회)**을 평가한 결과, 위변조 경보 **97건**, **하루 0.097건(단측 95% 상한 0.115)**이 관측되었다. 표 11의 60일 실시간 엔진 결과와 어긋나지 않으나 표본이 훨씬 크며, 60일 평가에서 나타나지 않았던 `virtual` 경보가 가장 많았다(겹침 포함 `virtual` 58, `cusum_T` 16, `thermal` 15, `switch` 11, `maha` 4, `z_T` 1, `virtual_pt` 1). 이때 상한 0.115는 경보가 서로 독립이라고 본 값이며, `virtual` 경보는 한 회차에 몰려 나므로 실제 불확실성은 더 크다.
-- **확인된 원인**: 남은 오경보를 [#173](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994)에서 추적한 결과, 주원인은 세 가지—① 열모델(`thermal`) 입력의 1분 어긋남, ② 가상 온도 센서(`virtual`)의 제상 구간 오차(및 주변 온도 미반영), ③ 정상 30일만으로 정한 임계값 규칙의 표본 의존성—로 확인되었다. 제품 코드 수정과 새 시드 실시간 엔진 재평가는 후속 작업으로 남겨 둔다.
+- **확인된 원인**: 남은 오경보를 [#173](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994)에서 추적한 결과, 주원인은 세 가지—① 열모델(`thermal`) 입력의 1분 어긋남, ② 가상 온도 센서(`virtual`)의 제상 구간 오차(및 주변 온도 미반영), ③ 정상 30일만으로 정한 임계값 규칙의 표본 의존성—로 확인되었다. 이를 반영한 코드 수정([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), merge 전)과 재평가 결과는 5.7절에 따로 보고한다.
 
-### 5.7 한계
+### 5.7 탐지 엔진 개선(`#183`) 후 재평가 (merge 전)
+
+4.3~4.4절의 수정 사항을 구현한 [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183)(브랜치 `claude/173-plant-models`, merge 전)으로 수행한 재평가 결과를 **이전 엔진과 섞지 않고** 따로 보고한다. 모델과 규칙은 개발용 시드(정상 20000·30000번대, 공격 5000번대)로만 정했다. 정상 1,000일은 쓰지 않은 40000번대 시드로 한 번 평가했고, 공격은 세 번 평가했다(7000번대 평가 뒤 긴 전력 두절 점수 누적 결함 수정, 8000번대 평가 뒤 리뷰 결함 2건 수정; 수정할 때마다 쓰지 않은 시드로 재평가). 표 13의 공격 값은 현재 코드의 9000번대 결과이며, 앞의 두 번도 비슷했다(손실 없음 415/420, 평균 지연 13.4 → 9.8분 및 13.2 → 9.7분). 위 수정들은 자료가 빠졌을 때만 작동하며, 40000번대 정상 60회(경보가 났던 15회 모두 포함)를 현재 코드로 다시 돌려 경보가 같음을 확인했다([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183)).
+
+**Table 13. 새 엔진(`#183`) vs 이전 엔진(`#174`) 최종 평가 — 같은 시드, 엔진만 다름 (가상 냉장고 1대, 실제 스트리밍 엔진; [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), `detection/README.md`)**
+
+| 지표 | 이전 (`#174`) | 새 엔진 (`#183`) |
+| --- | :---: | :---: |
+| 정상 1,000일의 오경보 (2일 × 500회, 40000번대 시드) | 104건 | **20건** |
+| 경보가 난 정상 회차 | 70/500 | **15/500** |
+| 공격 7종 × 60회 탐지, 손실 없음 (9000번대 시드) | 415/420 | 415/420 |
+| 〃 평균 탐지 지연 | 13.8분 | **9.9분** |
+| 공격 7종 × 60회 탐지, 두 채널 20% 손실 (2분 연속) | 413/420 | 413/420 |
+| 〃 평균 탐지 지연 | 15.4분 | **11.9분** |
+| 정상 60회의 오경보, 같은 손실 (두 채널 20%, 2분 연속) | 2회 | **0회** |
+
+- **공격 종류별 평균 탐지 지연 (손실 없음, 이전 → 새 엔진; `detection/README.md`)**: `defrost_replay` 9.0 → 0.7분, `compoff_replay` 16.3 → 4.8분, `defrost_freeze` 8.2 → 1.2분, `drift` 35.8 → 35.7분이며, `offset`·`multi`(0분)와 `spike`(28.6분)는 같다.
+- **미탐 회차 원인**: 놓친 회차는 모두 `spike`이다([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183)). 손실 없음의 5회는 변조가 한 번도 일어나지 않았고, 20% 손실에서 더 놓친 2회는 변조된 1~2분이 전송 중에 모두 사라졌다. 즉 변조된 값이 한 번이라도 도착한 회차는 두 엔진 모두 전부 탐지했다.
+- **단독 전력 두절 및 표적 차단**: 정상 운전 중 전력만 한 번 끊었을 때의 오경보(무작위 시작 시각, 시드 30개; `detection/README.md`)는 10분 0 → 0건, 30분 5 → 0건, 60분 14 → 0건, **120분 27 → 6건**(남은 6건: `virtual` 4건, `virtual_pt` 2건 — 두절 중 제상 같은 가정 외 상태 의심, 미확인)이다. 압축기가 켜지고 꺼지는 순간만 골라 전력을 4분씩 막으면(`power_lost` 미발생, 시드 30개) 모두 탐지하지만 `drift` 지연 중앙값이 **36.5 → 50.5분**으로 늘어난다(`#173` 전 엔진은 35.5 → 39분; 재생 공격 2종과 0.6 °C 위조 지연은 변화 없음; [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), `detection/README.md`). 같은 순간에 온도·압력을 1분만 막아도 `virtual`과 `virtual_pt`는 그 분을 포함해 6분 동안 판단하지 않는다(이 방법만 쓰는 공격의 지연은 미측정; `detection/README.md`).
+- **1분 처리 시간**: 개발 PC(`Ryzen 5 7500F`, Windows 11, Python 3.12, scikit-learn 1.9.1, 24시간 버퍼)에서 중앙값 **5.8 → 6.3 ms**(95백분위 7.0 ms), 최근 30분 내 자료 결측 시 **9.1 ms**(95백분위 11.9 ms)였다([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), `detection/README.md`).
+
+**B-09 재측정 (커밋 `78a271f`).** 표 9와 동일한 조건(시드 2026~2085 60개, 무작위 시작, `interp`·잡음 1, 24,000행, [#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137) 비열등 기준)에서 새 엔진(`#183` 커밋 `78a271f`)으로 다시 잰 결과이다([#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880)). 비교 대상("이전")은 표 9를 낸 B-09 이전 측정 엔진이며, 판정 스크립트가 이전 원본의 133·93·54를 똑같이 재현하는지 먼저 확인했다.
+
+**Table 14. 새 엔진(`#183` 커밋 `78a271f`)의 B-09 비열등 판정 재측정 — 같은 시드(2026~2085), 이전(표 9) → 새 엔진 ([#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880))**
+
+| 손실 방식 | 충족 (이전 → 새) | 보류 (이전 → 새) | 악화 (이전 → 새) |
+| --- | :---: | :---: | :---: |
+| 독립 | 50 → 54 | 6 → 2 | 0 → 0 |
+| 2분 연속 | 33 → 37 | 20 → 13 | 3 → 6 |
+| 5분 연속 | 22 → 29 | 24 → 20 | 10 → 7 |
+| 15분 연속 | 14 → 14 | 23 → 24 | 19 → 18 |
+| 30분 연속 | 14 → 14 | 20 → 24 | 22 → 18 |
+| **합계 (280)** | 133 → **148** | 93 → **83** | 54 → **49** |
+
+- **H2a 범위 (56개: 손실 1·5%, 독립 또는 2분 이하 연속)**: 충족 **53**, 보류 **3**, 악화 **0** (이전 50, 6, 0). 보류 3개는 모두 2분 연속의 `drift`이며, **가설 H2a 전체가 확인된 것은 아니다**([#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880)).
+- **무손실·극한 손실**: 무손실에서 실제 변조가 있던 413회를 모두 탐지했다(`spike` 7회는 변조 미발생). 정상 60회(13.75일) 무손실 오경보는 5건 → **0건**(하루 0건, 단측 95% 상한 **0.22건**)이었다. 가장 나빴던 조건(두 채널 30분씩 20%)에서 `compoff_replay`는 53/60 → **60/60**, 평균 지연 31.2 → **11.2분**으로 개선되었다. `spike`를 뺀 6종은 모든 손실 조건에서 추가 미탐이 **0**이었다(이전 합계 35).
+- **나빠진 점 (`drift`)**: B-09에서 `drift`의 악화 판정이 **7개 → 15개**로 늘었다([#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880)). 2분씩 20% 끊길 때 `drift` 평균 탐지가 두 채널 **40.0 → 44.8분**, 온도 채널만 **38.7 → 41.2분**으로 늦어진다(모두 탐지는 함; 표 13의 9000번대 시드 평가에서도 두 채널 **39.7 → 42.2분**, 온도 채널만 **37.7 → 39.1분**; [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183)). 원인은 압력이 빠진 뒤 판단을 미루는 규칙이며, 이를 느슨하게 하는 방법 두 가지를 개발용 시드로 시험했으나 얻는 것이 1~2분인 반면 5분 손실에서 오경보가 늘어 넣지 않았다. 또한 두 채널이 함께 길게 끊기면 정상 회차에서도 오경보가 난다(15분씩 20%에서 **5건/60회**).
+
+**실시간 수신 기록 재채점 (B-00~B-07, 1,645회; 커밋 `78a271f`).** 새로 전송한 것이 아니라 저장된 수신 기록 1,645회를 새 엔진으로 다시 채점하였다([#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880)).
+
+- **B-00~B-05, B-07 (1,285회)**: 공격 회차를 모두 탐지했다(이전에는 시드 2045 미탐). 정상 30회 오경보는 3건 → **0건**이다. 손실 1~20%·지연 1초 이하 1,135회의 탐지 여부, 탐지 지연, 오경보, 복원 오차가 모두 무손실(B-00)과 같았다. 무손실 평균 탐지 지연은 `defrost_replay` **8.8 → 1.2분**, `compoff_replay` **16.9 → 3.1분**으로 줄었다.
+- **B-06 (360회)**: 지연 5·20·35초에서 모두 탐지했고 오경보는 없었다. 탐지 지연은 지연과 관계없이 같았고, 알림 지연은 35초 조건에서 평균 **0.84분** 늘어났다(이전 0.85~0.88분).
+
+**남은 `switch` 오경보 분석.** 표 13의 정상 1,000일에 남은 오경보 20건은 `switch` **15건**, `virtual_pt` **5건**이다([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183)). `switch` 오경보는 모델 결함이 아니라 서로 무관한 측정 오차가 우연히 겹친 것으로 판단하였다([#173 `switch` 분석 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7959194897)). 주변 온도 의존 가설(기울기 1 °C에 0.003 °C로 관찰된 어긋남 약 0.16 °C를 설명 못 함)과 여러 주기 연속 지속 가설(정상 240일에서 주기 간 자기상관 0.04 이하)이 모두 기각되었고, 꺼짐 온도 어긋남의 표준편차(1.14)가 누적 검사 여유값(1)보다 조금 커서 같은 방향 어긋남이 가끔 겹치는 현상으로 남았다.
+
+**Table 15. `switch` 임계값 조정 트레이드오프 (개발용 시드, 정상 1,000일·공격 7종 × 60회; [#173 `switch` 분석 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7959194897))**
+
+| `switch` 임계값 | 정상 오경보 | 탐지 | `drift` 평균 지연 |
+| :---: | :---: | :---: | :---: |
+| 4.6 (현재) | 16건 | 416 | 35.9분 |
+| 5.5 | 12건 | 416 | 37.5분 |
+| 7.0 | 10건 | 416 | 37.8분 |
+
+임계값을 올리면 오경보는 줄지만 `drift` 탐지가 약 2분 늦어지므로 현재 값(4.6)을 유지하였다. 실제 현장에서 오경보 부담이 더 크다면 이 값부터 올릴 수 있다([#173 `switch` 분석 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7959194897)).
+
+### 5.8 한계
 
 본 장의 실험 결과 해석 시 다음 한계를 반드시 함께 고려해야 한다.
 
-1. **엔진 버전 혼재 금지**: 5.3~5.5절(실시간 손실·지연, B-06, B-09)은 모두 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진으로 채점한 값이고, 5.6절의 "고친 뒤" 60일 값만 새 실시간 엔진(`94cdfce`)이다(같은 시드로 전후를 비교하는 표 11·12 말고는 두 엔진을 한 표에 섞지 않으며, 5.6절의 1,000일 값은 같은 모델의 배치 계산으로 별도 구분한다). 새 엔진으로 재측정한 B-09·실시간 결과는 별도 표로 보고해야 한다.
-2. **절별 손상 주입 방식의 제약과 단일 가상 냉장고 모델**: 5.3~5.5절의 손상 조건은 절마다 다르며 실제 무선망과 차이가 있다.
+1. **엔진 버전 분리 및 `#183` merge 전 상태**: 5.3~5.5절(실시간 손실·지연, B-06, B-09)은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진, 5.6절의 "고친 뒤" 60일 값은 `#174`(`94cdfce`) 실시간 엔진(1,000일 값은 같은 모델의 배치 계산), 5.7절은 `#183`(merge 전, B-09·실시간 재채점은 커밋 `78a271f`) 엔진 결과이다. 같은 시드로 엔진만 비교하는 표 11·12, 표 13, 표 14 말고는 서로 다른 엔진을 한 표에 섞지 않는다.
+2. **절별 손상 주입 방식의 제약과 단일 가상 냉장고·동일 시뮬레이션 한계**: 5.3~5.5절 및 5.7절 B-09·재채점의 손상 조건은 절마다 다르며 실제 무선망과 차이가 있다.
    - **5.3절(B-00~B-05, B-07)**: 한 PC 안의 가상 망에서 나가는 한 방향에만 건, 패킷마다 독립인 손실 또는 지연이다.
    - **5.4절(B-06)**: 손실이 아니라 온도 채널에만 건 지연이다.
-   - **5.5절(B-09)**: 망을 거치지 않는 오프라인 재생에서 표본을 버린 조건으로, 독립 손실과 2~30분 연속 손실을 모두 포함한다.
-   또한 세 절 모두 가상 냉장고 1대(`fr01`)만 사용하였다. 손실이 몰리거나 왕복 시간이 긴 실제 Wi-Fi 환경 및 실제 냉장고의 기동 전류·제상 전력 특성에서는 결과가 달라질 수 있다.
+   - **5.5절·5.7절(B-09)**: 망을 거치지 않는 오프라인 재생에서 표본을 버린 조건으로, 독립 손실과 2~30분 연속 손실을 모두 포함한다.
+   또한 모든 평가가 **가상 냉장고 1대(`fr01`)**만 사용하였고 **학습과 평가가 같은 시뮬레이션에서 나왔다**([PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), [#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880)). 손실이 몰리거나 왕복 시간이 긴 실제 Wi-Fi 환경 및 실제 냉장고에서는 다시 보정하고 다시 재야 한다.
 3. **EXP-A의 결정적 성격과 미포함 범위**: EXP-A는 무작위 요인이 없는 검증 함수를 반복 시험한 것이므로 신뢰구간이나 확률적 차단율로 해석하지 않는다. 또한 순서가 뒤바뀐 늦은 표본, 중간자 변조(`A-09`), 브로커 ACL 차단, TLS 경로, 수집기 재시작 직후 재전송은 제외되었다.
 4. **EXP-C의 측정 환경 제약**: Apple M1 한 대의 루프백 측정이므로 무선망, ESP32 연산·전력(장비 `D7` 보류), TLS 레코드 크기는 포함되지 않았다. 드물게 나타난 8~27 ms 전송 지연과 맥북 전체 CPU 평균 26.8%의 타 앱 몫은 원인을 분리하지 못했다.
-5. **실시간 5.3절의 표본 수·기록 누락**: 조건·종류당 시드 30개(`0/30` 단측 95% 상한 9.5%, `0/29` 9.8%)로 비열등 판정에 쓰지 않으며, 같은 시드를 공유하는 837회를 독립 표본으로 세지 않는다. 1,290회 중 5회는 paho `loop_stop` 오류로 기록이 남지 않았고, 2묶음 시작 전 126회는 컨테이너 접속 실패(원인 미확인)로 별도 컨테이너에서 처음부터 재실행했으며, B-00은 1묶음에서 실행되어 2묶음과 시간대가 다르다.
+5. **실시간 5.3절의 표본 수·기록 누락**: 조건·종류당 시드 30개(`0/30` 단측 95% 상한 9.5%, `0/29` 9.8%)로 비열등 판정에 쓰지 않으며, 같은 시드를 공유하는 837회를 독립 표본으로 세지 않는다. 1,290회 중 5회는 paho `loop_stop` 오류로 기록이 남지 않았고, 2묶음 시작 전 126회는 컨테이너 접속 실패(원인 미확인)로 별도 컨테이너에서 처음부터 재실행했으며, B-00은 1묶음에서 실행되어 2묶음과 시간대가 다르다. 5.7절의 실시간 기록 재채점 역시 새로 전송한 것이 아니라 기존 기록을 다시 채점한 것이다.
 6. **B-06 사후 정의 및 고정 시작 시각**: 경보의 원인이 된 분으로 탐지 지연을 재는 정의([#172](https://github.com/Jakpae/blood-fridge-testbed/pull/172))는 B-06 결과를 본 뒤에 정했다. 지연을 처음부터 끝까지 걸었고 한 분 안의 표본이 모두 같으며, 오경보 0건도 고정 시작 시각·동일 시드 30개의 값(회차당 단측 95% 상한 9.5%)이다.
-7. **B-09 다중비교 및 `spike` 특성**: 280개 비교에 다중비교 보정을 적용하지 않았고, H2a 범위에서도 6개 조건이 판정 보류 상태다. `spike` 60회 중 7회는 실제 변조가 일어나지 않았으며 무손실 탐지 54회 중 1회는 미변조 회차의 오경보이다.
-8. **오경보율 표기와 남은 과제**: 고정 시작 시각의 "오경보 0건"을 일반 오경보율로 사용하지 않으며, 모든 오경보율은 관측 일수와 단측 95% 상한을 함께 적는다.
-   - **실시간 엔진 60일 측정**: `#174` 수정 후 새 실시간 엔진에서는 정상 운전 60일 중 3건(`cusum_T` 2, `thermal` 1, 하루 0.05건, 단측 95% 상한 0.13)이 관측되었다([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174)).
-   - **배치 계산 1,000일 재측정**: `#174`로 고친 엔진과 같은 모델을 실시간 엔진이 아니라 **배치 계산**으로 돌린 새 시드 정상 운전 1,000일에서는 97건, 하루 0.097건(단측 95% 상한 0.115)이 관측되었다([#173 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994)). 이 상한은 경보가 서로 독립이라고 본 값이며 `virtual` 경보는 한 회차에 몰려 나므로 실제 불확실성은 더 크다.
-   - **확인된 원인과 후속 과제**: 남은 오경보의 원인은 열모델 입력의 1분 어긋남, 가상 온도 센서의 제상 구간 오차, 정상 30일로 정한 임계값 세 가지로 확인되었으며([#173 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994)), 제품 코드 수정·실시간 엔진 재평가 및 실물 냉장고 검증(RQ4, EXP-D, `D1` 안 B 결정)은 후속 연구 범위로 남겨 둔다.
+7. **B-09 다중비교, 시드 재사용 및 `spike` 특성**: 280개 비교에 다중비교 보정을 적용하지 않았고, 조건마다 같은 시드를 쓰므로 조건을 합쳐 독립 표본으로 세면 안 된다. 새 엔진(`#183`)의 H2a 범위에서도 **2분 연속 `drift` 3개가 판정 보류**이므로 가설 전체가 확인된 것이 아니다. **B-09 시드 2026~2085는 이전 엔진의 오경보를 분석할 때 이미 본 시드**로, 새 모델을 정할 때 쓰지는 않았지만 완전히 새로운 시드는 아니다(새 시드 40000·9000번대 값은 표 13; [#8 새 엔진 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880)). `spike` 60회 중 7회(B-09) 또는 5회(표 13)는 실제 변조가 일어나지 않았다.
+8. **새 엔진(`#183`)의 약점, 오경보율 표기 및 남은 과제**: 고정 시작 시각의 "오경보 0건"을 일반 오경보율로 사용하지 않으며, 모든 오경보율은 관측 일수와 단측 95% 상한을 함께 적는다.
+   - **`drift`의 손실·표적 차단 민감도 증가**: 새 엔진에서는 2분 연속 20% 손실 시 `drift` 탐지가 이전보다 늦어졌고(표 14: 40.0 → 44.8분 / 38.7 → 41.2분, 악화 판정 7 → 15; 표 13: 39.7 → 42.2분 / 37.7 → 39.1분), 압축기 전환 순간만 골라 전력을 4분씩 막으면 `drift` 지연 중앙값이 36.5 → 50.5분으로 늘어난다(`#173` 전 엔진 35.5 → 39분).
+   - **장기 두절·남은 오경보**: 전력이 120분 끊기면 정상에서도 30회 중 6건(`virtual` 4, `virtual_pt` 2), 양 채널이 15분씩 20% 끊기면 정상 60회 중 5건의 오경보가 남았다. 무손실 1,000일의 남은 오경보 20건(`switch` 15, `virtual_pt` 5) 중 `switch`는 우연한 오차 겹침으로 판단해 임계값 4.6을 유지하였다.
+   - **이전 엔진 수치와의 구분**: `#174` 수정 후 60일(3건, 하루 0.05건, 상한 0.13) 및 배치 계산 1,000일(97건, 하루 0.097건, 상한 0.115; 경보 독립 가정)은 5.6절에, `#183` 새 시드 1,000일(20건)과 B-09 무손실 60회(0건, 상한 0.22건/일)는 5.7절에 분리 기록한다.
+   - **후속 과제**: [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183) merge, ESP32 전력 측정(`D7`), 실물 냉장고 검증(RQ4, EXP-D, `D1` 안 B 결정)은 후속 연구 범위로 남겨 둔다.
 
 ---
 
