@@ -5,8 +5,9 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
 
 배치와 다른 점 (의도된 차이)
 1. 인과성: 배치는 에피소드 전체를 한 번에 보지만, 스트리밍은 지금까지의 데이터만 본다.
-   - PowerState.predict()는 5분보다 짧은 '제상'을 냉각으로 바로잡는다. 제상이 막 시작된 1~4분 동안은
-     스트리밍에서 아직 냉각으로 보일 수 있다 (배치는 미래를 보고 바로 제상으로 판단).
+   - PowerState.predict()는 5분보다 짧은 '제상'을 컴프레서 기동 전류로 보고 냉각으로 바로잡는다. 배치는 뒤를 보고
+     판단하지만, 스트리밍에서는 방금 시작된 제상도 짧아 보인다. 그대로 쓰면 제상이 시작될 때마다 컴프레서가
+     엉뚱한 온도에서 켜진 것으로 읽혀 switch 오경보가 난다 (#173). 그래서 live_states()가 끝자락을 따로 판단한다.
    - 원인 판별(attribute)은 배치가 [경보 시점, 에피소드 끝]을 쓰는 반면, 스트리밍은 [추정 시작, 지금]을 쓰고
      경보가 이어지는 동안 매분 다시 계산한다.
 2. 버퍼: 최근 buffer_min분(기본 1440)만 보관한다. since(상태 지속 시간)는 600분에서 잘리므로
@@ -43,6 +44,7 @@ POINT_ONSET = {"z_T", "z_P", "maha", "virtual_pt"}   # step3_evaluate와 같다:
 ATTR_SIGNALS = ("virtual", "thermal_P", "switch_P", "thermal", "switch")
 STATE_NAMES = {0: "idle", 1: "cool", 2: "defrost"}
 HIDDEN_CYCLE_MIN = 5   # 컴프레서의 가동·정지·제상은 이보다 짧게 끝나지 않는다고 본다 [분]
+MIN_DEFROST = 5        # PowerState.predict()의 min_defrost와 같다: 이보다 짧은 '제상'은 기동 전류로 본다 [분]
 MIN_BUFFER = 600 + H + 10
 STATE_VERSION = 2      # 2: cols에 W_miss(전력 결측 여부) 추가. 1은 결측 표시 없이 이어 쓴다
 
@@ -98,6 +100,33 @@ def possible_states(state, miss):
         cold[i:j] = 1
         warm[i:j] = 2 if 2 in (left, right) else 0
     return cold, warm
+
+
+def heater_tail(power, W):
+    """W의 끝에서 제상 히터로 보이는 분이 몇 분째 이어지는지 센다 (MIN_DEFROST분까지만).
+    기동 전류는 제상 전력 하한(def_floor)으로 거른다."""
+    tail = np.asarray(W[-MIN_DEFROST:], float)
+    if not len(tail):
+        return 0
+    heater = (power.map[power.gmm.predict(tail.reshape(-1, 1))] == 2) & (tail >= getattr(power, "def_floor", -np.inf))
+    return len(tail) if heater.all() else int(np.argmin(heater[::-1]))
+
+
+def live_states(power, W):
+    """지금까지의 전력으로 본 운전 상태와, 방금 기동으로 밝혀진 분의 위치(없으면 None).
+
+    끝에서 이어지는 MIN_DEFROST분 미만의 제상은 아직 짧은지 알 수 없으므로 냉각으로 바꾸지 않고 제상으로 둔다.
+    나중에 MIN_DEFROST분을 채우지 못하고 냉각으로 이어지면 사실은 컴프레서 기동이었던 것이다. 그때 기동한 분을 알려
+    switch 검사가 빠지지 않게 한다 (기동 전류가 제상 전력만큼 큰 장비)."""
+    state = power.predict(W)
+    n = heater_tail(power, W)
+    if 0 < n < MIN_DEFROST:
+        state[-n:] = 2
+    if n == 0 and state[-1] == 1:
+        i = len(W) - 1 - heater_tail(power, W[:-1])
+        if 0 < i < len(W) - 1 and state[i] == 1 and state[i - 1] == 0:
+            return state, i
+    return state, None
 
 
 class StreamingDetector:
@@ -206,7 +235,7 @@ class StreamingDetector:
         T, P, W, Ta = a["T"], a["P"], a["W"], a["Ta"]
         n = len(T)
         t = n - 1
-        state = art["power"].predict(W)
+        state, started = live_states(art["power"], W)
         u, d, since = sim_models.state_features(state)
 
         # 가상 온도 센서: 마지막 H+4분만 예측한다 (pressure_features가 3분 전까지 지연값을 쓰므로 앞 3분은 버림)
@@ -233,13 +262,14 @@ class StreamingDetector:
         sig["thermal"] = T[t] - T_sim
         sig["thermal_P"] = Tv[t] - Tv_sim
         sig["switch"] = sig["switch_P"] = np.nan
-        if t >= 1 and not (miss[t] or miss[t - 1]):
-            on = state[t] == 1 and state[t - 1] == 0
-            off = state[t] == 0 and state[t - 1] == 1
+        s = t if started is None else started      # 전환을 판단할 분 (대개 지금)
+        if s >= 1 and not miss[s - 1:t + 1].any():
+            on = state[s] == 1 and state[s - 1] == 0
+            off = state[s] == 0 and state[s - 1] == 1
             if on or off:
                 ref = art["switch_T"][0 if on else 1]
-                sig["switch"] = T[t - 1] - ref
-                sig["switch_P"] = Tv[t - 1] - ref
+                sig["switch"] = T[s - 1] - ref
+                sig["switch_P"] = Tv[s - 1] - ref
         for k in ATTR_SIGNALS:
             self.sig_hist[k].append(sig[k])
 
