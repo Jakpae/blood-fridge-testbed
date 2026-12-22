@@ -599,3 +599,18 @@ def test_yaml_control_window_and_episode_fields(monkeypatch):
     monkeypatch.setattr(evaluate, "evaluate", with_alert)
     row, = episode_rows({}, config, [], [])
     assert row["alert_delay_min"] == 1.25
+
+
+def test_finished_network_thread_does_not_lose_the_run():
+    """연결을 닫는 사이 paho 스레드가 먼저 끝나도 기록을 잃지 않는다. 다른 오류는 숨기지 않는다."""
+    class Finished:
+        _thread = None
+
+        def loop_stop(self):
+            raise AttributeError("'NoneType' object has no attribute 'join'")
+
+    live_loss.stop_loop(Finished())
+    running = Finished()
+    running._thread = object()
+    with pytest.raises(AttributeError):
+        live_loss.stop_loop(running)
