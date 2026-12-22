@@ -118,7 +118,7 @@ flowchart LR
 | --- | --- | --- |
 | 비정형 JSON, `NaN`/`Infinity`, 필수 필드 누락, `tag` 필드 삭제 (`no_tag`, `bad_json`) | `malformed` | JSON 구문 또는 `body`/`tag`/`id`/`boot`/`seq`/`ts`/`v` 스키마 위반(`parse_constant` 포함) |
 | 등록되지 않은 노드 ID로 메시지 주입 (`unknown_node`) | `unknown_node` | 게이트웨이 키 저장소에 존재하지 않는 `id` |
-| `env` 계정·토픽으로 `pwr` 등 타 노드 ID 사칭 (`id_spoof`) | `id_mismatch` | `body.id`와 MQTT 토픽의 `{site}/{fridge}/{node}` 불일치 *(고정 `clientid` 바인딩으로 브로커 계층에서도 도용 차단)* |
+| `env` 계정·토픽으로 `pwr` 등 타 노드 ID 사칭 (`id_spoof`) | `id_mismatch` | 자기 토픽에 다른 `body.id`를 넣은 메시지는 `body.id`와 MQTT 토픽의 `{site}/{fridge}/{node}` 불일치로 `id_mismatch`가 차단. 다른 노드의 토픽에 쓰는 것은 브로커 ACL이 막는다. *(고정 `clientid` 바인딩은 연결 ID 도용을 막는 별도 대책이다.)* |
 | 빈 서명, 위조 서명, 비ASCII 태그 주입 (`no_signature`, `forged_signature`, `non_ascii_tag`) | `auth_fail` | `tag.isascii()` 검사 및 상수 시간 HMAC-SHA256 검증 실패 |
 | 캡처 메시지 재전송, `boot` 또는 `seq` 되감기 (`replay`, `boot_rewind`) | `replay` | `(boot, seq)`가 디스크에 저장된 마지막 수신값 이하(`collector`·`det` 모두 `ok`와 `late`에서 갱신) |
 | 30초~3,600초 지연 도착 (`tele` 한정, 규약 v1.2·v1.5; 대조군 `late_control`) | `late` (수락·저장) | `30 s < now - ts <= 3,600 s`. 거부가 아니라 지연 수용으로 InfluxDB에 `late=true` 필드와 함께 저장. **규약 v1.5**: 자기 1분 구간이 닫히기 전(양 노드 완료 시 즉시 / 최대 90 s 대기)에 도착하면 실시간 탐지 모델에도 `ok`와 동일하게 투입하고, 마감 이후 도착분만 실시간에서 제외(사후 분석용) |

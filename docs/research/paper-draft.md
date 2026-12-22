@@ -1,9 +1,9 @@
-# 논문 초안 1~4장: 서론, 관련 연구, 시스템 아키텍처 및 탐지 엔진 (`paper-draft.md`)
+# 논문 초안 1~5장: 서론, 관련 연구, 시스템 아키텍처, 탐지 엔진 및 실험 결과 (`paper-draft.md`)
 
 - **국문 가제**: 대역 외 전력 계측과 경량 인증 MQTT 기반 혈액 냉장고 센서 위변조 실시간 탐지·복원 테스트베드 설계 및 네트워크 성능 평가
 - **영문 가제**: *Out-of-Band Power-Assisted Real-Time Detection and Temperature Reconstruction of Stealthy Sensor Tampering in Blood Cold-Chain Refrigerators: Testbed Design and Network Evaluation*
-- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.5), [`threat-model.md`](threat-model.md), `detection/` 및 `simulation/` 현재 `main` 기준
-- **집필 원칙**: 5장의 본 실험 결과 수치(실시간 손실·지연, B-09 재측정, EXP-C 보안 오버헤드 등)는 측정 완료 후 별도로 반영하며, 본 초안에는 포함하지 않는다. 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 함께 표기한다.
+- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진), 5장(실험 결과) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.5), [`threat-model.md`](threat-model.md), `detection/` 및 `simulation/` 현재 `main` 기준
+- **집필 원칙**: 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 표기하며, 5장의 모든 수치는 [이슈 #177](https://github.com/Jakpae/blood-fridge-testbed/issues/177)에 지정된 출처에서만 가져와 출처 링크를 병기한다. **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진, 5.6절의 "고친 뒤" 값만 새 엔진 결과**로 분리하여 섞지 않는다.
 
 ---
 
@@ -171,14 +171,14 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 
 **범위 밖(Out of Scope, [`threat-model.md`](threat-model.md) 6장).** ① **A1 위반**: `pwr` 노드·키·경로 동시 침해, 전원선 계측기 우회·더미 부하 주입, 공격 전 구간에 걸친 `pwr` 완전 차단(단기·간헐 두절은 4.4절의 이중 경계 검사와 `power_lost`로 완화), MVP 공유 AP 자체 장악; ② **A2~A4 위반**: 게이트웨이/NTP 루트 장악, 보정 데이터 포이즈닝, 인버터 가변속·펠티어 냉장고; ③ **전력 비관측 외란 및 기타**: 문 강제 개방·외부 열풍기 가열, 냉매 누설 등 기계적 고장과 공격의 자동 구분, 1 °C 미만 과냉 은폐 공격(현재 단측 `ONE_SIDED_LOW` 검사), 실제 의료기관 혈액 보관 장비 연결.
 
-표 2는 구성요소별 공격 표면과 두 방어 계층 및 `verdict` 코드의 매핑을 정리한 것이다. *(※ `threat-model.md`는 현재 일부 절에 `v1`/`v1.2` 표기가 남아 있으나, 표 2는 현행 `main`의 규약 `v1.5` 및 `network/attacks/campaign.py` 기준으로 기술하였다.)*
+표 2는 구성요소별 공격 표면과 두 방어 계층 및 `verdict` 코드의 매핑을 정리한 것이다([`threat-model.md`](threat-model.md), `network/attacks/campaign.py` 기준).
 
 **Table 2. 공격 표면별 위협, 방어 계층 및 규약 `v1.5` 판정 매핑**
 
 | 공격 표면 / 유형 | 세부 시나리오 | 제1 방어선 (전송·프로토콜) | 제2 방어선 (물리·채널 감시) | 기대 `verdict` / 상태 | 범위 |
 | --- | --- | --- | --- | --- | :---: |
 | **형식·서명 누락** (`A-01`) | `no_tag`, `bad_json` / `no_signature`, `non_ascii_tag` | 8단계 검증 1·4단계(`parse_constant`, `tag.isascii()`) | — | `malformed` / `auth_fail` | 범위 내 (EXP-A) |
-| **서명 위조·사칭** (`A-02`~`A-04`) | `forged_signature`, `id_spoof`, `unknown_node` | 2·3·4단계 + Dynamic Security ACL + 고정 `clientid` | — | `auth_fail`, `id_mismatch`, `unknown_node` | 범위 내 *(ACL·`clientid`는 별도 검증)* |
+| **서명 위조·사칭** (`A-02`~`A-04`) | `forged_signature`, `id_spoof`, `unknown_node` | 2·3·4단계(`id_mismatch`: 자기 토픽 내 타 `body.id`) + Dynamic Security ACL(타 노드 토픽 발행 차단) *(고정 `clientid`는 연결 ID 도용 방지용 별도 대책)* | — | `auth_fail`, `id_mismatch`, `unknown_node` | 범위 내 *(ACL·`clientid`는 별도 검증)* |
 | **재전송·되감기** (`A-05`, `A-06`) | `replay`, `boot_rewind` | 5단계 `(boot, seq)` 디스크 영속 단조 검사 | — | `replay` | 범위 내 (EXP-A) |
 | **지연·시계 오차** (`A-07`, `A-08`) | `stale_replay`, `past_stale` / `future_ts` / `late_control`(대조) | 6·7·8단계 (`tele`: 30~3,600 s `late`, `>3,600 s` `stale`; `det/*`: `>30 s` `stale`; 미래 `>5 s` `future`) | 마감 전 도착한 `late`만 실시간 모델 투입; 초과 시 `env_lost` 가능 | `stale`, `future`, `late`(수용) | 범위 내 (EXP-A) |
 | **중간자 변조** (`A-09`) | 제어망 평문 패킷 변조 | TLS 8883 + HMAC-SHA256 | — | *(미구현, 향후 확장)* | 제외(`A-09`) |
@@ -286,9 +286,166 @@ $$S^+_t = \max(0, S^+_{t-1} + z_c - k), \qquad S^-_t = \max(0, S^-_{t-1} - z_c -
 | **원인 판별 구간** | `[경보 시점, 에피소드 끝]` 1회 판정 | 시작 시 `[추정 시작, 지금]`, 유지 중 매분 `[경보 시점, 지금]` 재판정(`end` 이벤트가 최종) | `detection/engine.py:11-12, 348-375` |
 | **버퍼·예열·재시작 복원** | 전체 구간 메모리 보관, 예열(`[WINDOW_H:]`) 후평가 | 링 버퍼(`buffer_min=1440`, 하한 `640`), 예열 `30`분; `STATE_VERSION=2` 상태 파일(`artifact_id` 지문 검증, 최대 공백 `30`분·역행 `2`분 이내 이어 쓰기) | `detection/engine.py:46-54, 129-177`, `detection/service.py:22-24, 274-292` |
 | **발행 `ts` 규칙** | 해당 없음 | 구간 끝 시각(`bin_ts + 60 s`); 대기 지연 `>15 s`(`BACKDATE_MAX_MS`) 시 발행 시각 사용, 동시 발행 `+1 ms` | `detection/service.py:23, 330, 336-347` |
-| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종(`z_T`, `z_P`, `maha`, `virtual`, `thermal`, `thermal_P`, `switch`, `switch_P` — Fig. 2의 탐지 모듈 8개와는 `cusum_T`·`virtual_pt` 대신 원인 판별용 `thermal_P`·`switch_P`를 포함한다는 점에서 다름)의 시점 절단 배치와 일치성 검증; 1분 처리 시간은 개발 PC(`Ryzen 5 7500F`) 약 45 ms, `Raspberry Pi 5` `(미측정)` | `detection/README.md` |
+| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종(`z_T`, `z_P`, `maha`, `virtual`, `thermal`, `thermal_P`, `switch`, `switch_P` — Fig. 2의 탐지 모듈 8개와는 `cusum_T`·`virtual_pt` 대신 원인 판별용 `thermal_P`·`switch_P`를 포함한다는 점에서 다름)의 시점 절단 배치와 일치성 검증; 1분 처리 시간은 개발 PC(`Ryzen 5 7500F`, Windows 11, Python 3.12, scikit-learn 1.9.1, 24시간 버퍼 300분 측정) **약 7 ms**(중앙값 6.7 ms, 95백분위 9.3 ms; 최적화 전 동일 환경 36.5 ms / 95백분위 43.4 ms, [#176](https://github.com/Jakpae/blood-fridge-testbed/pull/176)), `Raspberry Pi 5` `(미측정)` | `detection/README.md` |
 
 운영 상의 알려진 한계로서, 공격이 종료된 뒤에도 `switch` 등 일부 CUSUM 점수는 다음 상태 전환 시점까지 값을 유지하여 경보가 자동 해제되지 않을 수 있으며, 재시작 공백 중 종료된 경보의 `end` 이벤트는 발행되지 않고 재시작 직후 `det/est`의 `alarm=false`로만 확인된다(`detection/README.md`). 또한 90초 최대 대기 시간(`GRACE_MS`)은 현 실험 지연 분포 기준의 초기 설계값이며, 실제 현장 망에서는 재조정이 필요하다.
+
+---
+
+## 5. 실험 결과 (Experimental Results)
+
+본 장은 소프트웨어 에뮬레이터(`emulator/`), 로컬 격리망 Mosquitto 브로커, 실시간 탐지 엔진(`detection/`)을 활용해 수행한 1차 평가 결과를 보고한다. **엔진 버전 분리 원칙**에 따라 **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진**의 결과이며, **5.6절의 "고친 뒤" 값만 새 엔진([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174), `main` `94cdfce`)**의 결과이다. 두 엔진의 결과를 한 표에 섞거나 서로 다른 시드 조건의 오경보 건수를 백분율 감소로 비교하지 않는다. 모든 수치는 지정된 출처에서만 인용하고 출처 링크를 병기한다.
+
+### 5.1 공격 메시지 검증 (EXP-A)
+
+수신 측 무결성 검증 함수의 판정 일관성을 확인하기 위해 `127.0.0.1`의 테스트용 Mosquitto 브로커를 거쳐, 수집기와 동일한 `verify()` 함수에 **거부해야 할 메시지 12종(공격 10종 + 시계가 틀어진 노드 2종)**을 각각 100회씩 무작위 순서로 전송하고 정상 표본 및 지연 대조군(`late_control`)을 섞어 시험하였다([루트 README](../../README.md), [PR #163](https://github.com/Jakpae/blood-fridge-testbed/pull/163), [PR #167](https://github.com/Jakpae/blood-fridge-testbed/pull/167)).
+
+**Table 4. EXP-A 공격 메시지 및 대조군 판정 결과 ([루트 README](../../README.md), [PR #163](https://github.com/Jakpae/blood-fridge-testbed/pull/163), [PR #167](https://github.com/Jakpae/blood-fridge-testbed/pull/167))**
+
+| 구분 | 대상 | 회차 / 건수 | 판정 결과 | 출처 |
+| --- | --- | :---: | --- | --- |
+| **거부 대상 (12종)** | 공격 10종(`no_signature`, `no_tag`, `bad_json`, `non_ascii_tag`, `forged_signature`, `id_spoof`, `unknown_node`, `replay`, `boot_rewind`, `stale_replay`) + 시계 이상 노드 2종(`future_ts`, `past_stale`) | 각 100회 | 12종 모두 100/100 기대 판정(`malformed`, `auth_fail`, `id_mismatch`, `unknown_node`, `replay`, `stale`, `future`)으로 거부 | [루트 README](../../README.md), [PR #163](https://github.com/Jakpae/blood-fridge-testbed/pull/163), [PR #167](https://github.com/Jakpae/blood-fridge-testbed/pull/167) |
+| **지연 대조군** | `late_control` (순서대로 전송한 60~120초 늦은 정상 표본) | 100건 | 100/100 거부하지 않고 `late`로 수용 | [루트 README](../../README.md), [PR #167](https://github.com/Jakpae/blood-fridge-testbed/pull/167) |
+| **정상 대조군** | 사이사이 전송한 정상 표본 | 2,207건 | 2,207/2,207 `ok`로 수용 | [루트 README](../../README.md), [PR #167](https://github.com/Jakpae/blood-fridge-testbed/pull/167) |
+
+- **해석 주의**: `verify()` 검증 함수에는 무작위 요인이 없는 결정적(deterministic) 로직이다. 따라서 위 결과는 **시험한 경로가 매번 같은 판정을 냈음을 확인한 것**일 뿐, 확률적 "공격 차단율 100%"가 아니며 통계적 신뢰구간도 붙이지 않는다([루트 README](../../README.md)).
+- **미포함 항목**: 순서가 뒤바뀐 늦은 표본, 중간자 변조(`A-09`), 브로커 ACL 차단, TLS 경로, 수집기 재시작 직후 재전송은 본 반복 실험에 포함하지 않았다([루트 README](../../README.md)).
+
+### 5.2 보안 전송 비용 (EXP-C)
+
+네 가지 보안 전송 모드(평문, 서명, TLS, 서명+TLS)의 오버헤드를 동일 하드웨어(Apple M1 맥북, Docker ARM64 Linux CPU 1개, 외부 네트워크 없음, Mosquitto 2.0.11, 코드 `main` `62c9a9c`([#171](https://github.com/Jakpae/blood-fridge-testbed/pull/171)), 2026-12-22 13:24~13:26 KST)에서 측정하였다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7937126549)). 시드 3개(2026·2027·2028)마다 모드별 루프백 QoS 1 한 건씩 전송 1,000건 × 30회차(30,000건)와 재연결 50회를 측정하였다. 다른 PC에서 잰 첫 측정([#162](https://github.com/Jakpae/blood-fridge-testbed/pull/162))의 값과는 섞지 않는다.
+
+**Table 5. 보안 모드별 페이로드 및 전송 지연 (M1 맥북, 시드 3개 범위, [#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7937126549))**
+
+| 모드 | 페이로드 | 전송 지연 중앙값 범위 (ms) | p99 범위 (ms) |
+| --- | :---: | :---: | :---: |
+| 평문 | 111 B | 0.119~0.120 | 0.209~0.244 |
+| 서명 | 216 B | 0.141~0.146 | 0.231~0.290 |
+| TLS | 111 B | 0.126~0.129 | 0.235~0.275 |
+| 서명+TLS | 216 B | 0.142~0.145 | 0.247~0.311 |
+
+**Table 6. 평문 대비 회차별 중앙값 차이 및 복원추출 95% 구간 (M1 맥북, ms, [#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7937126549))**
+
+| 비교 항목 | 시드 2026 | 시드 2027 | 시드 2028 |
+| --- | :---: | :---: | :---: |
+| 서명, 전송 | 0.024 [0.021, 0.027] | 0.031 [0.025, 0.043] | 0.023 [0.021, 0.025] |
+| TLS, 전송 | 0.009 [0.005, 0.011] | 0.004 [0.001, 0.009] | 0.006 [0.004, 0.009] |
+| 서명+TLS, 전송 | 0.027 [0.021, 0.030] | 0.022 [0.020, 0.026] | 0.022 [0.017, 0.027] |
+| TLS, 새 연결 (50회) | 1.257 [1.242, 1.291] | 1.223 [1.205, 1.229] | 1.230 [1.199, 1.234] |
+| 서명+TLS, 새 연결 (50회) | 1.256 [1.239, 1.291] | 1.218 [1.193, 1.230] | 1.204 [1.181, 1.218] |
+
+- 서명은 전송 지연을 약 0.02~0.03 ms 늘렸고, TLS는 새 연결 수립 시간을 약 1.2 ms 늘렸다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7937126549)).
+- 서명과 서명+TLS의 전송 지연 차이, 그리고 서명의 새 연결 시간 차이는 모두 세 시드에서 95% 구간이 0을 포함하여 구분되지 않았다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7937126549)).
+- 드물게 전송 한 건이 8~27 ms 걸린 사례가 평문을 포함한 모든 모드에서 관찰됐으나 원인은 확인하지 못했다. 측정 중 맥북 전체 CPU 사용률은 평균 26.8%(88초, 측정 부하 포함·타 앱 몫 미분리)였다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7937126549)).
+
+### 5.3 실시간 손실·짧은 지연 (B-00~B-05, B-07, 수정 전 엔진)
+
+MQTT QoS 1 실시간 전송(회차당 330분, 전송 코드 `main` `52fe091`, 채점 `main` `62c9a9c` — **[#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174)로 고치기 전 엔진**)으로 손실 1~20%와 지연 50~1,000 ms 조건을 평가하였다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460)). 계획한 1,290회 중 **1,285회를 채점**하였다. 빠진 5회(B-01 `none` 2030, B-02 `defrost_replay` 2033, B-03 `multi` 2033·`defrost_replay` 2036·`none` 2050)는 330분 전송 종료 시 paho MQTT 라이브러리(`loop_stop`) 오류로 기록을 저장하지 못했으며 다시 돌리지 않았다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460)).
+
+**Table 7. 실시간 입력 조건별 탐지/회차 및 B-00 무손실과의 일치 여부 (`#174` 수정 전 엔진, [#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460))**
+
+| 조건 | 채널 | `offset` | `multi` | `defrost_replay` | `compoff_replay` | B-00과 다른 회차 |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| B-00 무손실 | – | 29/30 | 29/30 | 29/30 | 30/30 | – |
+| B-01 손실 1% | 온도 | 29/30 | 29/30 | 29/30 | 30/30 | 0/120 |
+| B-02 손실 5% | 온도 | 29/30 | 29/30 | 28/29 | 30/30 | 0/119 |
+| B-03 손실 10% | 온도 | 29/30 | 28/29 | 28/29 | 30/30 | 0/118 |
+| B-04 손실 20% | 온도 | 29/30 | 29/30 | 29/30 | 30/30 | 0/120 |
+| B-07 손실 5·10·20% (각각) | 온도+전력 | – | – | 29/30 | 30/30 | 0/180 |
+| B-05 지연 50·200·1,000 ms (각각) | 온도 | – | – | 29/30 | 30/30 | 0/180 |
+
+- 같은 시드로 짝지은 공격 **837회 모두** 무손실(B-00)과 탐지 여부, 탐지 지연(분), 오경보 수, 온도 복원 오차가 같았다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460)). 저장 후 재집계(`stored`)도 탐지 여부와 탐지 지연이 같았다.
+- 잃은 패킷은 TCP/QoS 1 재전송으로 모두 도착해 유실은 0건이었고, `late`는 B-07 20%의 3건뿐이었으며 빠진 분과 두절 경보도 없었다. 늘어난 알림 지연은 평균 0.02분 이하(최대: 지연 1,000 ms 조건)였고, 2묶음에서 PC 부하로 생긴 지연은 최대 1.1초였다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460)).
+- 놓친 1회는 모두 시드 2045로, 공격 전부터 오경보([#173](https://github.com/Jakpae/blood-fridge-testbed/issues/173))가 켜져 있던 회차이다. 또한 2묶음 시작 시 컨테이너 하나에서 약 500회를 넘긴 뒤 126회(시드 2050~2055)가 측정 전에 브로커 접속에 실패(원인 미확인)하여 별도 컨테이너에서 처음부터 다시 돌렸다([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460)).
+- **해석 주의**: 본 실험은 조건·종류당 시드 30개라 **비열등 판정([#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137))이 아니다**. `0/30`의 단측 95% 상한은 **9.5%**, `0/29`의 단측 95% 상한은 **9.8%**이며, 조건마다 같은 시드를 쓰므로 **837회를 독립 표본으로 세지 않는다**([#8 결과 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7949900460)). 또한 B-00은 1묶음에서 전송해 2묶음과 시간대가 다르다.
+
+### 5.4 큰 지연 (B-06, 수정 전 엔진)
+
+온도 채널에만 큰 지연을 건 360회(회차당 실시간 330분, 메시지 유실 0건, 고정 시작 시각, **[#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진**)의 저장된 수신 기록을 규약 `v1.5`와 [#172](https://github.com/Jakpae/blood-fridge-testbed/pull/172) 채점 기준으로 재채점하였다(전송을 다시 수행한 것은 아님; [루트 README](../../README.md)). 표 8은 `defrost_replay`·`compoff_replay` 합계(종류별 시드 30개씩)이다.
+
+**Table 8. 큰 지연 조건에서의 규약 `v1.4` vs `v1.5` 탐지 비교 (`#174` 수정 전 엔진, [루트 README](../../README.md))**
+
+| 설정 지연 | 실제 지연 중앙값 | 탐지: 규약 `v1.4` | 탐지: 규약 `v1.5` | 늘어난 알림 지연 평균 |
+| --- | :---: | :---: | :---: | :---: |
+| 0초 | 0.03초 | 60/60 | 60/60 | 기준 |
+| 5±1초 | 5.0초 | 60/60 | 60/60 | 0.1분 |
+| 20±5초 | 30.0초 | 4/60 | 60/60 | 0.5분 |
+| 35±2초 | 52.3초 | 0/60 | 60/60 | 0.9분 |
+
+- 규약 `v1.4`까지는 30초를 넘은 `late` 표본을 실시간에 쓰지 않아 `35±2초` 지연에서 탐지가 0/60으로 멈추면서도 경보가 없었다([#154](https://github.com/Jakpae/blood-fridge-testbed/issues/154)). 규약 `v1.5`([#157](https://github.com/Jakpae/blood-fridge-testbed/pull/157))는 양 노드 표본이 다 오면 바로, 아니면 최대 90초까지 기다려 마감하므로 60/60을 모두 탐지하였고, 원인이 된 분까지의 탐지 지연과 복원 오차가 지연 0초일 때와 모든 회차에서 같았다([루트 README](../../README.md)). 늦어지는 것은 기다린 시간만큼의 알림 시각(`alert_delay_min`)뿐이다.
+- **사후 정의 명시**: 탐지 지연을 "경보의 원인이 된 분"으로 재는 정의([#172](https://github.com/Jakpae/blood-fridge-testbed/pull/172))는 **B-06 결과를 본 뒤에 정한 기준**이다.
+- **오경보 상한**: 공격이 없는 회차의 오경보는 0건이지만 시드 30개를 네 지연 조건에 똑같이 쓴 고정 시작 시각 조건의 값이므로, 회차당 오경보 확률의 단측 95% 상한은 **9.5%**이다([루트 README](../../README.md)).
+
+### 5.5 메시지가 사라질 때 (B-09 재측정, 수정 전 엔진)
+
+TCP/QoS 1 재전송 없이 표본이 끝내 사라지는 오프라인 순수 드롭 조건(`b09-v15-20261222`, 24,000행, 정식 보정 모델, 공격 7종 × 시드 60개, `--random-start`, `none` 포함, 손실 1~20%, 독립 및 2·5·15·30분 연속 손실, 온도만 또는 두 채널, **[#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진**)으로 비열등 판정을 수행하였다([루트 README](../../README.md), [#8 검증 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7946127131)).
+
+[#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137)(2026-12-22 확정, 결과를 본 뒤 변경 금지)에서 정한 비열등 한계는 **① 탐지율 차이 5%p 이하**(시드 60개, 무손실에서는 탐지했으나 손실 때문에 놓친 회차 / 60의 단측 95% 정확 상한 — 0회 4.87%, 1회 7.66%)와 **② 평균 탐지 지연 증가 1분 이하**(짝지은 부트스트랩 95% CI 상한)이다. **다중비교 보정은 하지 않았다.**
+
+**Table 9. B-09 재측정 비열등 판정 요약 (총 280개 비교: 충족 133 · 악화 54 · 보류 93, `#174` 수정 전 엔진, [루트 README](../../README.md), [#8 검증 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7946127131))**
+
+| 손실 방식 | 비교 수 | 충족 | 악화 | 보류 |
+| --- | :---: | :---: | :---: | :---: |
+| 독립 | 56 | 50 | 0 | 6 |
+| 2분 연속 | 56 | 33 | 3 | 20 |
+| 5분 연속 | 56 | 22 | 10 | 24 |
+| 15분 연속 | 56 | 14 | 19 | 23 |
+| 30분 연속 | 56 | 14 | 22 | 20 |
+| **합계** | **280** | **133** | **54** | **93** *(보류↑ 52)* |
+
+- **가설 H2a 평가**: H2a 범위(손실률 1·5%, 독립 손실과 120초 이하 연속 손실)의 비교 56개 중 **충족 50 · 악화 0 · 보류 6**으로 **"대부분 충족, 일부 판정 보류"**이다([#8 검증 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7946127131)). 가설 전체가 확인됐다고 쓰지 않는다. *(검증 댓글에 열거된 보류 항목: `spike` 독립 5%(두 채널, 추가 미탐이 무변조 시드 2078), 양 채널 12틱의 `drift` 1·5%, `defrost_replay` 5%, `defrost_freeze` 5%.)*
+- 가장 나쁜 조건은 두 채널이 30분씩 20% 끊길 때로, `compoff_replay` 탐지가 60/60에서 53/60으로 떨어지고 평균 16분 늦어졌다([루트 README](../../README.md)). `spike`는 60회 중 7회에서 실제 변조가 일어나지 않았으며, 무손실 탐지 54회 중 1회는 변조가 없던 회차의 오경보이다([루트 README](../../README.md)).
+- 무손실 구간의 오경보 5건은 다음 5.6절에서 다룬다. 이전 측정([#99](https://github.com/Jakpae/blood-fridge-testbed/pull/99), [#120](https://github.com/Jakpae/blood-fridge-testbed/pull/120))은 시드 30개 탐색적 결과이며 일부는 [#125](https://github.com/Jakpae/blood-fridge-testbed/pull/125) 이전 엔진 값이라 위 표로 대체한다([루트 README](../../README.md)).
+
+### 5.6 정상 운전의 오경보
+
+공격과 손실이 모두 없는 무작위 시작 시각 정상 운전에서 위변조 오경보가 관찰되었다([#173](https://github.com/Jakpae/blood-fridge-testbed/issues/173)). 원인 조사 결과, 주된 원인은 `PowerState.predict()`가 5분 미만의 제상을 압축기 기동 전류로 바꿔 버리는 배치 규칙이 실시간에서는 **막 시작된 진짜 제상의 첫 4분을 `cool`로 오판**하여 `switch` 점수를 한 번에 크게 올린 것이었다(예: 시드 2045의 239분, 584 W 제상 시작, 어긋남 −0.527 °C로 점수 1.43 → 4.43, 임계값 4.38; [#173 원인 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7946127718)).
+
+**Table 10. 수정 전 엔진의 정상 운전 오경보 관측치와 단측 95% 상한 ([#173](https://github.com/Jakpae/blood-fridge-testbed/issues/173))**
+
+| 자료 | 정상 운전 시간 | 오경보 | 하루당 (단측 95% 상한) |
+| --- | :---: | :---: | :---: |
+| B-09 재측정, 손실 0% (시드 60개) | 13.75일 | 5건 | 0.36 (0.76) |
+| 실시간 B-00 (시드 30개, 위 시드 일부) | 6.9일 | 3건 | 0.44 (1.13) |
+| 별도 연속 운전 (시드 3000~3007, 3일씩, 네트워크 없음) | 24일 | 6건 | 0.25 (0.49) |
+
+[#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174)(`main` `94cdfce`)에서는 끝에서 이어지는 5분 미만의 제상을 냉각으로 바꾸지 않고 제상 전력 하한(`def_floor`)으로 기동 전류를 거르도록 수정하였다. **쓰지 않은 새 시드**로 수정 전(`62c9a9c`)과 수정 후(`94cdfce`)를 비교한 결과는 표 11·12와 같다(정식 보정 `fr01`, 손실 없는 분 평균; [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174)).
+
+**Table 11. 새 시드 정상 운전 60일(시드 6000~6029)에서의 `#174` 수정 전후 오경보 비교 ([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174))**
+
+| 항목 | 수정 전 (`62c9a9c`) | 수정 후 (`94cdfce`, 새 엔진) |
+| --- | :---: | :---: |
+| 오경보 (관측 60일) | 11건 | 3건 |
+| 하루당 (단측 95% 상한) | 0.18 (0.30) | 0.05 (0.13) |
+| 모듈별 (`switch` / `virtual` / `cusum_T` / `thermal`) | 6 / 2 / 2 / 1 | 0 / 0 / 2 / 1 |
+
+**Table 12. 새 시드 공격 7종(시드 5000~5059, 무작위 시작)에서의 `#174` 수정 전후 탐지 비교 ([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174))**
+
+| 공격 | 탐지 전 → 후 | 지연 중앙값 전 → 후 (분) | 평균 지연 차이 [95% 구간] (분) | 지연이 바뀐 회차 |
+| --- | :---: | :---: | :---: | :---: |
+| `offset` | 60 → 60 | 0 → 0 | 0 | 0 |
+| `multi` | 60 → 60 | 0 → 0 | 0 | 0 |
+| `defrost_replay` | 60 → 60 | 8 → 8 | −0.17 [−0.88, 0.68] | 30 |
+| `compoff_replay` | 60 → 60 | 15.5 → 15.5 | 0 | 0 |
+| `spike` | 56 → 56 | 19 → 19 | +0.61 [0.00, 1.62] | 2 |
+| `drift` | 60 → 60 | 35.5 → 36 | +0.57 [0.05, 1.27] | 6 |
+| `defrost_freeze` | 60 → 60 | 8 → 8 | +0.25 [−0.22, 0.82] | 16 |
+
+- 새로 놓친 회차는 7종 모두 0/60(단측 95% 상한 4.9%)이었다([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174)). 다만 `spike`(최대 +23분), `drift`(최대 +15분), `defrost_replay`(최대 +14분) 등 일부 회차는 늦어졌고 `spike`·`drift`의 95% 구간 상한이 1분을 넘으므로 평균 지연이 1분 이내로 유지된다고 단정할 수 없다.
+- 표 10(시드 2026~2085·3000~3007)과 표 11(시드 6000~6029)은 **서로 다른 시드**이므로 "오경보가 몇 % 감소했다"고 쓰지 않는다. 수정 후에도 60일 중 3건(`cusum_T` 2, `thermal` 1)이 남아 [#173](https://github.com/Jakpae/blood-fridge-testbed/issues/173)에서 이어서 추적한다.
+
+### 5.7 한계
+
+본 장의 실험 결과 해석 시 다음 한계를 반드시 함께 고려해야 한다.
+
+1. **엔진 버전 혼재 금지**: 5.3~5.5절(실시간 손실·지연, B-06, B-09)은 모두 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진으로 채점한 값이고, 5.6절의 "고친 뒤" 값만 새 엔진(`94cdfce`)이다. 새 엔진으로 재측정한 B-09·실시간 결과는 별도 표로 보고해야 한다.
+2. **가상 망·단방향 독립 손실·단일 냉장고 모델**: 5.3~5.5절의 손실 주입은 한 PC 안의 가상 망에서 나가는 한 방향에만 건 독립 손실(B-09는 오프라인 순수 드롭)이며, 냉장고 모델도 가상 냉장고 1대(`fr01`)만 사용하였다. 손실이 몰리거나 왕복 시간이 긴 실제 Wi-Fi 환경 및 실제 냉장고의 기동 전류·제상 전력 특성에서는 결과가 달라질 수 있다.
+3. **EXP-A의 결정적 성격과 미포함 범위**: EXP-A는 무작위 요인이 없는 검증 함수를 반복 시험한 것이므로 신뢰구간이나 확률적 차단율로 해석하지 않는다. 또한 순서가 뒤바뀐 늦은 표본, 중간자 변조(`A-09`), 브로커 ACL 차단, TLS 경로, 수집기 재시작 직후 재전송은 제외되었다.
+4. **EXP-C의 측정 환경 제약**: Apple M1 한 대의 루프백 측정이므로 무선망, ESP32 연산·전력(장비 `D7` 보류), TLS 레코드 크기는 포함되지 않았다. 드물게 나타난 8~27 ms 전송 지연과 맥북 전체 CPU 평균 26.8%의 타 앱 몫은 원인을 분리하지 못했다.
+5. **실시간 5.3절의 표본 수·기록 누락**: 조건·종류당 시드 30개(`0/30` 단측 95% 상한 9.5%, `0/29` 9.8%)로 비열등 판정에 쓰지 않으며, 같은 시드를 공유하는 837회를 독립 표본으로 세지 않는다. 1,290회 중 5회는 paho `loop_stop` 오류로 기록이 남지 않았고, 2묶음 시작 전 126회는 컨테이너 접속 실패(원인 미확인)로 별도 컨테이너에서 처음부터 재실행했으며, B-00은 1묶음에서 실행되어 2묶음과 시간대가 다르다.
+6. **B-06 사후 정의 및 고정 시작 시각**: 경보의 원인이 된 분으로 탐지 지연을 재는 정의([#172](https://github.com/Jakpae/blood-fridge-testbed/pull/172))는 B-06 결과를 본 뒤에 정했다. 지연을 처음부터 끝까지 걸었고 한 분 안의 표본이 모두 같으며, 오경보 0건도 고정 시작 시각·동일 시드 30개의 값(회차당 단측 95% 상한 9.5%)이다.
+7. **B-09 다중비교 및 `spike` 특성**: 280개 비교에 다중비교 보정을 적용하지 않았고, H2a 범위에서도 6개 조건이 판정 보류 상태다. `spike` 60회 중 7회는 실제 변조가 일어나지 않았으며 무손실 탐지 54회 중 1회는 미변조 회차의 오경보이다.
+8. **오경보율 표기와 남은 과제**: 고정 시작 시각의 "오경보 0건"을 일반 오경보율로 사용하지 않으며, 모든 오경보율은 관측 일수와 단측 95% 상한을 함께 적는다. 새 엔진([#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174))에서도 60일 중 3건(`cusum_T` 2, `thermal` 1)이 남아 있으며, 실물 냉장고 검증(RQ4, EXP-D)은 `D1` 안 B 결정에 따라 후속 연구 범위로 남겨 둔다.
 
 ---
 
