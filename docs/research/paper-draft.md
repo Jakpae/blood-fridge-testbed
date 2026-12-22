@@ -183,7 +183,8 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 | **지연·시계 오차** (`A-07`, `A-08`) | `stale_replay`, `past_stale` / `future_ts` / `late_control`(대조) | 6·7·8단계 (`tele`: 30~3,600 s `late`, `>3,600 s` `stale`; `det/*`: `>30 s` `stale`; 미래 `>5 s` `future`) | 마감 전 도착한 `late`만 실시간 모델 투입; 초과 시 `env_lost` 가능 | `stale`, `future`, `late`(수용) | 범위 내 (EXP-A) |
 | **중간자 변조** (`A-09`) | 제어망 평문 패킷 변조 | TLS 8883 + HMAC-SHA256 | — | *(미구현, 향후 확장)* | 제외(`A-09`) |
 | **`env` 단독 센서 위조** | `offset`, `spike`, `drift` | 통과 (`ok`) | 8개 모듈 + 원인 `T` → 가상 센서 복원(`virtual`) | `ok` → `det/alarm` | 범위 내 |
-| **제어 조작 + `T`,`P` 일관 위장** | `multi`, `defrost_freeze`, `defrost_replay`, `compoff_replay` | 통과 (`ok`) | `pwr` 기반 열모델 CUSUM + 원인 `T+P` → 열모델 복원(`thermal`) | `ok` → `det/alarm` | 범위 내 |
+| **설비 조작 없는 `T`·`P` 일관 위조** | `multi` (제어기 조작 없음, `T`·`P` 동시 변조) | 통과 (`ok`) | `pwr` 기반 열모델 CUSUM + 원인 `T+P` → 열모델 복원(`thermal`) | `ok` → `det/alarm` | 범위 내 |
+| **제어 조작 + `T`,`P` 일관 위장** | `defrost_freeze`, `defrost_replay`, `compoff_replay` | 통과 (`ok`) | `pwr` 기반 열모델 CUSUM + 원인 `T+P` → 열모델 복원(`thermal`) | `ok` → `det/alarm` | 범위 내 |
 | **제어망·전력 채널 두절·지연 방해** | 단기 손실, 간헐 드롭, `>90 s` 메시지 지연 | `tele` `late` 수용(≤3,600 s) | `power_lost`/`env_lost` 별도 경보, 전력 결측 이중 경계 검사 | `ok`/`late` → 두절 경보 | 범위 내 |
 | **`pwr` 침해·물리 우회·장기 마비** | A1 위반(동시 위조, 더미 부하, 장기 단선) | — | 역산 근거 소실·우회 가능 | 탐지 불가 | **범위 밖** |
 | **문 개방·고장·인버터·과냉 은폐** | A2~A4 위반 및 비관측 외란 | — | 현 모델 미대응 | 한계 | **범위 밖** |
@@ -233,7 +234,7 @@ flowchart TD
 1. **전력 하한 필터**: 학습 데이터에서 제상으로 분류된 표본 중앙값보다 30 W 이상 낮은 값은 제상에서 제외하고 냉각으로 재분류한다(`def_floor = median(W[s==2]) - 30`, `simulation/models.py:27-31, 36`).
 2. **최소 제상 지속 필터**: 연속된 제상 구간 길이가 `min_defrost = 5`분 미만이면 냉각(`1`)으로 보정한다(`simulation/models.py:34, 40-51`).
 
-분류 결과로부터 이진 운전 지시변수 $u_k = \mathbb{I}[s_k = 1]$, $d_k = \mathbb{I}[s_k = 2]$, 그리고 현재 상태 지속 시간 $\text{since}_k = \min(\text{연속 동일 상태 분 수}, 600)$을 산출한다(`simulation/models.py:54-61`).
+분류 결과로부터 이진 운전 지시변수 $u_k = \mathbb{I}[s_k = 1]$, $d_k = \mathbb{I}[s_k = 2]$, 그리고 상태가 바뀐 뒤 지난 분 수(바뀐 첫 분은 0) $\text{since}_k = \min(\text{경과 분 수}, 600)$을 산출한다(`simulation/models.py:54-61`).
 
 ### 4.3 물리-ML 하이브리드 열모델과 가상 온도 센서
 
@@ -285,7 +286,7 @@ $$S^+_t = \max(0, S^+_{t-1} + z_c - k), \qquad S^-_t = \max(0, S^-_{t-1} - z_c -
 | **원인 판별 구간** | `[경보 시점, 에피소드 끝]` 1회 판정 | 시작 시 `[추정 시작, 지금]`, 유지 중 매분 `[경보 시점, 지금]` 재판정(`end` 이벤트가 최종) | `detection/engine.py:11-12, 348-375` |
 | **버퍼·예열·재시작 복원** | 전체 구간 메모리 보관, 예열(`[WINDOW_H:]`) 후평가 | 링 버퍼(`buffer_min=1440`, 하한 `640`), 예열 `30`분; `STATE_VERSION=2` 상태 파일(`artifact_id` 지문 검증, 최대 공백 `30`분·역행 `2`분 이내 이어 쓰기) | `detection/engine.py:46-54, 129-177`, `detection/service.py:22-24, 274-292` |
 | **발행 `ts` 규칙** | 해당 없음 | 구간 끝 시각(`bin_ts + 60 s`); 대기 지연 `>15 s`(`BACKDATE_MAX_MS`) 시 발행 시각 사용, 동시 발행 `+1 ms` | `detection/service.py:23, 330, 336-347` |
-| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종의 시점 절단 배치와 일치성 검증; 1분 처리 시간은 개발 PC(`Ryzen 5 7500F`) 약 45 ms, `Raspberry Pi 5` `(미측정)` | `detection/README.md` |
+| **정합성·성능 참고** | 기준선 | 단위 회귀 테스트(`test_engine_regression.py`)로 원신호 8종(`z_T`, `z_P`, `maha`, `virtual`, `thermal`, `thermal_P`, `switch`, `switch_P` — Fig. 2의 탐지 모듈 8개와는 `cusum_T`·`virtual_pt` 대신 원인 판별용 `thermal_P`·`switch_P`를 포함한다는 점에서 다름)의 시점 절단 배치와 일치성 검증; 1분 처리 시간은 개발 PC(`Ryzen 5 7500F`) 약 45 ms, `Raspberry Pi 5` `(미측정)` | `detection/README.md` |
 
 운영 상의 알려진 한계로서, 공격이 종료된 뒤에도 `switch` 등 일부 CUSUM 점수는 다음 상태 전환 시점까지 값을 유지하여 경보가 자동 해제되지 않을 수 있으며, 재시작 공백 중 종료된 경보의 `end` 이벤트는 발행되지 않고 재시작 직후 `det/est`의 `alarm=false`로만 확인된다(`detection/README.md`). 또한 90초 최대 대기 시간(`GRACE_MS`)은 현 실험 지연 분포 기준의 초기 설계값이며, 실제 현장 망에서는 재조정이 필요하다.
 
