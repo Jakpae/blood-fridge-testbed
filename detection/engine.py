@@ -468,6 +468,7 @@ POWER_LOST_MIN = 5   # 전력값(W)이 이 분 수만큼 연속으로 없으면 
 ENV_LOST_MIN = 5     # 표시 온도(T)가 이 분 수만큼 연속으로 없으면 env_lost 경보 (#154)
 POWER_LOST_WINDOW = 30   # 최근 이 분 수 가운데
 POWER_LOST_IN_WINDOW = 15   # 이만큼 없으면, 이어지지 않아도 power_lost 경보 (#136)
+LOST_END_IN_WINDOW = 5      # 이 이하로 줄어야 두절 경보가 끝난다 (규약 v1.6, #170)
 
 
 class ChannelWatch:
@@ -480,7 +481,8 @@ class ChannelWatch:
     아래에서 '없다'는 그 채널의 값(W 또는 T)이 1분 구간에 하나도 없다는 뜻이다.
     - 시작: limit_min분 연속으로 없거나, 최근 30분 중 15분 이상 없을 때. 뒤의 조건은 4분 끊고 1분 통과시키는
       식으로 연속 조건만 피하는 방해를 잡는다 (#136).
-    - 끝: 값이 들어온 분에서, 최근 30분 중 없는 분이 15분보다 적거나 limit_min분 연속으로 들어왔을 때.
+    - 끝: limit_min분 연속으로 들어왔고, 최근 30분 중 없는 분이 5분 이하일 때. 시작보다 엄격하게 두어, 4분 끊고
+      4분 통과시키는 식의 방해가 이어지는 동안 경보가 켜졌다 꺼지기를 되풀이하지 않게 한다 (규약 v1.6, #170).
 
     step()은 경보 상태가 바뀔 때 "start" 또는 "end"를 돌려준다."""
 
@@ -508,10 +510,8 @@ class ChannelWatch:
             if not self.active:
                 self.onset_ts = None
                 return None
-            recovered = self.ok_run >= self.limit
-            if recovered:
-                self.recent.clear()      # 회복한 뒤 한 분만 빠져도 다시 울리지 않게 한다
-            if recovered or len(lost) < self.limit_window:
+            # 최근 기록은 지우지 않는다. 지우면 5분 끊고 5분 통과시킬 때마다 새 경보가 난다.
+            if self.ok_run >= self.limit and len(lost) <= LOST_END_IN_WINDOW:
                 self.active = False
                 return "end"
             return None

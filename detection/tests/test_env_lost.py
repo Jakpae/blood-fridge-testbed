@@ -96,6 +96,7 @@ def test_delay_beyond_wait_raises_env_lost(art, feed):
     start, end = _lost(out)
     assert start[1:] == ("start", 30) and end[1:] == ("end", 30)
     assert start[0] == (30 + ENV_LOST_MIN) * 60 + 90          # 5번째로 빠진 분이 끝나고 90초 뒤
+    assert 0 <= end[0] - (41 + 25) * 60 <= 1                   # 30~40분이 빠졌다. 돌아온 지 25분째 분이 끝나면 풀린다 (v1.6)
     assert svc.binner.late > 0 and not _lost(out, "power_lost")
 
 
