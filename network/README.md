@@ -114,13 +114,13 @@ python -m network.attacks.campaign --output out --trials 5 --normal 40 --offline
 | A-02~A-04 | `forged_signature`, `id_spoof`, `unknown_node` | `auth_fail`, `id_mismatch`, `unknown_node` |
 | A-05 | 게이트웨이가 방금 받은 정상 표본 재전송 | `replay` |
 | A-06 | 노드가 재부팅해 새 `boot`로 보낸 뒤 이전 `boot`의 프레임 재전송 | `replay` |
-| A-07 | 가로채 전달되지 않은 프레임을 3600초 넘게 지나 재전송 / 대조: 60~120초 늦은 정상 프레임 | `stale` / `late` |
+| A-07 | 가로채 전달되지 않은 프레임을 3600초 넘게 지나 재전송 / 대조: 순서대로 60~120초 늦은 정상 프레임 | `stale` / `late` |
 | A-08 | 시계가 틀어진 정상 노드 (`future_ts`, `past_stale`) | `future`, `stale` |
 | A-10 | 정상 표본 | `ok` |
 
 - 출력: `verdicts.csv`(메시지별 판정), `verdict_summary.csv`(공격별 건수, 일치율, Clopper-Pearson 양측 95% 하한, 판정 분포), `meta.json`. 기대와 다른 판정이 하나라도 있으면 종료 코드 1이다.
-- 하지 않는 것: A-09(중간자 변조), A-03의 ACL 차단(익명 브로커라 계정이 없다), TLS(8883) 경로, 수집기 재시작 직후의 재전송. 판정은 실제 Compose 수집기가 아니라 같은 `verify()`와 갱신 규칙으로 한다.
-- 2026-12-22 결과(`main` 7360092, 공격별 100회, 정상 2,207건): 거부해야 할 12종(공격 10종, 시계가 틀어진 노드 2종)이 모두 100/100으로 기대한 판정에 막혔다(95% 하한 0.964). 대조인 `late_control`은 100/100이 `late`로 받아들여졌다. 정상 표본은 모두 `ok`였다(95% 하한 0.998). 3,507건에 4초 걸렸다.
+- 하지 않는 것: A-09(중간자 변조), A-03의 ACL 차단(익명 브로커라 계정이 없다), TLS(8883) 경로, 수집기 재시작 직후의 재전송, 순서가 뒤바뀐 늦은 표본(먼저 온 표본보다 `seq`가 작으면 `late`가 아니라 `replay`로 막힌다). 판정은 실제 Compose 수집기가 아니라 같은 `verify()`와 갱신 규칙으로 한다.
+- 2026-12-22 결과(`main` 7360092, 공격별 100회, 정상 2,207건): 거부해야 할 12종(공격 10종, 시계가 틀어진 노드 2종)이 모두 100/100으로 기대한 판정에 막혔다. 대조인 `late_control`은 100/100이 `late`로 받아들여졌다. 정상 표본은 모두 `ok`였다. 3,507건에 4초 걸렸다. 검증 함수에는 무작위 요인이 없으므로 시험한 경로가 매번 같은 판정을 냈다는 뜻이다. `verdict_summary.csv`의 신뢰 하한을 모든 공격에 대한 차단율로 인용하지 않는다.
 
 ## `impair/` — `tc netem` 손상 주입
 
@@ -132,6 +132,7 @@ python -m network.impair network/impair/scenarios/loss_05.yaml --dry-run   # 루
 ```
 
 - `scenarios/loss_00.yaml`~`loss_20.yaml`: 손실률 0·1·5·10·20% (실험 설계 B-09). `delay_freshness_edge.yaml`: 신선도 경계 부근 큰 지연 (B-06).
+- **한계**: 손상은 `--interface`에서 나가는 방향에만 걸린다. 브로커에서 돌아오는 확인 응답(TCP ACK, PUBACK)은 손상되지 않는다. 손실은 패킷마다 독립이라 Wi-Fi처럼 몰리는 손실을 흉내 내지 않는다. MQTT는 TCP 위에 있어 잃은 패킷은 재전송되고, 결과는 유실이 아니라 지연으로 나타난다.
 - **안전장치**: `network/impair/safety.py`의 `guard_interface`가 ① 시나리오의 `allow` 목록에 있는 이름만 받고, ② 물리·기본 인터페이스 이름(`eth0`, `wlan0` 등)과 ③ 기본 경로(인터넷) 인터페이스는 거부한다. 셸 특수문자가 든 이름도 막는다.
 - 적용은 Linux에서 root(또는 `CAP_NET_ADMIN`)가 필요하다. 블록을 벗어나거나 `Ctrl+C`로 중단하면 원래 qdisc로 되돌린다. `--dry-run`은 루트 없이 적용·복원 명령을 검사한다.
 
