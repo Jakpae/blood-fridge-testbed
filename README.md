@@ -284,7 +284,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 ```
 
 - 실제 브로커를 쓰는 통합 테스트는 mosquitto가 있어야 돈다. `MOSQUITTO_BIN`이나 PATH에서 찾고, 없으면 건너뛴다.
-- CI(`.github/workflows/ci.yml`)는 PR마다 다음을 실행한다. 바뀐 폴더에 따라 일부는 건너뛴다. 자세한 내용은 [`.github/CI.md`](.github/CI.md)에 있다.
+- CI(`.github/workflows/ci.yml`)는 PR마다 다음을 실행한다. 바뀐 폴더와 관련된 시험만 돌고, merge한 뒤 `main`에서는 전부 돈다. 자세한 내용은 [`.github/CI.md`](.github/CI.md)에 있다.
   - 폴더별 pytest(mosquitto 통합 테스트 포함), compose 설정 검사
   - 펌웨어: `platformio.ini`의 모든 빌드 환경(`[env:*]`) 빌드와 호스트 테스트(HMAC 벡터, 10초 구간, FIFO, SHT31)
   - 비밀정보 검사(gitleaks, PR 커밋 범위)
