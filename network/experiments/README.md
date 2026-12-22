@@ -19,6 +19,7 @@ ARM64 Linux 컨테이너 하나로 세 시드를 연속 실행한다. 빌드용 
 아래 명령은 저장소 루트에서 같은 터미널로 실행한다.
 
 ```sh
+(
 set -e
 ctx=$(mktemp -d)
 for dir in network network/experiments detection; do
@@ -34,14 +35,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 WORKDIR /repo
 USER 1000:1000
 DOCKER
+)
 ```
 
 macOS 호스트에서 CPU 이름과 실행 환경을 별도로 기록한다. 시드별 시작·종료 시각은
 `run.log`에 남긴다. 호스트의 `top` 기록에서 첫 표본은 제외하고 각 시드 시간대의
 `CPU usage` 행을 확인한다. 전체 사용률은 100%에서 idle 비율을 뺀 값이다.
+저장소를 읽기 전용으로 연결하므로 시뮬레이션 설정이 만드는 폴더는 호스트에서 미리 만든다.
 
 ```sh
-mkdir -p network/experiments/results
+mkdir -p network/experiments/results simulation/data simulation/models simulation/results
 out=$(mktemp -d "$PWD/network/experiments/results/expc-m1.XXXXXX")
 echo "$out"
 (
