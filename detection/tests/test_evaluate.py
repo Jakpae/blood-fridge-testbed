@@ -2,7 +2,7 @@
 import pandas as pd
 import pytest
 
-from detection.evaluate import attack_segments, evaluate, from_messages
+from detection.evaluate import alarm_bins, attack_segments, evaluate, from_influx, from_messages
 from detection.influx import minute_table
 from detection.service import DetectorService, Signer
 from emulator.keys import KeyStore, keygen_lines
@@ -306,3 +306,40 @@ def test_control_window_counts_alarms_without_attack():
     assert empty["control_alarms"] == 0 and empty["control_detected"] is False
     with pytest.raises(ValueError):
         evaluate(*_case(), control_window=(10 * M, 20 * M))
+
+
+@pytest.mark.parametrize("wait_s", [0, 15, 59, 60, 90])
+def test_waited_alarm_counted_in_its_own_minute(wait_s):
+    """늦은 표본을 60초 넘게 기다린 경보도 원인이 된 분으로 센다 (#170)."""
+    late = lambda m: pd.DataFrame({"ts": [(m + 1) * 60_000 + wait_s * 1000], "event": "start", "module": "level",
+                                   "onset_ts": m * 60_000, "sensors": "T"})
+    gt, est, _ = _case(alarm=range(9, 12))
+    r = evaluate(gt, est, late(9))                       # 공격(10분~) 직전 분의 오경보
+    assert r["summary"]["detected"] == 0 and r["summary"]["false_alarms"] == 1
+    gt, est, _ = _case(alarm=range(14, 20))
+    ep = evaluate(gt, est, late(14))["episodes"][0]
+    assert ep["delay_min"] == 4 and ep["alert_delay_min"] == pytest.approx(4 + wait_s / 60, abs=1e-3)
+
+
+def test_alarm_bins_pairs_starts_in_order():
+    """한꺼번에 닫힌 구간들의 경보, 이벤트 없이 켜진 구간, est가 없는 경우."""
+    est = pd.DataFrame({"bin_ts": [m * 60_000 for m in range(30)], "alarm": [m in (3, 10, 12, 13) for m in range(30)]})
+    now = 14 * 60_000 + 5_000
+    al = pd.DataFrame({"ts": [now, now + 1, now + 2, now + 3], "event": ["start", "end", "start", "start"],
+                       "module": ["thermal", "thermal", "thermal", "env_lost"]})
+    assert alarm_bins(est, al) == [10, 13, 12, 13]        # 3분은 경보 이벤트가 없어 건너뛴다. env_lost와 end는 ts 기준
+    assert alarm_bins(est.iloc[:0], al) == [13, 13, 13, 13]
+
+
+def test_influx_keeps_waited_alarm_at_range_edges():
+    """조회 범위 끝 분의 늦은 경보는 남기고, 시작 직전 분의 늦은 경보는 뺀다 (#170)."""
+    m = 60_000
+    gt = pd.DataFrame({"ts": range(10 * m, 14 * m, 10_000), "v_T_true": 4.0, "v_attack": "offset"})
+    est = pd.DataFrame({"ts": [11 * m + 90_000, 12 * m, 13 * m, 14 * m + 90_000, 15 * m + 60_000],
+                        "v_bin_ts": [9 * m, 10 * m, 11 * m, 13 * m, 14 * m], "v_T_rep": 2.5, "v_T_est": 4.0,
+                        "v_alarm": [True, False, False, True, True]})
+    al = pd.DataFrame({"ts": [11 * m + 90_000, 14 * m + 90_000], "v_event": "start", "v_onset_ts": 0,
+                       "v_sensors": "T", "v_module": "thermal"})
+    ix = _RangeInflux({("gt", "tele"): gt, ("tele", "est"): est, ("tele", "alarm"): al})
+    r = evaluate(*from_influx(ix, "lab01", "fr01", "1970-01-01T00:10:00Z", "1970-01-01T00:14:00Z"))
+    assert r["summary"]["false_alarms"] == 0 and r["episodes"][0]["delay_min"] == 3

@@ -4,7 +4,8 @@
 지표 정의는 simulation/step3_evaluate.py와 맞췄다.
 
 - 공격 구간: gt의 `attack`이 null이 아닌 연속 구간 (분 단위)
-- 탐지 지연: 공격 시작 ~ 그 이후 첫 경보 시작(det/alarm event=start)까지 [분]. 공격 구간 안에 경보가 없으면 미탐
+- 탐지 지연(`delay_min`): 공격 시작 ~ 그 이후 첫 경보가 시작된 1분 구간까지 [분]. 공격 구간 안에 경보가 없으면 미탐
+- 알림 지연(`alert_delay_min`): 탐지 지연 + 늦은 표본을 기다리느라 경보가 구간 끝보다 늦게 나간 시간 [분, 소수] (규약 v1.5)
 - 오경보: 공격 구간 밖에서 시작된 경보 (하루당 횟수). 공격 종료 후 60분 안의 경보는 `aftermath_alarms`로 따로 센다
 - 복원 오차: 공격 구간에서 경보가 켜진 분의 |T_est - T_true| 평균 (보고값 오차 |T_rep - T_true|와 비교)
   (`MAE_*`). 미탐이 많은 조건이 좋아 보이지 않도록, 경보와 관계없이 공격 구간 전체로 잰 값(`MAE_*_all`)도 함께 낸다.
@@ -14,7 +15,7 @@
 - 대조군: 공격이 없는 기록에서 `control_window`로 준 구간 안에 시작된 경보 수 (`control_alarms`, `control_detected`).
   같은 시드의 공격 회차와 비교해, 공격이 없어도 울렸을 경보를 가려낸다
 - 결측 복원: gt.attack == "missing" 구간에서 T_rep이 없는 분의 |T_est - T_true|
-- 6°C 여유: 실제 온도가 처음 6°C를 넘은 분 - 첫 경보 분 (`margin_6c_min`, 음수면 넘은 뒤 경보)
+- 6°C 여유: 실제 온도가 처음 6°C를 넘은 분 - 첫 경보가 나간 시각 (`margin_6c_min`, 음수면 넘은 뒤 경보). 기다린 시간도 여유에서 뺀다
 """
 from __future__ import annotations
 
@@ -62,6 +63,29 @@ def attack_segments(gt: pd.DataFrame) -> list[dict]:
 CHANNEL_LOST = ("power_lost", "env_lost")   # 채널 두절 경보. 위변조 판정이 아니다
 
 
+def alarm_bins(est: pd.DataFrame, alarms: pd.DataFrame) -> list[int]:
+    """경보마다 원인이 된 1분 구간(epoch 분). det/alarm에는 구간 시각이 없고, 표본을 기다린 경보의 ts는 발행 시각이라
+    60초 넘게 기다리면 ts로 구한 분이 한 칸 밀린다 (#170). 공격 직전 분의 오경보가 탐지로 바뀔 수 있다.
+
+    start는 det/est의 alarm이 꺼졌다가 켜진 분과 짝지어 구한다. 짝이 없으면 (채널 두절 경보, end, est가 빠진 경우)
+    ts가 구간 끝이라고 보고 1분을 뺀다."""
+    bins = [int(m) for m in _minute(alarms["ts"]) - 1]
+    if est.empty or "alarm" not in est or "event" not in alarms:
+        return bins
+    e = est.assign(minute=_minute(est["bin_ts"])).drop_duplicates("minute", keep="last").sort_values("minute")
+    on = e["alarm"].fillna(False).to_numpy(bool)
+    edges = [int(m) for m in e["minute"].to_numpy()[on & ~np.r_[False, on[:-1]]]]
+    module = list(alarms["module"]) if "module" in alarms else [None] * len(alarms)
+    rows = sorted((int(ts), i) for i, (ts, ev) in enumerate(zip(alarms["ts"], alarms["event"]))
+                  if ev == "start" and module[i] not in CHANNEL_LOST)
+    for ts, i in rows:
+        while edges and ts - (edges[0] + 1) * MIN > DET_WAIT_MS:
+            edges.pop(0)            # 경보 이벤트가 빠진 구간 (탐지기 재시작 공백 등)
+        if edges and (edges[0] + 1) * MIN <= ts:
+            bins[i] = edges.pop(0)
+    return bins
+
+
 def _mean_abs(e, g, col, mins):
     """분 목록에서 |추정 - 정답|의 평균과 평균에 쓴 분 수. 값이 있는 분이 하나도 없으면 (None, 0)."""
     x = np.array([abs(e.at[m, col] - g[m]) for m in mins], dtype=float)
@@ -71,8 +95,8 @@ def _mean_abs(e, g, col, mins):
 
 def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_window=None) -> dict:
     """gt: ts, T_true, attack / est: bin_ts, T_rep, T_est, alarm / alarms: ts(또는 bin), event, onset_ts, sensors.
-    est의 bin_ts는 1분 구간 시작 시각(ms). alarms의 시각은 발행 시각(구간 끝)이라 1분을 빼서 구간에 맞춘다.
-    표본을 기다리느라 늦게 나간 경보(규약 v1.5)는 그만큼 뒤의 분으로 세므로 탐지 지연에 기다린 시간이 들어간다.
+    est의 bin_ts는 1분 구간 시작 시각(ms). 경보는 발행 시각이 아니라 원인이 된 구간에 배정한다 (alarm_bins).
+    표본을 기다린 시간(규약 v1.5)은 탐지 여부나 delay_min을 바꾸지 않고 alert_delay_min에만 들어간다.
     control_window: (시작 ms, 끝 ms). 공격이 없는 기록에서 공격 회차와 같은 구간의 경보를 센다 (끝은 포함하지 않음)."""
     segs = attack_segments(gt)
     if control_window is not None and any(s["kind"] != "missing" for s in segs):
@@ -86,7 +110,9 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
     lost = {name: int((module == name).sum()) for name in CHANNEL_LOST}
     starts = starts[~module.isin(CHANNEL_LOST)]
     if not starts.empty:
-        starts["minute"] = _minute(starts["ts"]) - 1
+        starts["minute"] = alarm_bins(est, starts)
+        starts["wait_min"] = starts["ts"] / MIN - (starts["minute"] + 1)
+        starts = starts.sort_values(["minute", "ts"])
     first_min = int(e.index.min()) if len(e) else int(g.index.min())
     last_min = int(e.index.max()) if len(e) else int(g.index.max())
 
@@ -96,17 +122,18 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
             continue
         hit = starts[(starts["minute"] >= s["start_min"]) & (starts["minute"] < s["end_min"])] if not starts.empty else starts
         delay = int(hit["minute"].iloc[0] - s["start_min"]) if len(hit) else None
+        alert = delay + max(0.0, round(float(hit["wait_min"].iloc[0]), 3)) if len(hit) else None
         mins = [m for m in range(s["start_min"], s["end_min"]) if m in e.index and m in g.index]
         al = [m for m in mins if bool(e.at[m, "alarm"])]
         rep_all, rep_n = _mean_abs(e, g, "T_rep", mins)
         est_all, est_n = _mean_abs(e, g, "T_est", mins)
-        # 6°C 여유: 실제 온도가 SAFE_LIMIT를 처음 넘은 분 - 첫 경보 분 (음수면 넘은 뒤에 경보)
+        # 6°C 여유: 실제 온도가 SAFE_LIMIT를 처음 넘은 분 - 첫 경보가 나간 시각 (음수면 넘은 뒤에 경보)
         over = [m for m in range(s["start_min"], s["end_min"]) if m in g.index and g[m] > SAFE_LIMIT]
         cross = over[0] if over else None
-        margin = (cross - (s["start_min"] + delay)) if (cross is not None and delay is not None) else None
+        margin = (cross - (s["start_min"] + alert)) if (cross is not None and alert is not None) else None
         rows.append({
             "attack": s["kind"], "start_min": s["start_min"], "length_min": s["end_min"] - s["start_min"],
-            "detected": delay is not None, "delay_min": delay,
+            "detected": delay is not None, "delay_min": delay, "alert_delay_min": alert,
             "sensors": hit["sensors"].iloc[0] if len(hit) and "sensors" in hit else None,
             "onset_err_min": (int(_minute([hit["onset_ts"].iloc[0]])[0]) - s["start_min"]) if len(hit) and "onset_ts" in hit else None,
             "MAE_reported": _mean_abs(e, g, "T_rep", al)[0],
@@ -219,7 +246,7 @@ def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt"
     """InfluxDB에서 gt, est, alarm을 읽어 evaluate()의 입력 형식으로 바꾼다.
 
     시각 기준이 다르다: gt는 10초 구간 시작, det/est·det/alarm은 1분 구간 끝(bin_ts + 60초)이고 늦은 표본을
-    기다렸으면 더 늦다 (규약 v1.5). 그래서 det는 1분 늦추고 끝을 DET_WAIT_MS만큼 늘린 범위로 읽은 뒤 구간 시작(bin_ts, alarm ts - 60초)이 [start, stop) 안인 것만 남긴다.
+    기다렸으면 더 늦다 (규약 v1.5). 그래서 det는 1분 늦추고 끝을 DET_WAIT_MS만큼 늘린 범위로 읽은 뒤 구간 시작(est는 bin_ts, 경보는 alarm_bins)이 [start, stop) 안인 것만 남긴다.
 
     start와 stop은 UTC 분 단위로 내린다. 분 중간에서 자르면 gt에는 그 분의 일부 표본이 남는데 det에서는
     그 분이 빠져서, 실제로 탐지한 공격이 미탐으로 집계된다 (#25 재리뷰). 상대 시각(-3m, now())의 기준도 한 번만 정한다."""
@@ -240,12 +267,15 @@ def from_influx(influx, site, fridge, start, stop, bucket="tele", gt_bucket="gt"
         est["alarm"] = est["alarm"].astype(str).str.lower().isin(["true", "1", "1.0"])
     if "bin_ts" in est:
         est["bin_ts"] = pd.to_numeric(est["bin_ts"])
+    whole = est        # 범위 밖 구간의 경보를 가려내려면 자르기 전의 est가 필요하다
+    if "bin_ts" in est:
         est = est[(est["bin_ts"] >= t0) & (est["bin_ts"] < t1)].reset_index(drop=True)
     al = al.rename(columns={"v_event": "event", "v_onset_ts": "onset_ts", "v_sensors": "sensors", "v_module": "module"})
     if al.empty:
         al = pd.DataFrame(columns=["ts", "event", "onset_ts", "sensors"])
     else:
-        al = al[(al["ts"] - MIN >= t0) & (al["ts"] - MIN < t1)].reset_index(drop=True)
+        bins = np.asarray(alarm_bins(whole, al), dtype="int64") * MIN
+        al = al[(bins >= t0) & (bins < t1)].reset_index(drop=True)
     return gt, est, al
 
 

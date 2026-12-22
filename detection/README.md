@@ -232,7 +232,8 @@ python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with
 
 | 지표 | 정의 |
 |---|---|
-| `detected`, `delay_min` | 공격 구간 안에서 처음 시작된 경보, 공격 시작부터의 지연 [분] |
+| `detected`, `delay_min` | 공격 구간 안에서 처음 시작된 경보, 공격 시작부터의 지연 [분]. 경보는 발행 시각이 아니라 원인이 된 1분 구간으로 센다 (#170) |
+| `alert_delay_min` | `delay_min` + 늦은 표본을 기다리느라 경보가 늦게 나간 시간 [분, 소수]. 운영자가 실제로 기다리는 시간이다 |
 | `onset_err_min` | 추정한 조작 시작 − 실제 공격 시작 [분] |
 | `MAE_reported` / `MAE_restored` | 공격 구간 중 경보가 켜진 분의 보고 온도 오차와 복원 온도 오차 |
 | `MAE_reported_all` / `MAE_restored_all` | 경보와 관계없이 공격 구간 전체로 잰 같은 오차. 미탐이 있는 조건끼리 비교할 때 쓴다 |
@@ -243,7 +244,7 @@ python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with
 | `false_alarms`, `false_alarms_per_day` | 공격 구간 밖에서 시작된 경보 |
 | `power_lost_alarms`, `env_lost_alarms` | 채널 두절 경보 수. 위변조 탐지·오경보와 따로 센다 |
 | `aftermath_alarms` | 공격이 끝난 뒤 60분 안에 시작된 경보 (오경보와 따로 센다) |
-| `margin_6c_min` | 실제 온도가 처음 6°C를 넘은 분 - 첫 경보 분. 양수면 넘기 전에 경보 (공격 구간별) |
+| `margin_6c_min` | 실제 온도가 처음 6°C를 넘은 분 - 첫 경보가 나간 시각(기다린 시간 포함). 양수면 넘기 전에 경보 (공격 구간별) |
 | `exceeded_6c`, `alarm_before_6c` | 6°C를 넘은 공격 수, 그중 넘기 전에 경보가 울린 수 |
 | `missing_MAE` | `missing` 구간에서 보고값이 없을 때 복원 온도 오차 |
 
