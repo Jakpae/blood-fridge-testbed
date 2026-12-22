@@ -49,7 +49,7 @@
 | M3 | #35 | 실물 노드 점검·정상 운전 데이터 수집 절차서 | Gemini | ✅ 완료 (#38) |
 | M3 | #49 | 전력 노드 `Ta` 센서로 SHT31(I2C) 지원 | GPT (문서 Gemini) | ✅ 완료 (#52, 하드웨어 문서 #54). 실물 검증은 부품 도착 후 |
 | M3 | #36 | 논문 초안 1~2장 (서론, 관련 연구) | Gemini | ✅ 완료 (#46) |
-| M3 | #165 | 논문 초안 3~4장 (위협 모델, 시스템 설계), 위협 모델의 규약 v1.5 동기화 | Gemini | ✅ 완료 (#166, #169). 5장(결과)은 #177, 고친 엔진 반영은 #184에서 진행 |
+| M3 | #165 | 논문 초안 3~4장 (위협 모델, 시스템 설계), 위협 모델의 규약 v1.5 동기화 | Gemini | ✅ 완료 (#166, #169). 5장(결과)은 #177, 고친 엔진 반영은 #184, 6장(논의)은 #187에서 진행 |
 | — | #40 | 논문용 시스템 구성도 (SVG·PDF, 한·영) | GPT | ✅ 완료 (#48) |
 | — | #27 | 규약 v1.2: 늦게 도착한 `tele`(30초~1시간)를 `late`로 저장 | Claude + GPT + Gemini | ✅ 완료 (규약 #57, 게이트웨이·네트워크 집계 #63, 대시보드 #61, 탐지기·사후 복원 #64) |
 | — | #69 | 탐지기 재시작 뒤 예열 30분 동안 경보가 꺼지는 문제 | Claude | ✅ 완료 (#70) |
@@ -320,7 +320,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
 | [`docs/research/paper-outline.md`](docs/research/paper-outline.md) | 논문 목차 |
-| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 1~5장 (서론 ~ 실험 결과) |
+| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 1~6장 (서론 ~ 논의 및 한계). 초록과 결론은 ESP32 실측 뒤에 쓴다 |
 | [`hardware/README.md`](hardware/README.md) | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 목록 |
 | [`hardware/bringup.md`](hardware/bringup.md) | 실물 노드 점검과 정상 운전 데이터 수집 절차 |
 | [`docs/agent-assignments.md`](docs/agent-assignments.md) | 에이전트별 이슈 배정과 교차 리뷰 규칙 |
