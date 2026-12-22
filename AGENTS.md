@@ -77,10 +77,12 @@
 1. `orca orchestration run-create --objective "<목표>"`
 2. `orca orchestration task-create --task-title "<제목>" --spec "<명세>"`
    - 명세에는 목표, 고쳐도 되는 파일, 완료 조건, 돌릴 테스트 명령, 관련 이슈·PR 번호를 적는다.
-3. `orca orchestration worker-start --task <taskId> --worktree new-child --agent <codex|antigravity>`
+3. `orca orchestration worker-start --task <taskId> --worktree new-child --agent <codex|antigravity> --model <모델 ID> --effort <수준>`
+   - Gemini는 `--model gemini-helium --effort high`나 `medium`으로 띄운다. (레포 소유자 요청, 2026-12-22)
+   - 이미 있는 PR 브랜치에서 이어 가려면 `--base-branch origin/<브랜치>`를 더한다.
 4. 작업자를 띄운 뒤 턴을 끝낸다. 작업자가 보고하거나 질문하면 ORCA가 리드를 깨운다. 필요하면 `orca orchestration check --run <runId>`로 확인한다.
-5. 추가 지시는 `orca orchestration send --to dispatch:<dispatchId> --subject "<주제>" --body "<내용>"`로 보낸다.
-6. 끝난 작업자는 `worker-read`로 결과를 읽은 뒤 `worker-release`한다.
+5. 추가 지시는 `orca orchestration send --to dispatch:<dispatchId> --type handoff --subject "<주제>" --body "<내용>"`로 보낸다. 기본값인 `status`는 작업자를 깨우지 않는다. 작업자의 질문에는 `orca orchestration reply --id <messageId> --body "<답>"`으로 답한다.
+6. 끝난 작업자는 `worker-read --dispatch <dispatchId>`로 결과를 읽은 뒤 `worker-release --dispatch <dispatchId>`한다.
 
 ### 작업자 규칙 (GPT·Gemini)
 - 명세에 없는 파일은 고치지 않는다. 범위가 애매하면 추측하지 말고 리드에게 질문한다.
@@ -94,5 +96,5 @@
 ### GPT 사용량 아끼기
 - `codex` 작업자에게는 코드 작성만 맡기고, 명세를 구체적으로 써서 왕복을 줄인다.
 - 빌드 확인과 반복 테스트는 Claude가 직접 돌린다. GPT가 돌려야 하면 가벼운 모델(`--model <Luna 모델 ID>`)로 띄운다.
-- 무거운 모델도 `--effort low`로 시작하고, 막힐 때만 올린다.
+- 무거운 모델도 `--model <모델 ID> --effort low`로 시작하고, 막힐 때만 올린다. `--effort`는 `--model`과 함께 써야 한다.
 - 로그는 전부 넘기지 않고 실패한 부분만 요약해서 넘긴다.
