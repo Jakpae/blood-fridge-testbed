@@ -1,12 +1,14 @@
 name: CI
 
-# 비공개 저장소라 Actions 시간에 월 한도가 있고, 작업마다 1분 단위로 올려서 센다 (#10).
-# - PR에서만 돈다. merge 뒤의 main은 자동으로 돌지 않으므로, 필요하면 수동 실행으로 전체를 확인한다.
-# - 바뀐 폴더와 그 폴더를 쓰는 폴더만 시험한다 (.github/scripts/ci_scope.py).
+# 필요한 시험만 돌려 결과를 빨리 본다 (#10).
+# - PR에서는 바뀐 폴더와 그 폴더를 쓰는 폴더만 시험한다 (.github/scripts/ci_scope.py).
+# - merge 뒤의 main과 수동 실행은 모든 폴더를 시험한다. 여러 PR이 합쳐진 상태는 여기서 확인한다 (#104).
 # - 짧은 검사는 작업 하나(check)에서 차례로 돌린다.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
   workflow_dispatch:   # 수동 실행은 경로와 관계없이 모든 작업을 돌린다
 
 permissions:
@@ -15,7 +17,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true      # 새 커밋이 오면 앞 실행을 취소한다
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # PR에 새 커밋이 오면 앞 실행을 취소한다
 
 jobs:
   # ---------------------------------------------------------------- 짧은 검사: 돌릴 범위, 비밀정보, AGENTS.md 규칙
@@ -41,7 +43,7 @@ jobs:
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz | tar xz gitleaks
           # 기본값(git log --all)은 checkout이 받아온 다른 브랜치 이력까지 검사해서,
           # 한 PR 브랜치의 발견 항목이 관계없는 모든 PR을 실패시킨다.
-          # PR은 그 PR에 들어간 커밋 전부, 수동 실행은 그 브랜치의 이력 전부를 검사한다.
+          # PR은 그 PR에 들어간 커밋 전부, main과 수동 실행은 그 브랜치의 이력 전부를 검사한다.
           if [ "$EVENT" = pull_request ]; then range="$BASE..HEAD"; else range="HEAD"; fi
           echo "검사 범위: $range ($(git rev-list --count $range) 커밋)"
           # git log -p는 병합 커밋의 패치를 내지 않아, 충돌을 해결하며 새로 넣은 줄이 검사에서 빠진다.

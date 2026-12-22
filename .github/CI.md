@@ -1,9 +1,9 @@
 # CI 안내
 
-`.github/workflows/ci.yml`은 PR마다 돌아간다. 비공개 저장소의 Actions 시간에는 월 한도가 있어, 필요한 시험만 돌린다(#10).
+`.github/workflows/ci.yml`은 PR과 `main`에서 돌아간다. PR에서는 필요한 시험만 돌린다(#10).
 
 - **PR:** 새 커밋을 올리면 앞 실행을 취소한다. 바뀐 폴더와 그 폴더의 코드를 쓰는 폴더만 시험한다. 문서(`*.md`)만 바뀌면 `check`만 돈다. 범위는 `.github/scripts/ci_scope.py`가 정한다. 폴더 사이에 새 의존이 생기면 그 파일의 표에 더한다.
-- **`main`:** merge한 뒤 자동으로 돌지 않는다. 여러 PR을 연달아 merge했거나 서로 영향을 주는 PR을 merge했으면, 합쳐진 상태를 로컬에서 시험하거나 수동 전체 실행을 한다.
+- **`main`:** merge할 때마다 모든 폴더를 시험한다. 여러 PR이 합쳐진 상태를 여기서 확인한다(#104).
 - **수동 전체 실행:** Actions → CI → Run workflow, 또는 `gh workflow run ci.yml --ref main`. 바뀐 폴더와 관계없이 모든 작업을 돌린다. `ci.yml`이나 `ci_scope.py`를 바꾼 PR도 자동으로는 시험이 돌지 않으므로, 필요하면 그 브랜치로 수동 실행한다.
 - `network/experiments/tests`는 CI에서 돌지 않는다. 고친 사람이 로컬에서 돌린다.
 
@@ -29,4 +29,4 @@ GitHub → Settings → Branches → Add branch ruleset에서 `main`을 대상�
   - 그 대신 merge하기 전에 결과를 직접 확인한다
 - [x] Block force pushes
 
-> 비공개(Private) 저장소는 GitHub Actions 사용 시간에 월 한도가 있다. 작업마다 분 단위로 올림해 더해진다. 그래서 짧은 검사를 작업 하나로 묶었다. 사용량은 Settings → Billing에서 확인한다.
+> 이 저장소는 2026-12-22부터 공개(Public)라 표준 러너의 GitHub Actions 사용 시간이 무료다. 비공개로 되돌리면 월 한도가 다시 생기고, 작업마다 분 단위로 올림해 더해진다.
