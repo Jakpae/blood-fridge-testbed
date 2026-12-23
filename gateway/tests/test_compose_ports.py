@@ -10,6 +10,31 @@ import pytest
 GATEWAY = Path(__file__).resolve().parents[1]
 LOCAL = "127.0.0.1"
 LAB = "10.42.0.1"
+DAEMONS = ("broker", "influx", "collector", "chrony")
+
+
+@pytest.mark.parametrize("overlay", [None, "compose.plain.yaml", "compose.tls.yaml"])
+def test_restart_policy(tmp_path, overlay):
+    services = compose_services(tmp_path, overlay, "")
+    for name in DAEMONS:
+        assert services[name]["restart"] == "unless-stopped"
+    assert services["cert-init"].get("restart", "no") == "no"
+    assert services["buckets"]["restart"] == "on-failure:3"
+
+
+def test_restart_policy_text():
+    compose = (GATEWAY / "compose.yaml").read_text(encoding="utf-8")
+    policies = {}
+    for line in compose.split("\nservices:\n")[1].split("\nvolumes:\n")[0].splitlines():
+        if line.startswith("  ") and not line.startswith("   ") and line.endswith(":"):
+            service = line.strip()[:-1]
+            policies[service] = None
+        elif line.startswith("    restart:"):
+            policies[service] = line.split(":", 1)[1].strip().strip('"')
+    for name in DAEMONS:
+        assert policies[name] == "unless-stopped"
+    assert policies["cert-init"] is None
+    assert policies["buckets"] == "on-failure:3"
 
 
 @pytest.mark.parametrize("overlay,bind,plain,tls", [
