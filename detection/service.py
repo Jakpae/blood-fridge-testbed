@@ -22,6 +22,7 @@ SCORE_DIGITS = 3
 RESUME_MAX_GAP_MIN = H    # 재시작 공백이 이 분 수 이하이면 저장한 엔진 상태를 이어 쓴다 (기본: 예열 시간 30분)
 BACKDATE_MAX_MS = 15_000  # det/*의 ts는 구간 끝 시각. 이보다 늦게 내보내면 stale(30초)이 되지 않게 발행 시각을 쓴다
 RESUME_BACK_MIN = 2       # 첫 메시지가 마지막 처리 분보다 이만큼까지 앞이면 늦은 표본으로 보고 이어 쓴다
+CLOCK_JUMP_MIN = 5        # 첫 표본을 기다리는 동안 구간이 기다림 한도보다 이만큼 더 밀리면 시계가 바뀐 것으로 본다 (#207)
 
 
 # ---------------------------------------------------------------- 키, 계정, 서명
@@ -151,12 +152,33 @@ class DetectorService:
         self._resume_pending = False        # message 시계: 첫 tele를 보고 이어 쓸지 정한다
         self.filler_min = None              # 이 분보다 앞선 구간은 탐지기가 꺼져 있던 공백을 메운 구간 (발행하지 않음)
         self.filler = 0                     # 공백을 메운 빈 구간 수
+        self._waiting = False               # begin() 뒤 아직 표본을 하나도 받지 못했는지
         if resume and self.engine_path:
             self._load_engine()
 
     @property
     def topics(self):
         return [f"{self.prefix}/pwr/tele", f"{self.prefix}/env/tele"]
+
+    def begin(self):
+        """wall 시계: 첫 표본을 기다리지 않고 지금 분부터 구간을 센다. 구독한 뒤 부른다 (#207).
+        그러지 않으면 켤 때부터 두 채널이 모두 끊긴 경우 두절 경보가 울리지 않는다.
+        이미 세고 있으면(재접속, 저장한 상태를 이어 쓰는 경우) 아무것도 하지 않는다."""
+        with self._lock:
+            if self.clock == "wall" and self.binner.next_min is None:
+                self.binner.next_min = self._now() // MIN_MS
+                self._waiting = True
+
+    def _restart_if_clock_jumped(self, now: int):
+        """첫 표본을 기다리는 동안 시계가 크게 바뀌면(NTP 동기, 절전) 지금부터 다시 센다. 그 사이를 빈 구간으로
+        메우면 구간이 수천만 개가 될 수 있고, 틀린 시각으로 낸 경보는 게이트웨이가 거부해 알림이 가지 않는다."""
+        behind = now // MIN_MS - self.binner.next_min
+        if -RESUME_BACK_MIN <= behind <= self.binner.grace_ms // MIN_MS + CLOCK_JUMP_MIN:
+            return
+        self._say(f"표본을 기다리는 동안 시각이 {behind}분 바뀌었다. 두절 감시를 지금부터 다시 센다")
+        self._reset_watches()
+        self.binner.next_min = now // MIN_MS
+        self._alarm_ts = 0      # 앞선 시각으로 낸 ts를 이어 쓰면 새 경보가 미래 시각(future)으로 거부된다
 
     def on_message(self, topic: str, payload: bytes):
         with self._lock:
@@ -178,6 +200,8 @@ class DetectorService:
                 self._resume_pending = False
                 self._resume_check(body["ts"])
             self.binner.add(node, body["ts"], body["v"])
+            if self.binner.pending:           # 이미 지난 분이라 버린 표본은 첫 표본으로 치지 않는다
+                self._waiting = False
             self.node_ts[node] = max(self.node_ts.get(node, 0), body["ts"])
             self._last_rx = self.node_rx[node] = self._mono()
             if self._first_rx is None:
@@ -303,6 +327,8 @@ class DetectorService:
         self._since_save = 0
 
     def _close(self, watermark):
+        if self._waiting:
+            self._restart_if_clock_jumped(watermark)
         self._emit(self.binner.close(watermark))
 
     def _emit(self, bins):
@@ -384,6 +410,7 @@ def run_mqtt(art, args):
             print(f"[detector] 접속 거부: {reason}", file=sys.stderr)
             return
         client.subscribe([(t, 1) for t in svc.topics])
+        svc.begin()
         client.publish(status_topic, json.dumps({"online": True, "fw": "det-0.1.0", "sync": True,
                                                  "clock": args.clock}).encode(), qos=1, retain=True)
         print(f"[detector] 구독 시작 {svc.topics} (검증: {VERIFY_SOURCE}, 시계: {args.clock})", file=sys.stderr)

@@ -183,6 +183,89 @@ def test_power_never_arrives(art, feed):
     assert [(a["event"], a["module"], a["onset_ts"]) for a in ev] == [("start", "power_lost", T0)]
 
 
+def _wall(ks, art, out, now, **kw):
+    return DetectorService(art, "lab01", "fr01", {i: ks.get(i) for i in IDS[:2]}, Signer(IDS[3], ks.get(IDS[3]), 1),
+                           publish=lambda t, p, r: out.append((t, p)), clock="wall", log=None,
+                           now_ms=lambda: now["ms"], **kw)
+
+
+def _tick(svc, now, seconds):
+    for _ in range(seconds):
+        now["ms"] += 1000
+        svc.tick()
+
+
+def test_both_channels_silent_from_the_start(art, feed):
+    """켤 때부터 두 채널이 모두 끊겨 있어도 두절 경보가 한 번씩 울린다 (#207). 재접속으로 begin이 다시 불려도 같다."""
+    ks, _ = feed
+    out, now = [], {"ms": T0 + 20_000}
+    svc = _wall(ks, art, out, now)
+    svc.begin()
+    _tick(svc, now, 200)
+    svc.begin()
+    _tick(svc, now, 700)
+    assert sorted((a["event"], a["module"], a["onset_ts"]) for a in _alarms(out)) == [
+        ("start", "env_lost", T0), ("start", "power_lost", T0)]
+    last, first = {}, out[0]
+    sent = json.loads(json.loads(first[1])["body"])["ts"]
+    assert sent <= T0 + (POWER_LOST_MIN * 60 + 91) * 1000
+    assert verify(*first, {IDS[3]: ks.get(IDS[3])}, last, now_ms=sent, clock="wall")[0] == "ok"
+    assert not [t for t, _ in out if t.endswith("/det/est")]
+
+
+def test_begin_does_not_change_a_normal_start(art, feed):
+    """표본이 정상으로 오면 begin을 불러도 결과가 같다."""
+    ks, tele = feed
+    outs = []
+    for begin in (False, True):
+        out, now = [], {"ms": T0}
+        svc = _wall(ks, art, out, now)
+        if begin:
+            svc.begin()
+        for t, p in tele:
+            ts = json.loads(json.loads(p)["body"])["ts"]
+            if ts >= T0 + 40 * MIN:
+                continue
+            now["ms"] = max(now["ms"], ts + 500)
+            svc.on_message(t, p)
+            svc.tick()
+        outs.append(out)
+    assert len(outs[0]) >= 38 and outs[0] == outs[1]
+
+
+@pytest.mark.parametrize("wrong", [0, T0 - 3 * 60 * MIN, T0 + 3 * 60 * MIN])
+def test_clock_fixed_while_waiting(art, feed, wrong):
+    """틀린 시계로 켠 뒤 시각이 맞춰져도 빈 구간을 끝없이 만들지 않고, 맞춘 시각부터 다시 세어 알린다 (#207)."""
+    ks, _ = feed
+    out, now = [], {"ms": wrong}
+    svc = _wall(ks, art, out, now)
+    svc.begin()
+    _tick(svc, now, 600)
+    assert len(out) == 2                       # 틀린 시각의 경보. 게이트웨이와 알림기는 거부한다
+    now["ms"] = T0
+    _tick(svc, now, 600)
+    assert sorted((a["event"], a["module"], a["onset_ts"]) for a in _alarms(out[2:])) == [
+        ("start", "env_lost", T0), ("start", "power_lost", T0)]
+    last, sent = {}, T0 + (POWER_LOST_MIN * 60 + 91) * 1000
+    for t, p in out[2:]:                       # 앞선 시계로 낸 ts를 이어 써서 future가 되지 않는다
+        code, body = verify(t, p, {IDS[3]: ks.get(IDS[3])}, last, now_ms=sent, clock="wall")
+        assert code == "ok"
+        last[body["id"]] = (body["boot"], body["seq"])
+
+
+def test_dropped_late_sample_is_not_the_first_sample(art, feed):
+    """켜기 전 시각의 늦은 표본은 버린다. 그 뒤 시계가 바뀌어도 빈 구간으로 메우지 않는다 (#211 리뷰)."""
+    ks, tele = feed
+    out, now = [], {"ms": T0 + 10 * MIN}
+    svc = _wall(ks, art, out, now)
+    svc.begin()
+    svc.on_message(*tele[0])
+    assert svc.verdicts == {"late": 1} and svc.binner.late == 1
+    now["ms"] += 600 * MIN
+    svc.tick()
+    assert out == [] and svc.binner.next_min == now["ms"] // MIN
+
+
 def test_power_lost_survives_restart(art, feed, tmp_path):
     ks, tele = feed
     paths = dict(last_path=tmp_path / "last.json", engine_path=tmp_path / "engine.json")
