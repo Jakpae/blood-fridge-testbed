@@ -1464,10 +1464,105 @@ def test_delayed_burst_coalesces_and_marks_summary_delayed(tmp_path):
     sum_subj, sum_body = sent_mail[1]
     assert sum_subj.startswith(DELAYED_PREFIX)
     assert sum_subj.count(DELAYED_PREFIX) == 1
-    assert "10분 안에 3회 발생" in sum_subj
+    assert "연결이 끊긴 동안 3회 발생" in sum_subj
+    assert "10분 안에" not in sum_subj
+    assert "연결이 끊긴 동안 3회 발생" in sum_body
+    assert "10분 안에" not in sum_body
     assert sum_body.count(DELAYED_PREFIX) == 1
     assert "120분 지연 전송" in sum_body
     assert DELAYED_ENDED_NOTE in sum_body
+    assert notifier.pending_retries() == 0
+
+
+def test_delayed_window_does_not_delay_fresh_alarm_and_preserves_delayed_summary(tmp_path):
+    """#210 리뷰: 지연 경보로 열린 묶음 창은 새 경보를 묶지 않고, 지연 요약도 유실하지 않는다."""
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "ALARM_MAX_AGE_MS": "300000",
+        "ALARM_QUEUE_MAX_AGE_S": "86400",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(cfg, email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)))
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    t_5h_ago = NOW_MS - 5 * 3_600_000
+    t_4h_ago = NOW_MS - 4 * 3_600_000
+
+    # 5시간 전·4시간 전 지연 경보 수신: 첫 건은 지연 발송, 둘째 건은 지연 요약 적재
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=1, ts=t_5h_ago), now_ms=NOW_MS) == "sent"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=2, ts=t_4h_ago), now_ms=NOW_MS) == "coalesced"
+    assert len(sent_mail) == 1
+    assert sent_mail[0][0].startswith(DELAYED_PREFIX)
+    assert DELAYED_ENDED_NOTE in sent_mail[0][1]
+
+    # 1분 뒤 실시간 새 start 도착: 묶이지 않고 지연 표시 없이 즉시 발송되어야 한다.
+    t_fresh = NOW_MS + 60_000
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=3, ts=t_fresh), now_ms=t_fresh) == "sent"
+    assert len(sent_mail) == 2
+    fresh_subj, fresh_body = sent_mail[1]
+    assert DELAYED_PREFIX not in fresh_subj
+    assert DELAYED_PREFIX not in fresh_body
+    assert DELAYED_ENDED_NOTE not in fresh_body
+
+    # 창 끝(NOW_MS + 600s)에 밀려 있던 지연 요약은 유실 없이 "연결이 끊긴 동안 2회 발생"으로 발송
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 600_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 3
+    sum_subj, sum_body = sent_mail[2]
+    assert sum_subj.startswith(DELAYED_PREFIX)
+    assert "연결이 끊긴 동안 2회 발생" in sum_subj
+    assert "10분 안에" not in sum_subj
+    assert DELAYED_ENDED_NOTE in sum_body
+    assert notifier.pending_retries() == 0
+
+
+def test_fresh_window_summary_not_polluted_by_delayed_alarm(tmp_path):
+    """#210 리뷰: 실시간 경보 창에 지연 경보가 끼어도 실시간 요약에는 지연·종료 안내가 붙지 않는다."""
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "ALARM_MAX_AGE_MS": "300000",
+        "ALARM_QUEUE_MAX_AGE_S": "86400",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(cfg, email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)))
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    t0 = NOW_MS
+
+    # 실시간 경보 1건 (즉시 발송, 실시간 창 개설)
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=1, ts=t0), now_ms=t0) == "sent"
+    # 창 안에 지연 경보(10분 전) 1건 도착 → 실시간 창에 섞이지 않고 즉시 지연 발송
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=2, ts=t0 - 600_000), now_ms=t0 + 60_000) == "sent"
+    # 실시간 경보 1건 추가 → 실시간 창에 묶임
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=3, ts=t0 + 120_000), now_ms=t0 + 120_000) == "coalesced"
+
+    assert len(sent_mail) == 2
+    assert DELAYED_PREFIX not in sent_mail[0][0]
+    assert sent_mail[1][0].startswith(DELAYED_PREFIX)
+    assert DELAYED_ENDED_NOTE in sent_mail[1][1]
+
+    # 창 끝(t0 + 600s)에 실시간 요약은 "10분 안에 2회 발생"이며 지연·종료 안내가 없다.
+    assert notifier.process_retry_queue(now_ms=t0 + 600_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 3
+    fresh_sum_subj, fresh_sum_body = sent_mail[2]
+    assert "10분 안에 2회 발생" in fresh_sum_subj
+    assert "연결이 끊긴 동안" not in fresh_sum_subj
+    assert DELAYED_PREFIX not in fresh_sum_subj
+    assert DELAYED_PREFIX not in fresh_sum_body
+    assert DELAYED_ENDED_NOTE not in fresh_sum_body
     assert notifier.pending_retries() == 0
 
 

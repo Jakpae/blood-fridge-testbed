@@ -203,16 +203,22 @@ def format_alarm_message(body: dict) -> tuple[str, str]:
 def _format_coalesced_summary(bucket: dict, window_s: float) -> tuple[str, str]:
     """같은 냉장고·같은 module의 반복 start 경보를 하나로 묶은 요약 알림을 생성한다."""
     count = bucket["count"]
-    window_label = f"{max(1, round(window_s / 60))}분" if window_s >= 60 else f"{window_s:g}초"
     first_str = datetime.fromtimestamp(bucket["first_ms"] / 1000.0, tz=timezone.utc).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
     )
     last_str = datetime.fromtimestamp(bucket["last_ms"] / 1000.0, tz=timezone.utc).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
     )
-    subject = f"[{window_label} 안에 {count}회 발생] {bucket['subject']}"
+    if bucket.get("has_delayed"):
+        label = f"연결이 끊긴 동안 {count}회 발생"
+        header = f"[지연 경보 묶음 요약: {label}]"
+    else:
+        window_label = f"{max(1, round(window_s / 60))}분" if window_s >= 60 else f"{window_s:g}초"
+        label = f"{window_label} 안에 {count}회 발생"
+        header = f"[반복 경보 묶음 요약: {label}]"
+    subject = f"[{label}] {bucket['subject']}"
     text = (
-        f"[반복 경보 묶음 요약: {window_label} 안에 {count}회 발생]\n"
+        f"{header}\n"
         f"- 최초 발생: {first_str}\n"
         f"- 최근 발생: {last_str}\n\n"
         f"{bucket['text']}"
@@ -500,7 +506,7 @@ class AlarmNotifier:
                 self._dropped[ch] = self._dropped.get(ch, 0) + cnt
             _save_dropped_counts(self._dropped_path, self._dropped)
             _save_retry_queue(self._queue_path, self._queue)
-        self._coalesce: dict[tuple[str, str], dict] = {}
+        self._coalesce: dict[tuple[str, str, bool], dict] = {}
         if self.cfg.allow_unsigned_alarms:
             print(
                 "[alarm][WARNING] NOTIFY_ALLOW_UNSIGNED=1 이 활성화되어 있습니다. "
@@ -694,7 +700,8 @@ class AlarmNotifier:
 
             coalesce_ms = int(max(0.0, self.cfg.alarm_coalesce_s) * 1000)
             if coalesce_ms > 0:
-                group_key = (str(body["id"]), str(body["v"].get("module", "unknown")))
+                # 지연 경보와 실시간 경보의 묶음 창을 분리해 옛 경보가 새 경보를 늦추거나 요약을 오염시키지 않게 한다.
+                group_key = (str(body["id"]), str(body["v"].get("module", "unknown")), is_delayed)
                 bucket = self._coalesce.get(group_key)
                 # < (미만) 판정으로 창 끝 정각에 온 start는 새 창으로 시작해 요약 중복 발송을 막는다.
                 if bucket is not None and now - bucket["window_start_ms"] < coalesce_ms:
