@@ -67,7 +67,8 @@ def alarm_bins(est: pd.DataFrame, alarms: pd.DataFrame) -> list[int]:
     """경보마다 원인이 된 1분 구간(epoch 분). det/alarm에는 구간 시각이 없고, 표본을 기다린 경보의 ts는 발행 시각이라
     60초 넘게 기다리면 ts로 구한 분이 한 칸 밀린다 (#170). 공격 직전 분의 오경보가 탐지로 바뀔 수 있다.
 
-    start는 det/est의 alarm이 꺼졌다가 켜진 분과 짝지어 구한다. 짝이 없으면 (채널 두절 경보, end, est가 빠진 경우)
+    start는 det/est의 alarm이 꺼졌다가 켜진 분과 짝지어 구한다. 마지막 경보부터 거꾸로, 발행 전에 끝난 분 가운데
+    가장 늦은 분을 준다. 앞에서부터 짝지으면 start 하나가 빠졌을 때 다음 경보가 빠진 경보의 분을 가져간다 (#203). 짝이 없으면 (채널 두절 경보, end, est가 빠진 경우)
     ts가 구간 끝이라고 보고 1분을 뺀다."""
     bins = [int(m) for m in _minute(alarms["ts"]) - 1]
     if est.empty or "alarm" not in est or "event" not in alarms:
@@ -78,11 +79,11 @@ def alarm_bins(est: pd.DataFrame, alarms: pd.DataFrame) -> list[int]:
     module = list(alarms["module"]) if "module" in alarms else [None] * len(alarms)
     rows = sorted((int(ts), i) for i, (ts, ev) in enumerate(zip(alarms["ts"], alarms["event"]))
                   if ev == "start" and module[i] not in CHANNEL_LOST)
-    for ts, i in rows:
-        while edges and ts - (edges[0] + 1) * MIN > DET_WAIT_MS:
-            edges.pop(0)            # 경보 이벤트가 빠진 구간 (탐지기 재시작 공백 등)
-        if edges and (edges[0] + 1) * MIN <= ts:
-            bins[i] = edges.pop(0)
+    for ts, i in reversed(rows):
+        while edges and (edges[-1] + 1) * MIN > ts:
+            edges.pop()             # 경보 이벤트가 빠진 구간 (탐지기 재시작 공백 등)
+        if edges and ts - (edges[-1] + 1) * MIN <= DET_WAIT_MS:
+            bins[i] = edges.pop()
     return bins
 
 

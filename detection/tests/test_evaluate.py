@@ -331,6 +331,29 @@ def test_alarm_bins_pairs_starts_in_order():
     assert alarm_bins(est.iloc[:0], al) == [13, 13, 13, 13]
 
 
+@pytest.mark.parametrize("lost", [None, 0, 1, 2])
+def test_lost_start_does_not_shift_other_alarms(lost):
+    """start 하나가 빠져도 나머지 경보는 제 분에 남는다 (#203). 둘째 경보는 표본을 90초 기다렸다."""
+    on = [10, 13, 17]
+    est = pd.DataFrame({"bin_ts": [m * 60_000 for m in range(30)], "alarm": [m in on for m in range(30)]})
+    al = pd.DataFrame({"ts": [(m + 1) * 60_000 + w for m, w in zip(on, (2_000, 90_000, 2_000))], "event": "start",
+                       "module": "thermal"})
+    keep = [i for i in range(3) if i != lost]
+    assert alarm_bins(est, al.iloc[keep].reset_index(drop=True)) == [on[i] for i in keep]
+
+
+def test_detection_is_not_lost_with_an_earlier_start():
+    """공격 직전 오경보의 start가 빠져도, 공격 첫 분의 탐지가 미탐과 오경보로 바뀌지 않는다 (#203)."""
+    minutes = range(400)
+    gt = pd.DataFrame({"ts": [m * 60_000 for m in minutes], "T_true": 4.0,
+                       "attack": ["drift" if 240 <= m < 300 else None for m in minutes]})
+    est = pd.DataFrame({"bin_ts": gt.ts, "T_rep": 4.0, "T_est": 4.0,
+                        "alarm": [m in (236, 237) or 240 <= m < 300 for m in minutes]})
+    al = pd.DataFrame({"ts": [241 * 60_000 + 30_000], "event": "start", "module": "virtual", "onset_ts": 0, "sensors": "T"})
+    r = evaluate(gt, est, al)
+    assert r["episodes"][0]["delay_min"] == 0 and r["summary"]["false_alarms"] == 0
+
+
 def test_influx_keeps_waited_alarm_at_range_edges():
     """조회 범위 끝 분의 늦은 경보는 남기고, 시작 직전 분의 늦은 경보는 뺀다 (#170)."""
     m = 60_000
