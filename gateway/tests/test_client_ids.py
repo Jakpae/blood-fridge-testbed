@@ -9,7 +9,7 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 
 import paho.mqtt.client as mqtt
 import pytest
@@ -22,7 +22,7 @@ POWER = "lab01-fr01-pwr"
 
 
 @pytest.fixture
-def broker(tmp_path, monkeypatch):
+def broker_factory(tmp_path, monkeypatch):
     # LIVE와 Linux CI 모두 실제 게이트웨이 대신 이 시험의 새 계정과 빈 세션만 쓴다.
     if os.getenv("LIVE") != "1" and not os.getenv("MOSQUITTO_BIN"):
         pytest.skip("LIVE=1 또는 CI의 MOSQUITTO_BIN 필요")
@@ -34,13 +34,38 @@ def broker(tmp_path, monkeypatch):
     monkeypatch.setenv("FRIDGES", "fr01")
     for user in ("FR01_ENV", "FR01_PWR", "FR01_GT", "FR01_DET", "COLLECTOR", "EVAL", "DASHBOARD"):
         monkeypatch.setenv("MQTT_" + user, secrets.token_hex(16))
+    return lambda: run_broker(tmp_path, binary, plugin)
+
+
+@pytest.fixture
+def broker(broker_factory):
+    with broker_factory() as port:
+        yield port
+
+
+@contextmanager
+def run_broker(tmp_path, binary, plugin):
     (tmp_path / "policy.json").write_text(json.dumps(policy()), encoding="utf-8")
+    conf = Path(__file__).resolve().parents[1] / "broker/mosquitto.conf"
+    settings = {}
+    for line in conf.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition(" ")
+        if key in ("persistence", "persistence_location", "autosave_interval",
+                   "max_queued_messages", "max_queued_bytes"):
+            settings[key] = value
+    assert settings == {
+        "persistence": "true", "persistence_location": "/mosquitto/data/",
+        "autosave_interval": "60", "max_queued_messages": "100000",
+        "max_queued_bytes": "100000000",
+    }
+    settings["persistence_location"] = "./"
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
     (tmp_path / "broker.conf").write_text(
         f"listener {port} {HOST}\nallow_anonymous false\nplugin {plugin}\n"
-        "plugin_opt_config_file policy.json\n", encoding="utf-8")
+        "plugin_opt_config_file policy.json\n"
+        + "".join(f"{key} {value}\n" for key, value in settings.items()), encoding="utf-8")
     with subprocess.Popen([binary, "-c", "broker.conf"], cwd=tmp_path) as proc:
         try:
             for _ in range(100):
@@ -55,12 +80,14 @@ def broker(tmp_path, monkeypatch):
             yield port
         finally:
             proc.terminate()
+            proc.wait(timeout=10)
 
 
 @contextmanager
 def session(port, user, identity, *, denied=False):
     connected, packets = Queue(), Queue()
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, identity, clean_session=user != "collector",
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, identity,
+                         clean_session=user not in ("collector", "dashboard"),
                          reconnect_on_failure=False)
     client.username_pw_set(user, os.environ["MQTT_" + user.upper().replace("-", "_")])
     client.on_connect = lambda c, u, flags, reason, props: connected.put((reason.value, flags.session_present))
@@ -114,3 +141,28 @@ def test_live_offline_collector_keeps_queued_sample(broker):
     with session(broker, "collector", "gateway") as (_, events, present):
         assert present
         assert events.get(timeout=5) == sample
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows의 terminate는 SIGTERM 정상 종료가 아니다")
+def test_live_restart_restores_offline_sessions(broker_factory):
+    readers = [("collector", "gateway"), ("dashboard", "bft-dashboard-bridge")]
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    sample = secrets.token_bytes(12)
+    with broker_factory() as port:
+        for account, identity in readers:
+            with session(port, account, identity) as (client, events, present):
+                assert not present
+                client.subscribe(topic, qos=1)
+                assert events.get(timeout=5) == 1
+        with session(port, "fr01-det", "det-lab01-fr01") as (publisher, _, _):
+            ack = publisher.publish(topic, sample, qos=1)
+            ack.wait_for_publish(timeout=5)
+            assert ack.is_published()
+
+    with broker_factory() as port:
+        for account, identity in readers:
+            with session(port, account, identity) as (_, events, present):
+                assert present
+                assert events.get(timeout=5) == sample
+                with pytest.raises(Empty):
+                    events.get(timeout=.5)

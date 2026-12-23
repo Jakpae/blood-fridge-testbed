@@ -1,6 +1,22 @@
 #!/bin/sh
 set -eu
 umask 077
+data=/mosquitto/data
+mkdir -p "$data"
+chown mosquitto "$data"
+chmod 700 "$data"
+# 권한을 내린 뒤 실제로 파일을 만들 수 있는지 확인한다.
+python - "$data" <<'PY'
+import os, pwd, sys, tempfile
+
+user = pwd.getpwnam("mosquitto")
+os.setgroups([])
+os.setgid(user.pw_gid)
+os.setuid(user.pw_uid)
+with tempfile.NamedTemporaryFile(dir=sys.argv[1]) as probe:
+    probe.write(b"1")
+    probe.flush()
+PY
 python -m broker.policy /run/dynsec.json
 sh /certs/make_certs.sh check
 cp /certs/generated/server.key /run/server.key

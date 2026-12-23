@@ -25,6 +25,8 @@ def test_broker_bindings(tmp_path, overlay, bind, plain, tls):
     assert broker["depends_on"]["cert-init"]["condition"] == "service_completed_successfully"
     assert services["cert-init"]["network_mode"] == "none"
     mounts = {v["target"]: v for v in broker["volumes"]}
+    assert mounts["/mosquitto/data"]["source"] == "broker-data"
+    assert mounts["/mosquitto/data"]["type"] == "volume"
     assert mounts["/certs/generated"]["read_only"]
     assert "/certs/private" not in mounts and "/certs" not in mounts
     expected = [(tls, 8883, 8883, "tcp")]
@@ -59,3 +61,13 @@ def compose_services(tmp_path, overlay, config):
                             capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)["services"]
+
+
+def test_broker_data_path():
+    conf = (GATEWAY / "broker/mosquitto.conf").read_text(encoding="utf-8")
+    location, = [line.split()[1] for line in conf.splitlines() if line.startswith("persistence_location ")]
+    assert location.endswith("/")
+    compose = (GATEWAY / "compose.yaml").read_text(encoding="utf-8")
+    broker = compose.split("\n  broker:\n")[1].split("\n  influx:\n")[0]
+    assert f"      - broker-data:{location[:-1]}" in broker.splitlines()
+    assert "  broker-data:" in compose.split("\nvolumes:\n")[1].splitlines()
