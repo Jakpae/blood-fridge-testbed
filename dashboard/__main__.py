@@ -13,6 +13,24 @@ from .exporter import StatusStore, make_metrics_server
 from .notifier import AlarmNotifier
 
 
+MQTT_CLIENT_ID = "bft-dashboard-bridge"
+
+
+def create_mqtt_client(cfg) -> mqtt.Client:
+    """지속 세션(clean_session=False, MQTT 3.1.1)과 고정 client ID로 MQTT 클라이언트를 생성한다."""
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2,
+        client_id=MQTT_CLIENT_ID,
+        clean_session=False,
+        protocol=mqtt.MQTTv311,
+    )
+    if cfg.mqtt_username:
+        client.username_pw_set(cfg.mqtt_username, cfg.mqtt_password)
+    if cfg.mqtt_tls:
+        client.tls_set(ca_certs=cfg.mqtt_cafile or None)
+    return client
+
+
 def dispatch_mqtt_message(
     topic: str,
     payload: bytes,
@@ -57,11 +75,7 @@ def run_serve() -> None:
         flush=True,
     )
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="bft-dashboard-bridge")
-    if cfg.mqtt_username:
-        client.username_pw_set(cfg.mqtt_username, cfg.mqtt_password)
-    if cfg.mqtt_tls:
-        client.tls_set(ca_certs=cfg.mqtt_cafile or None)
+    client = create_mqtt_client(cfg)
 
     topics = [(t, 1) for t in (*cfg.status_topics(), *cfg.alarm_topics())]
 

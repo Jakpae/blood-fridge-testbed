@@ -3,10 +3,19 @@ import hashlib
 import hmac
 import json
 
-from dashboard.__main__ import dispatch_mqtt_message
+import paho.mqtt.client as mqtt
+
+from dashboard.__main__ import MQTT_CLIENT_ID, create_mqtt_client, dispatch_mqtt_message
 from dashboard.config import load_config
 from dashboard.exporter import StatusStore
-from dashboard.notifier import AlarmNotifier, format_alarm_message, verify_alarm_envelope
+from dashboard.notifier import (
+    AlarmNotifier,
+    DELAYED_ENDED_NOTE,
+    DELAYED_PREFIX,
+    _format_delayed_message,
+    format_alarm_message,
+    verify_alarm_envelope,
+)
 
 SAMPLE_MAC_HEX = "00" * 32
 SAMPLE_MAC_BYTES = bytes.fromhex(SAMPLE_MAC_HEX)
@@ -82,14 +91,21 @@ def test_verify_alarm_envelope_follows_v1_1_order_and_stale_5min():
     assert verify_alarm_envelope(topic, _signed_alarm(seq=5), verifiers, last, now_ms=NOW_MS)[0] == "replay"
     assert verify_alarm_envelope(topic, _signed_alarm(seq=4), verifiers, last, now_ms=NOW_MS)[0] == "replay"
 
-    # 6) stale (5분 = 300,000 ms 초과 거부, 4분 59초는 허용)
+    # 6) stale (기본 24시간 = 86,400,000 ms 초과 거부; 5분 초과~24시간 정각은 허용)
     ok_4m59s = _signed_alarm(seq=6, ts=NOW_MS - 299_000)
     assert verify_alarm_envelope(topic, ok_4m59s, verifiers, last, now_ms=NOW_MS)[0] == "ok"
-    stale_5m01s = _signed_alarm(seq=7, ts=NOW_MS - 301_000)
-    assert verify_alarm_envelope(topic, stale_5m01s, verifiers, last, now_ms=NOW_MS)[0] == "stale"
+    ok_5m01s = _signed_alarm(seq=7, ts=NOW_MS - 301_000)
+    assert verify_alarm_envelope(topic, ok_5m01s, verifiers, last, now_ms=NOW_MS)[0] == "ok"
+    ok_24h = _signed_alarm(seq=8, ts=NOW_MS - 86_400_000)
+    assert verify_alarm_envelope(topic, ok_24h, verifiers, last, now_ms=NOW_MS)[0] == "ok"
+    stale_24h_1ms = _signed_alarm(seq=9, ts=NOW_MS - 86_400_001)
+    assert verify_alarm_envelope(topic, stale_24h_1ms, verifiers, last, now_ms=NOW_MS)[0] == "stale"
+
+    # 명시적으로 max_age_ms를 넘기면 해당 기준을 따른다.
+    assert verify_alarm_envelope(topic, ok_5m01s, verifiers, last, now_ms=NOW_MS, max_age_ms=300_000)[0] == "stale"
 
     # 7) future (+5초 초과 거부)
-    future_10s = _signed_alarm(seq=8, ts=NOW_MS + 10_000)
+    future_10s = _signed_alarm(seq=10, ts=NOW_MS + 10_000)
     assert verify_alarm_envelope(topic, future_10s, verifiers, last, now_ms=NOW_MS)[0] == "future"
 
 
@@ -135,11 +151,16 @@ def test_missing_key_allowed_only_with_notify_allow_unsigned_and_warns(capsys):
     assert res == "sent"
     assert len(sent_tg) == 1
 
-    # 시험 모드에서도 재전송과 5분 초과 오래된 경보는 거부한다.
+    # 시험 모드에서도 재전송과 24시간 초과 오래된 경보는 거부하고, 5분~24시간은 [지연 전송]으로 보낸다.
     assert notifier.handle_mqtt(topic, _signed_alarm(event="start", seq=1), now_ms=NOW_MS) == "replay"
-    stale = _signed_alarm(event="start", seq=2, ts=NOW_MS - 301_000)
-    assert notifier.handle_mqtt(topic, stale, now_ms=NOW_MS) == "stale"
-    assert len(sent_tg) == 1
+    # 묶기 창(기본 10분) 이후에 10분 전 시각의 경보가 도착하면 [지연 전송]으로 발송된다.
+    delayed_10m = _signed_alarm(event="start", seq=2, ts=NOW_MS)
+    assert notifier.handle_mqtt(topic, delayed_10m, now_ms=NOW_MS + 600_000) == "sent"
+    assert len(sent_tg) == 2
+    assert sent_tg[1][2].startswith(DELAYED_PREFIX)
+    stale_over_24h = _signed_alarm(event="start", seq=3, ts=NOW_MS - 86_400_001)
+    assert notifier.handle_mqtt(topic, stale_over_24h, now_ms=NOW_MS + 600_000) == "stale"
+    assert len(sent_tg) == 2
 
 
 def test_alarm_notifier_sends_only_on_start_and_blocks_replay():
@@ -1279,3 +1300,210 @@ def test_drop_notice_failure_backs_off_exponentially(tmp_path):
     assert notifier._dropped == {}
     assert notifier._drop_notice_backoff == {}
     assert not dropped_file.exists()
+
+
+def test_create_mqtt_client_uses_persistent_session_and_fixed_client_id():
+    """#209: MQTT 클라이언트는 지속 세션(clean_session=False, MQTT 3.1.1)과 고정 client ID를 사용한다."""
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "MQTT_DASHBOARD": "dummy-pass",
+    })
+    client = create_mqtt_client(cfg)
+    assert client._client_id == MQTT_CLIENT_ID.encode("utf-8")
+    assert client._client_id == b"bft-dashboard-bridge"
+    assert client._clean_session is False
+    assert client._protocol == mqtt.MQTTv311
+
+
+def test_first_receive_delayed_between_5min_and_24h_and_boundaries(tmp_path):
+    """#209: 처음 받은 경보가 5분 초과~24시간 이하면 [지연 전송]으로 보내고, 24시간 초과만 stale로 거부한다."""
+    sent_tg = []
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "0",
+        "ALARM_MAX_AGE_MS": "300000",
+        "ALARM_QUEUE_MAX_AGE_S": "86400",
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    topic = "bft/v1/lab01/fr01/det/alarm"
+
+    # 정확히 5분(300,000 ms)은 지연 표시 없이 발송
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=1, ts=NOW_MS - 300_000), now_ms=NOW_MS) == "sent"
+    assert DELAYED_PREFIX not in sent_mail[-1][0]
+    assert DELAYED_PREFIX not in sent_tg[-1]
+
+    # 5분 + 1ms는 [지연 전송] + 이미 끝난 경보일 수 있음 안내와 함께 발송
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=2, ts=NOW_MS - 300_001), now_ms=NOW_MS) == "sent"
+    assert sent_mail[-1][0].count(DELAYED_PREFIX) == 1
+    assert sent_mail[-1][1].count(DELAYED_PREFIX) == 1
+    assert sent_tg[-1].count(DELAYED_PREFIX) == 1
+    assert "5분 지연 전송" in sent_tg[-1]
+    assert DELAYED_ENDED_NOTE in sent_tg[-1]
+
+    # 정확히 24시간(86,400,000 ms)은 허용 및 [지연 전송]
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=3, ts=NOW_MS - 86_400_000), now_ms=NOW_MS) == "sent"
+    assert sent_mail[-1][0].count(DELAYED_PREFIX) == 1
+    assert "1440분 지연 전송" in sent_tg[-1]
+
+    # 24시간 + 1ms는 stale로 거부
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=4, ts=NOW_MS - 86_400_001), now_ms=NOW_MS) == "stale"
+
+    # 지연 경보에서도 서명 오류·replay·future 검사는 그대로 거부된다.
+    bad_sig = _signed_alarm(seq=5, ts=NOW_MS - 600_000, mac_bytes=bytes.fromhex("11" * 32))
+    assert notifier.handle_mqtt(topic, bad_sig, now_ms=NOW_MS) == "auth_fail"
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=3, ts=NOW_MS - 86_400_000), now_ms=NOW_MS) == "replay"
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=6, ts=NOW_MS + 10_000), now_ms=NOW_MS) == "future"
+    assert len(sent_tg) == 3 and len(sent_mail) == 3
+
+
+def test_delayed_first_receive_retry_and_helper_never_double_prefix(tmp_path):
+    """#209: 첫 수신이 지연된 경보가 실패 후 재시도되어도 [지연 전송] 표시가 두 번 붙지 않는다."""
+    once_s, once_t = _format_delayed_message("[제목]", "본문", 600_000)
+    twice_s, twice_t = _format_delayed_message(once_s, once_t, 900_000)
+    assert once_s == twice_s and once_t == twice_t
+    assert twice_s.count(DELAYED_PREFIX) == 1
+    assert twice_t.count(DELAYED_PREFIX) == 1
+
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_MAX_AGE_MS": "300000",
+        "ALARM_QUEUE_MAX_AGE_S": "86400",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    sent_mail = []
+    mail_ok = {"ready": False}
+
+    def mail_sender(c, subj, txt):
+        if not mail_ok["ready"]:
+            raise OSError("smtp down")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(cfg, email_sender=mail_sender)
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    ts_2h_ago = NOW_MS - 7_200_000
+    assert notifier.handle_mqtt(topic, _signed_alarm(seq=1, ts=ts_2h_ago), now_ms=NOW_MS) == "send_failed"
+
+    mail_ok["ready"] = True
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 10_000) == {"sent": 1, "retried": 0, "dropped": 0}
+    assert len(sent_mail) == 1
+    subj, body = sent_mail[0]
+    assert subj.count(DELAYED_PREFIX) == 1
+    assert body.count(DELAYED_PREFIX) == 1
+    assert DELAYED_ENDED_NOTE in body
+    assert "120분 지연 전송" in body
+
+
+def test_delayed_burst_coalesces_and_marks_summary_delayed(tmp_path):
+    """#209: 밀린 start 여러 건이 한꺼번에 오면 첫 건은 바로, 나머지는 지연 표시가 포함된 요약으로 간다."""
+    sent_mail = []
+    mail_ok = {"ready": True}
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "ALARM_COALESCE_S": "600",
+        "ALARM_RETRY_BASE_S": "10",
+        "ALARM_MAX_AGE_MS": "300000",
+        "ALARM_QUEUE_MAX_AGE_S": "86400",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+
+    def mail_sender(c, subj, txt):
+        if not mail_ok["ready"]:
+            raise OSError("smtp down")
+        sent_mail.append((subj, txt))
+
+    notifier = AlarmNotifier(cfg, email_sender=mail_sender)
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    t_first = NOW_MS - 7_200_000  # 2시간 전
+
+    # 밀린 start 3건이 재접속 시각 NOW_MS에 한꺼번에 도착
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=1, ts=t_first), now_ms=NOW_MS) == "sent"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=2, ts=t_first + 60_000), now_ms=NOW_MS) == "coalesced"
+    assert notifier.handle_mqtt(topic, _signed_custom_alarm(seq=3, ts=t_first + 120_000), now_ms=NOW_MS) == "coalesced"
+
+    # 첫 건은 즉시 [지연 전송]으로 발송됨
+    assert len(sent_mail) == 1
+    assert sent_mail[0][0].startswith(DELAYED_PREFIX)
+    assert sent_mail[0][0].count(DELAYED_PREFIX) == 1
+    assert DELAYED_ENDED_NOTE in sent_mail[0][1]
+
+    # 창 끝(NOW_MS + 600s)에 요약 전송 실패 후 10분 뒤 재시도해도 [지연 전송]이 한 번만 붙는다.
+    mail_ok["ready"] = False
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 600_000) == {"sent": 0, "retried": 1, "dropped": 0}
+    mail_ok["ready"] = True
+    assert notifier.process_retry_queue(now_ms=NOW_MS + 1_200_000) == {"sent": 1, "retried": 0, "dropped": 0}
+
+    assert len(sent_mail) == 2
+    sum_subj, sum_body = sent_mail[1]
+    assert sum_subj.startswith(DELAYED_PREFIX)
+    assert sum_subj.count(DELAYED_PREFIX) == 1
+    assert "10분 안에 3회 발생" in sum_subj
+    assert sum_body.count(DELAYED_PREFIX) == 1
+    assert "120분 지연 전송" in sum_body
+    assert DELAYED_ENDED_NOTE in sum_body
+    assert notifier.pending_retries() == 0
+
+
+def test_delayed_start_followed_by_end_sends_start_once_with_ended_note(tmp_path):
+    """#209: 꺼진 동안 start 뒤에 end까지 난 경우에도 start 알림은 [지연 전송]으로 한 번 간다."""
+    sent_tg = []
+    sent_mail = []
+    cfg = load_config({
+        "SITE": "lab01",
+        "FRIDGES": "fr01",
+        "BFT_KEY_LAB01_FR01_DET": SAMPLE_MAC_HEX,
+        "ALARM_STATE_PATH": str(tmp_path / "alarm_state.json"),
+        "ALARM_QUEUE_PATH": str(tmp_path / "alarm_retry_queue.json"),
+        "TELEGRAM_BOT_TOKEN": "dummy-bot",
+        "TELEGRAM_CHAT_ID": "12345",
+        "SMTP_HOST": "smtp.local",
+        "ALERT_EMAIL_FROM": "from@local",
+        "ALERT_EMAIL_TO": "to@local",
+    })
+    notifier = AlarmNotifier(
+        cfg,
+        telegram_sender=lambda tok, cid, txt: sent_tg.append(txt),
+        email_sender=lambda c, subj, txt: sent_mail.append((subj, txt)),
+    )
+    topic = "bft/v1/lab01/fr01/det/alarm"
+    t_start = NOW_MS - 3_600_000  # 1시간 전
+    t_end = t_start + 300_000     # 5분 뒤 종료
+
+    assert notifier.handle_mqtt(topic, _signed_alarm(event="start", seq=1, ts=t_start), now_ms=NOW_MS) == "sent"
+    assert notifier.handle_mqtt(topic, _signed_alarm(event="end", seq=2, ts=t_end), now_ms=NOW_MS) == "ignored_non_start"
+    # 동일 start 재전달은 replay로 차단
+    assert notifier.handle_mqtt(topic, _signed_alarm(event="start", seq=1, ts=t_start), now_ms=NOW_MS) == "replay"
+
+    assert len(sent_tg) == 1 and len(sent_mail) == 1
+    assert sent_mail[0][0].startswith(DELAYED_PREFIX)
+    assert sent_tg[0].startswith(DELAYED_PREFIX)
+    assert "60분 지연 전송" in sent_tg[0]
+    assert DELAYED_ENDED_NOTE in sent_tg[0]
+    assert DELAYED_ENDED_NOTE in sent_mail[0][1]
