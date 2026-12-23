@@ -23,7 +23,9 @@ def test_power_watch_sequence():
     w = PowerWatch(3)
     seq = [True, False, False, True, False, False, False, False, True, True]   # True = W 있음
     got = [w.step(i * MIN, x) for i, x in enumerate(seq)]
-    assert got == [None, None, None, None, None, None, "start", None, "end", None]   # 2분 끊김은 경보 없음
+    assert got == [None, None, None, None, None, None, "start", None, None, None]   # 2분 끊김은 경보 없음
+    later = [w.step(i * MIN, True) for i in range(10, 40)]
+    assert later.index("end") + 10 == 31 and later.count("end") == 1   # 6번 빠졌으므로 첫 결측이 창에서 나간 분에 끝난다
     w = PowerWatch(3)
     for i in range(2):
         w.step(i * MIN, False)
@@ -44,7 +46,7 @@ def test_intermittent_blocking_is_reported():
     got = _watch(has_w)
     assert [ev for _, ev, _ in got] == ["start", "end"]          # 방해가 이어지는 동안 껐다 켜지 않는다
     assert got[0][0] == 60 + 17 and got[0][2] == 60               # 15번째로 빠진 분에 울리고, 시작은 처음 빠진 분
-    assert got[1][0] == 120 + 3                                   # 마지막 묶음의 1분을 더해 5분 연속 들어온 분
+    assert got[1][0] == 113 + 29                                  # 최근 30분에 빠진 분이 113, 115~118의 5분만 남은 분
 
 
 def test_sparse_loss_is_not_reported():
@@ -53,13 +55,37 @@ def test_sparse_loss_is_not_reported():
 
 
 def test_long_outage_ends_after_steady_recovery():
-    got = _watch([True] * 40 + [False] * 60 + [True] * 20 + [False] + [True] * 40)
-    assert [g[:2] for g in got] == [(44, "start"), (104, "end")]  # 5분 연속 들어온 분에 끝나고, 한 분 빠져도 다시 울리지 않는다
+    got = _watch([True] * 40 + [False] * 60 + [True] * 26 + [False] + [True] * 40)
+    assert [g[:2] for g in got] == [(44, "start"), (124, "end")]  # 회복 25분째에 끝나고, 한 분 빠져도 다시 울리지 않는다
+
+
+@pytest.mark.parametrize("off,on,starts", [(4, 4, 1), (5, 5, 2), (5, 10, 2), (5, 15, 45), (5, 25, 30), (10, 10, 1),
+                                           (4, 1, 1), (4, 6, 0)])
+def test_repeated_blocking_does_not_flap(off, on, starts):
+    """끊고 통과시키기를 900분 반복할 때 start 횟수 (규약 v1.6, #170). v1.5에서는 4분/4분이 110번, 5분/5분이 90번이었다."""
+    got = _watch([i % (off + on) >= off for i in range(900)])
+    assert sum(ev == "start" for _, ev, _ in got) == starts
+    assert [ev for _, ev, _ in got] == (["start", "end"] * starts)[:len(got)]   # start와 end가 번갈아 나온다
+
+
+@pytest.mark.parametrize("lost,recovery", [(5, 5), (6, 25), (10, 25), (15, 25), (30, 25), (120, 25)])
+def test_end_comes_within_25_minutes_of_recovery(lost, recovery):
+    got = _watch([True] * 40 + [False] * lost + [True] * 40)
+    assert [ev for _, ev, _ in got] == ["start", "end"]
+    assert got[1][0] - (40 + lost) + 1 == recovery
+
+
+def test_end_needs_steady_values_even_if_few_are_missing():
+    """빠진 분이 5분 이하여도 5분 연속 들어오기 전에는 끝나지 않는다."""
+    got = _watch([True] * 40 + [False] * 5 + [True] * 4 + [False] + [True] * 40)
+    assert [g[:2] for g in got][0] == (44, "start") and len(got) == 2
+    assert got[1][0] == 41 + 29                                   # 6번 빠졌다. 41~44와 49의 5분만 남은 분
 
 
 def test_watch_state_roundtrip_and_old_state():
-    has_w = [True] * 5 + [False, False, False, False, True] * 8 + [True] * 10
+    has_w = [True] * 5 + [False, False, False, False, True] * 8 + [True] * 40
     whole = _watch(has_w)
+    assert [ev for _, ev, _ in whole] == ["start", "end"]
     for cut in range(len(has_w)):
         a, b = PowerWatch(), PowerWatch()
         first = _watch(has_w[:cut], a)
@@ -69,7 +95,11 @@ def test_watch_state_roundtrip_and_old_state():
         assert first + rest == whole, cut
     old = PowerWatch()
     old.load_state({"limit": 5, "run": 7, "onset_ts": 0, "active": True})   # #136 이전에 저장한 상태
-    assert old.step(7 * MIN, True) == "end"
+    assert [old.step(i * MIN, True) for i in range(7, 12)] == [None] * 4 + ["end"]
+    v15 = PowerWatch()      # v1.5에서 저장: 0~9분이 빠지고 4분째 들어오는 중. v1.5라면 다음 분에 끝났다
+    v15.load_state({"limit": 5, "run": 0, "onset_ts": 0, "active": True, "ok_run": 4,
+                    "recent": [i * MIN for i in range(10)] + [None] * 4})
+    assert [i for i in range(14, 60) if v15.step(i * MIN, True) == "end"] == [10 + 25 - 1]   # 돌아온 지 25분째
 
 
 def test_longer_limit_is_not_overtaken_by_window_rule():
@@ -117,7 +147,7 @@ def test_power_lost_start_and_end(art, feed):
     assert ev[0]["onset_ts"] == ev[1]["onset_ts"] == T0 + 100 * MIN and ev[0]["sensors"] == "?"
     when = [json.loads(json.loads(p)["body"])["ts"] for t, p in out
             if t.endswith("/det/alarm") and json.loads(json.loads(p)["body"])["v"]["module"] == "power_lost"]
-    assert when == [T0 + (100 + POWER_LOST_MIN) * MIN, T0 + 111 * MIN]   # 5번째 결측 분 끝, 돌아온 분 끝
+    assert when == [T0 + (100 + POWER_LOST_MIN) * MIN, T0 + 135 * MIN]   # 5번째 결측 분 끝, 돌아온 지 25분째 분 끝
     # 서명·순서가 규약대로다
     last = {}
     for t, p in out:
