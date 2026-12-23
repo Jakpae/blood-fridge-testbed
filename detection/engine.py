@@ -99,8 +99,9 @@ def possible_states(state, miss):
     cold, warm = state.copy(), state.copy()
     edge = np.flatnonzero(np.diff(np.r_[False, miss, False].astype(int)))
     for i, j in zip(edge[::2], edge[1::2]):
-        left, right = state[i], state[j] if j < len(state) else None
+        left, right = state[max(i - 1, 0)], state[j] if j < len(state) else None
         if left == right and j - i < HIDDEN_CYCLE_MIN:
+            cold[i:j] = warm[i:j] = left
             continue
         cold[i:j] = 1
         warm[i:j] = 2 if 2 in (left, right) else 0
@@ -108,46 +109,36 @@ def possible_states(state, miss):
 
 
 def defrost_paths(state, miss, length, lags):
-    """전력이 빠진 동안 제상이 시작했거나 끝났을 때의 운전 상태들 (#190). (확인된 제상, 추측한 제상) 두 목록이다.
+    """전력이 빠진 동안 제상이 있었을 때의 운전 상태들 (#190). (확인된 제상, 추측한 제상) 두 목록이다.
 
-    확인된 제상은 두절 직전이나 직후에 실제로 보인 제상이고, 언제 시작하고 끝났는지만 모른다. 추측한 제상은 앞뒤에서
-    보이지 않아 있었는지조차 모르므로, 부르는 쪽이 제상 주기로 걸러야 한다.
-    가상 센서는 지금 상태가 이어진 시간과 최근 lags분의 상태만 쓰므로, 그 값이 달라지는 경우만 만든다.
+    지금 이어지거나 최근 lags분 안에 끝난 제상 구간 [s, e)를 하나씩 가정하고, 전력을 받은 분과 모순되지 않는 것만 남긴다.
+    확인된 제상은 구간의 일부가 실제로 보인 것이다. 추측한 제상은 통째로 가려져 있었는지조차 모르므로, 부르는 쪽이
+    제상 주기로 걸러야 한다.
+    가상 센서는 지금 상태가 이어진 시간과 최근 lags분의 상태만 쓰므로, 그 값이 같은 가정은 하나만 만든다.
     length: 정상 운전에서 본 가장 긴 제상 [분]."""
-    seen, guess, n = [], [], len(state)
-    edge = np.flatnonzero(np.diff(np.r_[False, miss, False].astype(int)))
-    if not len(edge):
-        return seen, guess
-    i, j = edge[-2], edge[-1]                      # 마지막 두절 [i, j)
-    left, right = state[i], state[j] if j < n else None
-    if left == right and j - i < HIDDEN_CYCLE_MIN:
-        return seen, guess
-    if right == 2:
-        # 두절 중에 시작해 끝난 뒤에도 이어진 제상
-        if (state[j:] == 2).all():
-            for s in range(max(i, j - length), j):
-                for before in (0, 1):
-                    x = state.copy()
-                    x[i:s], x[s:j] = before, 2
-                    seen.append(x)
-        return seen, guess
-    if n - j > lags:                               # 두절이 끝난 지 오래면 그 안의 제상은 지금 추정에 영향이 없다
-        return seen, guess
-    out = seen if left == 2 else guess
-    if right is None:                              # 지금 제상 중
-        first = i if left == 2 else max(i, n - length)
-        for s in ([i] if left == 2 else range(first, n)):
+    seen, guess, n, keys = [], [], len(state), set()
+    cold, warm = possible_states(state, miss)
+    unknown = cold != warm
+    heat = (state == 2) & ~miss                    # 실제로 본 제상
+    for e in range(max(1, n - lags), n + 1):
+        shortest = 1 if e == n else MIN_DEFROST    # 끝난 제상은 5분 이상이었다고 본다
+        for s in range(max(0, e - length), e - shortest + 1):
+            inside = slice(s, e)
+            if not unknown[inside].any() or not (heat | unknown)[inside].all():
+                continue
+            if (s > 0 and heat[s - 1]) or (e < n and heat[e]):
+                continue                           # 앞뒤로 제상이 더 보이면 이 구간이 전부가 아니다
             for before in (0, 1):
-                x = state.copy()
-                x[i:s], x[s:] = before, 2
-                out.append(x)
-    for e in range(max(i + 1, n - lags), min(j, n - 1) + 1):      # 두절 중 e분에 끝난 제상
-        for after in (0, 1):
-            x = state.copy()
-            s = i if left == 2 else max(i, e - length)
-            x[i:s], x[s:e], x[e:j] = 0, 2, after
-            out.append(x)
-    return seen, guess
+                for after in (0, 1):
+                    x = np.where(unknown, before, state)
+                    x[inside] = 2
+                    x[e:] = np.where(unknown[e:], after, state[e:])
+                    run = int(np.argmin((x == x[-1])[::-1])) or n
+                    key = (*x[-lags - 1:], run)
+                    if key not in keys:
+                        keys.add(key)
+                        (seen if heat[inside].any() else guess).append(x)
+    return seen, [] if seen else guess             # 제상이 보였으면 바로 앞뒤에 또 숨어 있었다고 보지 않는다
 
 
 def heater_on(power, W):
@@ -166,7 +157,8 @@ def heater_tail(power, W):
 
 
 def cut_defrosts(power, W, miss):
-    """전력이 빠진 구간과 맞닿은 제상 분들의 위치. 일부가 가려져 짧게 보이는 것이므로 기동 전류로 보지 않는다 (#190)."""
+    """전력이 빠진 구간과 맞닿은 제상 분들의 위치. 일부가 가려져 짧게 보이는 것이므로 기동 전류로 보지 않는다 (#190).
+    기동 전류가 제상 하한(def_floor)을 넘는 장비에서는 두절과 맞닿은 기동도 제상으로 읽는다. 둘을 가릴 수 없기 때문이다."""
     out = []
     edge = np.flatnonzero(np.diff(np.r_[False, miss, False].astype(int)))
     for i, j in zip(edge[::2], edge[1::2]):
@@ -272,6 +264,9 @@ class StreamingDetector:
             score_hist = {k: deque(v, maxlen=m) for k, v in st["score_hist"].items()}
             cusum = {k: (float(a), float(b)) for k, (a, b) in st["cusum"].items()}
             count = int(st["count"])
+            hidden = st.get("hidden_defrost")                # #190 이전에 저장한 상태에는 없다
+            if hidden is not None and (type(hidden) is not int or not 0 <= hidden <= count):
+                raise StateMismatch("숨은 제상 기록이 맞지 않는다")
         except (KeyError, TypeError, ValueError) as e:
             if isinstance(e, StateMismatch):
                 raise
@@ -280,7 +275,7 @@ class StreamingDetector:
         self._last_W, self._last_Ta = st["last_W"], st["last_Ta"]
         self.alarm, self.alarm_info = bool(st["alarm"]), st["alarm_info"]
         self.roll_T, self.gap_T = st["roll_T"], st["gap_T"]
-        self.hidden_defrost = st.get("hidden_defrost")       # #190 이전에 저장한 상태에는 없다
+        self.hidden_defrost = hidden
 
     # ------------------------------------------------------------------ 입력
     def process(self, bin_ts: int, T=None, P=None, W=None, Ta=None) -> MinuteResult | None:
@@ -402,9 +397,12 @@ class StreamingDetector:
         if self.defrost and miss[max(0, t - H):].any():
             seen, guess = defrost_paths(state, miss, self.defrost["length"], self.context)
             est += temps(seen)
-            off = abs(T[t] - np.clip(T[t], min(est), max(est))) / self.art["scale"]["virtual_pt"][1]
-            if guess and off > DEFROST_GUESS * self.art["thr"]["virtual_pt"] and self._defrost_due(state, miss, t):
-                est += temps(guess)
+            # 제상을 모르면 온도를 높게 추정한다. 그래서 보고 온도가 범위보다 낮을 때만 숨은 제상을 의심한다
+            med, sc = self.art["scale"]["virtual_pt"]
+            if guess and (min(est) - T[t] + med) / sc > DEFROST_GUESS * self.art["thr"]["virtual_pt"]:
+                hidden = temps(guess)
+                if min(hidden) < min(est) and self._defrost_due(state, miss, t):
+                    est += hidden
         if miss[max(0, t - HIDDEN_CYCLE_MIN + 1):].all():
             return float(np.clip(T[t], min(est), max(est)))
         return _outside(T[t], min(est), max(est))
