@@ -34,7 +34,7 @@
 - **핵심 주장**:
   1. 2026년 냉장설비 원격 제어기(`Danfoss AK-SC/AK-SM`, `Copeland xweb`, `Dixell xweb`) 대상 연쇄 침해에 대한 CERT-FR 공식 경보([CERTFR-2026-ALE-012](https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-012/), 2026-10-12~2026-12-01)와, 피해 기관 보도로 확인된 프랑스 슈퍼마켓 원격 제상 사건([BleepingComputer-1](https://www.bleepingcomputer.com/news/security/cyberattack-shuts-down-refrigerators-at-french-supermarkets/)) 및 프랑스 혈액원(EFS) 냉장설비 공급업체 침해 경유 사건([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/), 원격 관리 경로로 추정)은 콜드체인 OT 설비가 현실적 공격 표적임을 입증했다. EFS 보도 사례([BleepingComputer-2](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/))에서는 기존 온도 경보가 정상 작동해 혈액제제 피해를 막았으나, 센서 값 위장까지 결합되면 기존 감시 체계가 무력화된다.
   2. 적혈구 보관(1~6°C)은 히터 강제 가동 시 약 15분, 냉각 정지 시 약 35분 만에 상한을 초과하므로, 단순 사후 감사(블록체인 로그 등)가 아닌 **실시간 탐지 및 실제 온도 복원**이 필수적이다.
-  3. 본 연구의 4대 기여(Contributions, 1차 논문 D1 안 B 기준): ① 이종 채널 분리 기반 2계층 방어 아키텍처 및 공개 인터페이스 규약(`v1.5`, [`docs/interfaces.md`](../interfaces.md)), ② 배치 모델의 실시간 1분 스트리밍 포팅과 결측·외삽 강건성 검증, ③ 4종 보안 모드(평문/HMAC/TLS/HMAC+TLS) 및 EXP-A 무결성 검증(거부해야 할 12종: 공격 10종 + 시계가 틀어진 노드 2종, 받아들여야 할 대조군: `late_control`·`normal`; `A-09` 미구현), ④ 패킷 손실·지연(`tc netem` + 순수 드롭 `B-09`)·`late` 저장 및 90초 구간 마감 정책이 실시간 물리 탐지 지연과 온도 복원 오차에 미치는 종단 간 정량 분석. *(실물 냉장고 보정·공격 검증은 후속 확장으로 분리.)*
+  3. 본 연구의 4대 기여(Contributions, 1차 논문 D1 안 B 기준): ① 이종 채널 분리 기반 2계층 방어 아키텍처 및 공개 인터페이스 규약(`v1.6`, [`docs/interfaces.md`](../interfaces.md)), ② 배치 모델의 실시간 1분 스트리밍 포팅과 결측·외삽 강건성 검증, ③ 4종 보안 모드(평문/HMAC/TLS/HMAC+TLS) 및 EXP-A 무결성 검증(거부해야 할 12종: 공격 10종 + 시계가 틀어진 노드 2종, 받아들여야 할 대조군: `late_control`·`normal`; `A-09` 미구현), ④ 패킷 손실·지연(`tc netem` + 순수 드롭 `B-09`)·`late` 저장 및 90초 구간 마감 정책이 실시간 물리 탐지 지연과 온도 복원 오차에 미치는 종단 간 정량 분석. *(실물 냉장고 보정·공격 검증은 후속 확장으로 분리.)*
 
 ### 2장. 관련 연구 (Related Work)
 - **핵심 주장**: 기존 연구는 ① 물리 기반 ICS 이상 탐지([Cárdenas et al., 2011](https://doi.org/10.1145/1966913.1966959); [Urbina et al., 2016](https://doi.org/10.1145/2976749.2978388); [Giraldo et al., 2018](https://doi.org/10.1145/3203245)), ② 전력 사이드채널·NILM([Hart, 1992](https://doi.org/10.1109/5.192069); [Clark et al., 2013](https://www.usenix.org/conference/healthtech13/workshop-program/presentation/Clark); [Xiao et al., 2017](https://doi.org/10.1631/FITEE.1601540); [Li et al., 2024](https://doi.org/10.1109/TIFS.2024.3451362)), ③ 콜드체인 모니터링 보안([Kim et al., 2020](https://doi.org/10.3390/app10093330); [Singh et al., 2020](https://doi.org/10.3390/s20143951)), ④ IoT MQTT/CoAP 보안 오버헤드([Katsikeas et al., 2017](https://doi.org/10.1109/ISCC.2017.8024687); [Seoane et al., 2021](https://doi.org/10.1016/j.comnet.2021.108338); [Dimov et al., 2022](https://doi.org/10.1109/NOMS54207.2022.9789806)), ⑤ 통신 손실·지연 하 상태 추정([Sinopoli et al., 2004](https://doi.org/10.1109/TAC.2004.834121); [Sargolzaei et al., 2020](https://doi.org/10.1109/TII.2019.2952067))이 각각 분절되어 있어, **대역 외 전력 역산 + 실시간 경량 보안 통신 + 네트워크 손상 영향**을 통합 검증한 실물 콜드체인 연구가 부재하다.
@@ -54,7 +54,7 @@
   - 4.1 10초→UTC 1분 구간 집계(`binning.py`)와 `GRACE_MS=90s` 조기·지연 마감, `late` 수용, `Te → psat_r134a(Te)` 변환
   - 4.2 비지도 전력 상태 분류(3-성분 GMM + 돌입전력 필터링 + `live_states()`)
   - 4.3 앞뒤 2분 상태 기반 물리-ML 하이브리드 열모델(`PlantThermal`: $T_{k+1} = T_k + a(T_{a,k}-T_k) - b_0 u_k - b_1 u_{k+1} + h_0 d_k + h_1 d_{k+1} + g(\cdot)$), 주변 온도·선형 기저 가상 센서(`PlantVirtual`), 도메인 외삽 시 보정층 차단
-  - 4.4 단측/양측 CUSUM, 임계값 규칙(최댓값×1.1, 검벨 1년 수준, 최소값), 압력·전력 결측 범위 판단 및 채널 두절 감시(`power_lost`/`env_lost`), 공격 시작 추정(`onset_ts`), 3중 정합성 기반 원인 판별(`T` vs `T+P`), 상황별 복원 온도(`reported`/`gap_thermal`/`virtual`/`thermal`)
+  - 4.4 단측/양측 CUSUM, 임계값 규칙(최댓값×1.1, 검벨 1년 수준, 최소값), 압력·전력 결측 범위 판단 및 채널 두절 감시(`power_lost`/`env_lost`, 끝 조건 v1.6), 공격 시작 추정(`onset_ts`), 3중 정합성 기반 원인 판별(`T` vs `T+P`), 상황별 복원 온도(`reported`/`gap_thermal`/`virtual`/`thermal`)
   - 4.5 배치 기준선 대비 실시간 스트리밍의 구조적 차이(`live_states()`, 모델·임계값 개선, 결측 범위 판단, 원인 판별 창 변화, 상태 저장·복원 및 `ts` 발행 시각 규칙)
 - **수록 그림/표**: Fig. 2 — 실시간 스트리밍 탐지·복원 파이프라인 / Table 3 — 배치 기준선 vs 실시간 스트리밍 구조적·정합성 비교표.
 
@@ -79,7 +79,7 @@
 - **핵심 주장**: 제안 기법은 기존 설비 비개조·저비용 배치 가능성이 있으나, ① 테스트베드의 논리적 분리만으로는 가정 A1을 완전히 보장할 수 없으므로 실운영에서 물리적 망분리와 운영 절차가 필요하며, ② 보안·실시간성 균형은 암호 비용(5.2절)보다 신선도 창·`90 s` 마감 대기(5.4절)·두절 경보·전력 채널 표적 차단 공격 사이에서 크게 나타나고, ③ 문 열림·과냉·고장/공격 혼동·인버터 압축기·단일 가상 냉장고 한계와 새 엔진(`#183`)의 `drift` 손실 민감도 및 남은 `switch` 오경보 조정 과제를 투명하게 다뤄야 한다. *([`paper-draft.md`](paper-draft.md) 6장 초안 반영; 초록·7장은 ESP32 실측 이후 작성.)*
 - **세부 절**:
   - 6.1 계측 채널 분리의 실제 적용 (MVP 논리적 분리 보장/미보장, 실운영 물리적 분리, 재시작·수동 해제 등 운영 절차)
-  - 6.2 보안과 실시간성의 주고받기 (`서명+TLS` 비용(5.2절), 신선도 창·`90 s` 마감 대기(5.4절)·`bin_ts`, `power_lost`/`env_lost` 두절 경보, 전력 채널 표적 차단 공격의 효과)
+  - 6.2 보안과 실시간성의 주고받기 (`서명+TLS` 비용(5.2절), 신선도 창·`90 s` 마감 대기(5.4절)·`bin_ts`, `power_lost`/`env_lost` 두절 경보·끝 조건 v1.6, 전력 채널 표적 차단 공격의 효과)
   - 6.3 모델의 한계와 확장 (문 열림·과냉 방향·도어 리드 스위치, 냉매 누설 등 고장-공격 혼동, 인버터 압축기 연속 전력 모델, 단일 가상 냉장고·동일 시뮬레이션 학습/평가, 손실에 민감해진 `drift`와 남은 `switch` 오경보)
 
 ### 7장. 결론 및 향후 연구 (Conclusion & Future Work)
