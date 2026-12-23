@@ -108,10 +108,26 @@
    - **EXP-C (보안 모드 4종 오버헤드 비교)**:
      - **Kruskal-Wallis H 검정**(또는 반복 측정 시 Friedman 검정) → **Mann-Whitney U / Wilcoxon 사후 검정(Holm-Bonferroni 보정)** + 중앙값 차이 및 백분율 증가율(%).
 3. **채점·추론 보완 규칙 ([이슈 #137](https://github.com/Jakpae/blood-fridge-testbed/issues/137) — 본 실험 재측정 전 적용)**:
-   - **비열등 한계 (Non-inferiority margin, H2a)**: 단순 `30/30` vs `30/30` 무차이만으로 비열등(허용 한계보다 나쁘지 않음)을 주장하지 않는다(`30/30`의 단측 95% 신뢰 하한은 약 `90%`). [이슈 #137](https://github.com/Jakpae/blood-fridge-testbed/issues/137)(2026-12-22 확정, 결과를 본 뒤 변경 금지)에서 확정한 비열등 기준은 **① 탐지율 차이 5%p 이하(공격별 시드 60개, 무손실에서는 탐지했으나 손실 때문에 놓친 회차 / 60의 단측 95% 정확 상한 — 0회 4.87% 통과, 1회 7.66% 미통과)**와 **② 평균 탐지 지연 증가 1분 이하(같은 시드끼리 짝지은 차이의 부트스트랩 95% 신뢰구간 상한)**이다. 두 지표가 모두 한계 안에 들어올 때만 "비열등(허용 한계보다 나쁘지 않음)"으로 적는다(기준을 충족해도 변화가 전혀 없다는 뜻은 아니다).
+   - **비열등 한계 (Non-inferiority margin, H2a)**: 단순 `30/30` vs `30/30` 무차이만으로 비열등(허용 한계보다 나쁘지 않음)을 주장하지 않는다(`30/30`의 단측 95% 신뢰 하한은 약 `90%`). [이슈 #137](https://github.com/Jakpae/blood-fridge-testbed/issues/137)(2026-12-22 확정, 결과를 본 뒤 변경 금지)에서 확정한 비열등 기준은 **① 손실 때문에 놓친 비율 5%p 이하(두 탐지율의 단순 차이가 아니라, 공격별 시드 60개 중 무손실에서는 탐지했으나 손실 때문에 놓친 회차 / 60의 단측 95% 정확 상한 — 0회 4.87% 통과, 1회 7.66% 미통과)**와 **② 평균 탐지 지연 증가 1분 이하(같은 시드끼리 짝지은 차이의 부트스트랩 95% 신뢰구간 상한)**이다. 두 지표가 모두 한계 안에 들어올 때만 "비열등(허용 한계보다 나쁘지 않음)"으로 적는다(기준을 충족해도 변화가 전혀 없다는 뜻은 아니다).
    - **미탐의 중도절단 처리 (Right-censoring) 및 전체 구간 MAE**: 미탐 회차를 평균·중앙값에서 빼고 탐지된 회차만으로 지연(TTD)을 요약하거나 경보 활성 분만으로 복원 MAE를 요약하면, 미탐이 많은 조건이 오히려 좋아 보일 수 있다. 따라서 **TTD는 미탐을 공격 구간 길이(`length_min`)에서 우측 중도절단(right-censored)**된 관측치로 처리한다(예: Kaplan-Meier 누적 탐지 곡선과 중앙값 도달 시점 보고, 미탐이 50%를 넘으면 `>length_min`으로 표기; 비모수 순위 검정 시에는 미탐에 `length_min` 이상의 최대 순위를 부여). **복원 MAE는 경보 활성 분 기준(`MAE_restored`)과 공격 구간 전체 분 기준 MAE를 함께 보고**한다.
    - **정상 운전 길이와 오경보율(FAR/day) 신뢰 상한**: 정상 구간이 짧으면(예: 조건당 `4.4일`) 오경보가 **0건**이어도 정확 포아송 단측 95% 신뢰 상한($-\ln(0.05)/T \approx 2.996/T$)이 **하루 약 `0.68건`**으로 넓다. 따라서 FAR/day를 보고할 때는 **총 정상 운전 일수($T$)와 95% 포아송 상한을 반드시 병기**하며, 목표 상한을 낮추기 위해(예: 0건 기준 `0.1회/일` 이하 → 최소 **`T ≥ 30일`**, `0.05회/일` 이하 → 최소 **`T ≥ 60일`**) **긴 정상 운전 전용 실행**을 별도로 수행한다.
    - **동반 보고 기준 (재측정 설계 반영)**: ① 같은 시드의 `none` 대조군에서 동일 구간의 경보 수를 함께 보고하고, ② 간이(`--quick`) 모델 대신 정식 보정 모델과 여러 대의 냉장고별 모델을 사용하며, ③ 공격 시작 시각을 시드마다 다르게 둔다. `B-06`은 설정 지연 대신 실제 표본 나이로도 보고하고, 정상 중복 전송은 `payload_sha256`이 동일한 재전달을 별도로 분리 집계한다.
+
+#### 계획과 달라진 점 (2026-12-23 기록)
+
+> **사후 기록 안내**: 아래 내용은 실험 결과를 본 뒤에 원래 계획(위 D5 및 4.1·4.2절)과 실제 구현·계산(`network/`, `detection/`)의 차이를 대조해 적은 기록이다. 원래 계획은 지우거나 고쳐 쓰지 않고 그대로 두었다.
+
+저장소의 `network/`와 `detection/`에는 Friedman, Wilcoxon, Cochran's Q, McNemar, Kruskal-Wallis, Mann-Whitney, Spearman/Jonckheere-Terpstra, rank-biserial correlation, Holm-Bonferroni 보정을 계산하는 코드가 없으며, 이 검정들은 계산하지 않았다.
+
+| 구분 | 계획한 검정 (4.2절·D5) | 실제로 쓴 방법 | 하지 않은 것 | 바꾼 이유 |
+| --- | --- | --- | --- | --- |
+| **EXP-A (차단율·오차단율)** | 이항 정확 검정 및 Clopper-Pearson 95% CI | 무작위 요인이 없는 결정적 `verify()` 검증 함수의 일치 건수만 보고(`100/100`, `2,207/2,207`) | 이항 정확 검정, Clopper-Pearson 95% CI | 결정적 로직이므로 확률적 차단율이나 신뢰구간을 붙이지 않음 |
+| **EXP-B (손실·지연, B-09)** | Friedman → Wilcoxon + Holm-Bonferroni, Cochran's Q → McNemar(+ Holm), Spearman / Jonckheere-Terpstra, rank-biserial $r$, 10,000회 부트스트랩 95% CI | [#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137)(2026-12-22 확정) 비열등 판정: **① 손실 때문에 놓친 비율**(무손실에서는 탐지했으나 손실에서는 미탐인 회차 / 60)의 단측 95% 정확 상한 5%p 이하, **② 같은 시드끼리 짝지은 지연 차이**의 부트스트랩 95% 구간 상한 1분 이하. **280개 판정에 다중비교 보정 없음** | Friedman, Wilcoxon, Cochran's Q, McNemar, Spearman / Jonckheere-Terpstra, rank-biserial $r$, Holm-Bonferroni 보정 | 차이가 없다는 검정 결과는 비열등의 증거가 아니므로 비열등 한계를 먼저 정해 판정함([#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137)). 다중비교 보정을 생략한 이유는 따로 기록하지 않았다 |
+| **EXP-C (보안 오버헤드)** | Kruskal-Wallis H(또는 Friedman) → Mann-Whitney U / Wilcoxon + Holm-Bonferroni, 중앙값 차이 및 백분율 증가율(%) | `network/experiments/expc.py`의 `paired_summary`: 같은 회차 중앙값끼리 뺀 짝지은 차이(`sec_mode − baseline`, ms)의 중앙값과 회차 단위 10,000회 부트스트랩 95% 구간(2.5·97.5백분위수). **다중비교 보정 없음** | Kruskal-Wallis H, Friedman, Mann-Whitney U, Wilcoxon, Holm-Bonferroni 보정, 백분율 증가율(%) | 이유를 따로 기록하지 않았다 |
+
+- **회차 수 차이 (4.1절 계획 vs 실제)**:
+  - **EXP-C**: 4.1절은 지속 연결 `1,000 메시지 × 5회 반복`(5,000건/모드)으로 적었으나, 실제 코드(`network/experiments/expc.py`, [PR #171](https://github.com/Jakpae/blood-fridge-testbed/pull/171))와 측정(시드 3개)은 **지속 연결 `1,000건 × 30회차`(30,000건/모드, 워밍업 50건 제외) + 재연결 50회/모드**로 실행했다(변경 이유는 [PR #171](https://github.com/Jakpae/blood-fridge-testbed/pull/171)에 따로 기록하지 않았다).
+  - **EXP-B**: 4.1절(D4)은 핵심 공격 4종 × **30회**로 적었으나, [#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137) 이후 B-09 재측정은 공격 7종(+ `none`) × **시드 60개**로 실행했다(시드 30개로는 손실로 놓친 회차가 0회여도 단측 95% 상한이 9.5%라 5%p 기준을 판정할 수 없기 때문). 실시간 B-00~B-07은 시드 30개로 실행했다.
 
 ---
 
@@ -289,7 +305,7 @@
 | **D2** | `tc netem` 손상 적용 채널 | **권장안 채택**: `env_only` 기본 + `both`(`env`+`pwr`) 비교군 `B-07` 포함 | **확정 (2026-12-20)** |
 | **D3** | 극한 지연(실시간 마감 대기 최대 90 s — 이전 15 s, `tele` 30 s~3,600 s `late` / `>3,600 s` `stale` 경계) 및 [#27](https://github.com/Jakpae/blood-fridge-testbed/issues/27)(`stale` vs `late`) 포함 여부 | **권장안 채택**: 극한 지연 `B-06` 포함 + #27 `late` 저장(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨; v1.5 [#154](https://github.com/Jakpae/blood-fridge-testbed/issues/154)에서 최대 90 s 대기·마감 전 `late` 실시간 사용) 비교 포함 | **확정 (2026-12-20)** |
 | **D4** | EXP-B 반복 횟수(N) 및 냉장고 수 | **권장안 채택**: 조건당 30회 × 핵심 공격 4종(대응 시드) | **확정 (2026-12-20)** |
-| **D5** | 통계 검정 기준 | **권장안 채택**: Friedman + Wilcoxon + Holm-Bonferroni($\alpha=0.05$), 10,000회 부트스트랩 95% CI | **확정 (2026-12-20)** |
+| **D5** | 통계 검정 기준 | **권장안 채택**: Friedman + Wilcoxon + Holm-Bonferroni($\alpha=0.05$), 10,000회 부트스트랩 95% CI *(→ 실제 계산과의 차이는 4.2절 "계획과 달라진 점" 참조)* | **확정 (2026-12-20)** |
 | **D6** | TCP/MQTT QoS 1 손실 vs 순수 메시지 결측 분리 | **권장안 채택**: `tc netem` 실시간(QoS 1)과 `detection replay` 순수 드롭(`B-09`) 병행 보고 | **확정 (2026-12-20)** |
 | **D7** | ESP32 전력 측정 장비 선정 | USB 전류계 / INA219 모듈 / Nordic PPK2 중 연구실 가용 장비 확인 후 결정 (#2 BOM·#4 펌웨어 연계) | **보류(장비 확인 중)** |
 | **D8** | 실물 냉장고 공격 재현 안전 범위 | **권장안 채택**: `env` 센서 위조 + 릴레이 압축기 차단까지 실물 수행, 히터 강제 가동은 에뮬레이터 전용(또는 온도 컷오프 안전장치 필수). *(후속 EXP-D에 적용)* | **확정 (2026-12-20)** |
