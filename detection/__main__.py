@@ -108,8 +108,10 @@ def evaluate_main(args):
 
     from .evaluate import evaluate, from_influx
     gt, est, al = from_influx(_influx(args), args.site, args.fridge, args.start, args.stop, args.bucket, args.gt_bucket)
-    if gt.empty or est.empty:
-        raise SystemExit(f"데이터 없음: gt {len(gt)}행, est {len(est)}행 (시간 범위와 bucket 확인)")
+    if gt.empty or (est.empty and al.empty):
+        raise SystemExit(f"데이터 없음: gt {len(gt)}행, est {len(est)}행, alarm {len(al)}행 (시간 범위와 bucket 확인)")
+    if est.empty:
+        print("주의: det/est가 없어 두절 경보만 센다 (전력이 한 번도 오지 않은 기록)", file=sys.stderr)
     r = evaluate(gt, est, al)
     print(json.dumps(r["summary"], ensure_ascii=False, indent=1))
     ep = pd.DataFrame(r["episodes"])

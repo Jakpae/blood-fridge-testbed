@@ -131,13 +131,63 @@ def test_margin_to_6c():
         al = pd.DataFrame({"ts": [(alarm_min + 1) * 60_000], "event": "start", "onset_ts": 0, "sensors": "T+P"})
         return evaluate(gt, est, al)
 
-    early = run(112)            # 넘기 9분 전 경보
+    early = run(112)            # 113분에 나간 경보: 넘기 8분 전
     ep = early["episodes"][0]
-    assert ep["cross_6c_min"] == 21 and ep["margin_6c_min"] == 9
+    assert ep["cross_6c_min"] == 21 and ep["margin_6c_min"] == 8
     assert early["summary"]["exceeded_6c"] == 1 and early["summary"]["alarm_before_6c"] == 1
     late = run(130)             # 넘은 뒤 경보
-    assert late["episodes"][0]["margin_6c_min"] == -9
+    assert late["episodes"][0]["margin_6c_min"] == -10
     assert late["summary"]["alarm_before_6c"] == 0
+    # 원인이 된 분은 넘기 1분 전이지만 경보는 넘은 분에 나갔다: 넘기 전으로 세지 않는다 (#208)
+    edge = run(120)
+    assert edge["episodes"][0]["margin_6c_min"] == 0 and edge["summary"]["alarm_before_6c"] == 0
+    assert run(119)["summary"]["alarm_before_6c"] == 1
+
+
+def test_alert_delay_runs_until_the_alarm_is_sent():
+    """30분에 시작한 공격을 31분 20초에 알리면 80초다. 31분에 6°C를 넘었으므로 넘기 전의 경보가 아니다 (#208)."""
+    M = 60_000
+    gt = pd.DataFrame({"ts": [i * M for i in range(121)], "T_true": [7.0 if i == 31 else 4.0 for i in range(121)],
+                       "attack": ["offset" if i in (30, 31) else None for i in range(121)]})
+    est = pd.DataFrame({"bin_ts": gt.ts, "T_rep": 4.0, "T_est": 4.0, "alarm": [i == 30 for i in range(121)]})
+    r = evaluate(gt, est, pd.DataFrame({"ts": [31 * M + 20_000], "event": ["start"]}))
+    ep = r["episodes"][0]
+    assert ep["delay_min"] == 0 and ep["alert_delay_min"] == pytest.approx(80 / 60, abs=1e-3)
+    assert ep["margin_6c_min"] == pytest.approx(-20 / 60, abs=1e-3) and r["summary"]["alarm_before_6c"] == 0
+
+
+def test_false_alarm_rate_excludes_aftermath():
+    """공격 1분, 종료 여파 60분, 나머지 60분. 여파와 나머지에 경보가 하나씩이면 24건/일이다 (#208)."""
+    M = 60_000
+    gt = pd.DataFrame({"ts": [i * M for i in range(121)], "T_true": 4.0,
+                       "attack": ["offset" if i == 30 else None for i in range(121)]})
+    est = pd.DataFrame({"bin_ts": gt.ts, "T_rep": 4.0, "T_est": 4.0, "alarm": [i in (40, 110) for i in range(121)]})
+    al = pd.DataFrame({"ts": [41 * M, 111 * M], "event": "start"})
+    s = evaluate(gt, est, al)["summary"]
+    assert s["aftermath_alarms"] == 1 and s["false_alarms"] == 1 and s["false_alarms_per_day"] == pytest.approx(24)
+    part = evaluate(gt, est.iloc[91:], pd.DataFrame({"ts": [6 * M, 111 * M], "event": "start"}))["summary"]
+    assert part["false_alarms"] == 2 and part["false_alarms_per_day"] == pytest.approx(48)   # 추정 범위(91~120분) 안의 1건 / 30분
+    assert evaluate(gt.iloc[30:80], est.iloc[30:80], al.iloc[:1])["summary"]["false_alarms_per_day"] is None
+
+
+@pytest.mark.parametrize("attack", [None, "drift"])
+def test_recording_without_estimates(attack):
+    """전력이 처음부터 없어 det/est가 없는 기록: 두절 경보를 세고, 공격은 미탐, 오경보율은 알 수 없음이다 (#208)."""
+    from detection.service import alarm_values
+    key = bytes(32)
+    sg, sd = Signer("lab01/fr01/gt", key, 1), Signer("lab01/fr01/det", key, 1)
+    msgs = [("bft/v1/lab01/fr01/gt/tele", sg.seal(T0 + i * 60_000, {"T_true": 4.0, "attack": attack if i > 2 else None}))
+            for i in range(8)]
+    msgs.append(("bft/v1/lab01/fr01/det/alarm", sd.seal(T0 + 7 * 60_000, alarm_values(
+        {"event": "start", "module": "power_lost", "sensors": "?", "onset_ts": T0}))))
+    r = evaluate(*from_messages(msgs))
+    s = r["summary"]
+    assert s["power_lost_alarms"] == 1 and s["minutes_evaluated"] == 0 and s["false_alarms_per_day"] is None
+    assert s["attacks"] == (attack is not None) and s["detected"] == 0
+    if attack is None:
+        s = evaluate(*from_messages(msgs), control_window=(T0, T0 + 8 * 60_000))["summary"]
+        assert s["control_alarms"] is None and s["control_detected"] is None
+    assert all(ep["MAE_restored_all"] is None and ep["alarm_before"] is None for ep in r["episodes"])
 
 
 def test_minute_table_pressure_matches_live_binner():
@@ -318,7 +368,7 @@ def test_waited_alarm_counted_in_its_own_minute(wait_s):
     assert r["summary"]["detected"] == 0 and r["summary"]["false_alarms"] == 1
     gt, est, _ = _case(alarm=range(14, 20))
     ep = evaluate(gt, est, late(14))["episodes"][0]
-    assert ep["delay_min"] == 4 and ep["alert_delay_min"] == pytest.approx(4 + wait_s / 60, abs=1e-3)
+    assert ep["delay_min"] == 4 and ep["alert_delay_min"] == pytest.approx(5 + wait_s / 60, abs=1e-3)
 
 
 def test_alarm_bins_pairs_starts_in_order():

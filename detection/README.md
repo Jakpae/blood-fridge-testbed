@@ -340,20 +340,22 @@ python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with
 | 지표 | 정의 |
 |---|---|
 | `detected`, `delay_min` | 공격 구간 안에서 처음 시작된 경보, 공격 시작부터의 지연 [분]. 경보는 발행 시각이 아니라 원인이 된 1분 구간으로 센다 (#170) |
-| `alert_delay_min` | `delay_min` + 늦은 표본을 기다리느라 경보가 늦게 나간 시간 [분, 소수]. 운영자가 실제로 기다리는 시간이다 |
+| `alert_delay_min` | 공격 시작부터 경보가 나간 시각까지 [분, 소수]. `delay_min` + 그 1분 구간이 끝나기까지의 1분 + 늦은 표본을 기다린 시간이다. 운영자가 실제로 기다리는 시간이다 (#208) |
 | `onset_err_min` | 추정한 조작 시작 − 실제 공격 시작 [분] |
 | `MAE_reported` / `MAE_restored` | 공격 구간 중 경보가 켜진 분의 보고 온도 오차와 복원 온도 오차 |
 | `MAE_reported_all` / `MAE_restored_all` | 경보와 관계없이 공격 구간 전체로 잰 같은 오차. 미탐이 있는 조건끼리 비교할 때 쓴다 |
 | `reported_min` / `restored_min` | 위 두 값의 평균에 실제로 쓴 분 수 (값이 빈 분은 뺀다) |
 | `delay_obs_min` | 탐지했으면 탐지 지연, 미탐이면 공격 길이. `detected`와 함께 중도절단 자료로 쓴다 |
 | `alarm_before` | 공격 직전 분에 이미 경보가 켜져 있었는지. 새 경보가 없어 미탐으로 센 회차를 구별한다 |
-| `control_alarms`, `control_detected` | 공격이 없는 기록에서, `evaluate(..., control_window=(시작 ms, 끝 ms))`로 준 구간 안에 시작된 경보 수와 유무 |
-| `false_alarms`, `false_alarms_per_day` | 공격 구간 밖에서 시작된 경보 |
+| `control_alarms`, `control_detected` | 공격이 없는 기록에서, `evaluate(..., control_window=(시작 ms, 끝 ms))`로 준 구간 안에 시작된 경보 수와 유무. `det/est`가 하나도 없으면 `None`이다 |
+| `false_alarms`, `false_alarms_per_day` | 공격 구간과 종료 뒤 60분 밖에서 시작된 경보. 하루당 횟수의 분모도 같은 구간이고, 그런 분이 없으면 `None`이다 (#208) |
 | `power_lost_alarms`, `env_lost_alarms` | 채널 두절 경보 수. 위변조 탐지·오경보와 따로 센다 |
 | `aftermath_alarms` | 공격이 끝난 뒤 60분 안에 시작된 경보 (오경보와 따로 센다) |
-| `margin_6c_min` | 실제 온도가 처음 6°C를 넘은 분 - 첫 경보가 나간 시각(기다린 시간 포함). 양수면 넘기 전에 경보 (공격 구간별) |
+| `margin_6c_min` | 실제 온도가 처음 6°C를 넘은 분 - 첫 경보가 나간 시각(`alert_delay_min`과 같은 시각). 양수면 넘기 전에 경보 (공격 구간별) |
 | `exceeded_6c`, `alarm_before_6c` | 6°C를 넘은 공격 수, 그중 넘기 전에 경보가 울린 수 |
 | `missing_MAE` | `missing` 구간에서 보고값이 없을 때 복원 온도 오차 |
+
+**#208 전에 만든 결과 파일과 섞지 않는다.** 그때는 `alert_delay_min`이 1분 짧고 `margin_6c_min`이 1분 길었다. 조건끼리 뺀 차이는 같다. `det/est`가 하나도 없는 기록은 `minutes_evaluated`가 0이고, 두절 경보만 센다.
 
 탐지율은 "공격 구간 안에 경보가 있었는가"만 보므로 경보의 원인까지 증명하지는 않는다. 같은 시드의 공격 없는 회차(`none`)를 같은 구간의 `control_window`로 평가해, 공격이 없어도 울렸을 경보를 함께 보고한다.
 
