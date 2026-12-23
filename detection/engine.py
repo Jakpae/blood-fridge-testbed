@@ -21,6 +21,7 @@ simulation/step3_evaluate.py의 복원 로직을 "지금 들어온 1분"만 계�
      (NaN, CUSUM 유지) 벗어나면 벗어난 만큼만 잔차로 쓴다. 검사를 끄지 않으므로 전력 메시지를 드문드문 막는 것으로는
      탐지를 피하기 어렵다. 전력을 완전히 막으면 이 검사는 힘을 잃고, 그 상황은 ChannelWatch(power_lost)가 알린다.
    - switch: 두절과 맞닿은 전환은 실제 전환 시각을 모르므로 쓰지 않는다.
+   - virtual, virtual_pt: 냉각과 정지에 더해, 제상 때가 됐으면 제상이 시작됐을 경우도 가능한 범위에 넣는다 (#190).
 """
 from __future__ import annotations
 
@@ -47,6 +48,8 @@ ATTR_SIGNALS = ("virtual", "thermal_P", "switch_P", "thermal", "switch")
 STATE_NAMES = {0: "idle", 1: "cool", 2: "defrost"}
 HIDDEN_CYCLE_MIN = 5   # 컴프레서의 가동·정지·제상은 이보다 짧게 끝나지 않는다고 본다 [분]
 MIN_DEFROST = 5        # PowerState.predict()의 min_defrost와 같다: 이보다 짧은 '제상'은 기동 전류로 본다 [분]
+DEFROST_GUESS = 0.75   # virtual_pt 점수가 임계값의 이 비율을 넘을 만큼 어긋나야 숨은 제상을 의심한다 (#190)
+DEFROST_EARLY = 0.9    # 제상이 정상 운전에서 본 가장 짧은 주기보다 이 비율까지 일찍 올 수 있다고 본다
 MIN_BUFFER = 600 + H + 10
 STATE_VERSION = 2      # 2: cols에 W_miss(전력 결측 여부) 추가. 1은 결측 표시 없이 이어 쓴다
 
@@ -104,23 +107,87 @@ def possible_states(state, miss):
     return cold, warm
 
 
+def defrost_paths(state, miss, length, lags):
+    """전력이 빠진 동안 제상이 시작했거나 끝났을 때의 운전 상태들 (#190). (확인된 제상, 추측한 제상) 두 목록이다.
+
+    확인된 제상은 두절 직전이나 직후에 실제로 보인 제상이고, 언제 시작하고 끝났는지만 모른다. 추측한 제상은 앞뒤에서
+    보이지 않아 있었는지조차 모르므로, 부르는 쪽이 제상 주기로 걸러야 한다.
+    가상 센서는 지금 상태가 이어진 시간과 최근 lags분의 상태만 쓰므로, 그 값이 달라지는 경우만 만든다.
+    length: 정상 운전에서 본 가장 긴 제상 [분]."""
+    seen, guess, n = [], [], len(state)
+    edge = np.flatnonzero(np.diff(np.r_[False, miss, False].astype(int)))
+    if not len(edge):
+        return seen, guess
+    i, j = edge[-2], edge[-1]                      # 마지막 두절 [i, j)
+    left, right = state[i], state[j] if j < n else None
+    if left == right and j - i < HIDDEN_CYCLE_MIN:
+        return seen, guess
+    if right == 2:
+        # 두절 중에 시작해 끝난 뒤에도 이어진 제상
+        if (state[j:] == 2).all():
+            for s in range(max(i, j - length), j):
+                for before in (0, 1):
+                    x = state.copy()
+                    x[i:s], x[s:j] = before, 2
+                    seen.append(x)
+        return seen, guess
+    if n - j > lags:                               # 두절이 끝난 지 오래면 그 안의 제상은 지금 추정에 영향이 없다
+        return seen, guess
+    out = seen if left == 2 else guess
+    if right is None:                              # 지금 제상 중
+        first = i if left == 2 else max(i, n - length)
+        for s in ([i] if left == 2 else range(first, n)):
+            for before in (0, 1):
+                x = state.copy()
+                x[i:s], x[s:] = before, 2
+                out.append(x)
+    for e in range(max(i + 1, n - lags), min(j, n - 1) + 1):      # 두절 중 e분에 끝난 제상
+        for after in (0, 1):
+            x = state.copy()
+            s = i if left == 2 else max(i, e - length)
+            x[i:s], x[s:e], x[e:j] = 0, 2, after
+            out.append(x)
+    return seen, guess
+
+
+def heater_on(power, W):
+    """제상 히터가 켜진 것으로 보이는 분. 기동 전류는 제상 전력 하한(def_floor)으로 거른다."""
+    W = np.asarray(W, float)
+    return (power.map[power.gmm.predict(W.reshape(-1, 1))] == 2) & (W >= getattr(power, "def_floor", -np.inf))
+
+
 def heater_tail(power, W):
-    """W의 끝에서 제상 히터로 보이는 분이 몇 분째 이어지는지 센다 (MIN_DEFROST분까지만).
-    기동 전류는 제상 전력 하한(def_floor)으로 거른다."""
+    """W의 끝에서 제상 히터로 보이는 분이 몇 분째 이어지는지 센다 (MIN_DEFROST분까지만)."""
     tail = np.asarray(W[-MIN_DEFROST:], float)
     if not len(tail):
         return 0
-    heater = (power.map[power.gmm.predict(tail.reshape(-1, 1))] == 2) & (tail >= getattr(power, "def_floor", -np.inf))
+    heater = heater_on(power, tail)
     return len(tail) if heater.all() else int(np.argmin(heater[::-1]))
 
 
-def live_states(power, W):
+def cut_defrosts(power, W, miss):
+    """전력이 빠진 구간과 맞닿은 제상 분들의 위치. 일부가 가려져 짧게 보이는 것이므로 기동 전류로 보지 않는다 (#190)."""
+    out = []
+    edge = np.flatnonzero(np.diff(np.r_[False, miss, False].astype(int)))
+    for i, j in zip(edge[::2], edge[1::2]):
+        after = [k for k in range(j, min(j + MIN_DEFROST, len(W))) if not miss[j:k + 1].any()]
+        before = [k for k in range(i - 1, max(i - 1 - MIN_DEFROST, -1), -1) if not miss[k:i].any()]
+        for side in (after, before):
+            if side:
+                heater = heater_on(power, W[side])
+                out += side[:len(side) if heater.all() else int(np.argmin(heater))]
+    return out
+
+
+def live_states(power, W, miss=None):
     """지금까지의 전력으로 본 운전 상태와, 방금 기동으로 밝혀진 분의 위치(없으면 None).
 
     끝에서 이어지는 MIN_DEFROST분 미만의 제상은 아직 짧은지 알 수 없으므로 냉각으로 바꾸지 않고 제상으로 둔다.
     나중에 MIN_DEFROST분을 채우지 못하고 냉각으로 이어지면 사실은 컴프레서 기동이었던 것이다. 그때 기동한 분을 알려
     switch 검사가 빠지지 않게 한다 (기동 전류가 제상 전력만큼 큰 장비)."""
     state = power.predict(W)
+    if miss is not None and miss.any():
+        state[cut_defrosts(power, W, miss)] = 2
     n = heater_tail(power, W)
     if 0 < n < MIN_DEFROST:
         state[-n:] = 2
@@ -141,6 +208,7 @@ class StreamingDetector:
         self.two_minutes = getattr(self.th, "uses_next", False)          # 이전 형식의 아티팩트(simulation/ 모델)는 False
         self.ambient = getattr(self.virtual, "uses_ambient", False)
         self.context = getattr(self.virtual, "CONTEXT", 3)               # 가상 센서가 앞쪽에서 더 필요로 하는 분 수
+        self.defrost = art.get("defrost")        # 정상 운전의 제상 주기와 길이. 없으면(#190 이전 아티팩트) 숨은 제상을 따지지 않는다
         self.modules = list(modules)
         self.n_max = buffer_min
         self.cols = {k: deque(maxlen=buffer_min) for k in ("ts", "T", "P", "W", "Ta", "W_miss")}
@@ -154,6 +222,7 @@ class StreamingDetector:
         self.alarm_info = None     # dict: start_count, onset_count, module, cause
         self.roll_T = None         # 복원용 열모델 굴림 현재값 (경보 중)
         self.gap_T = None          # 결측 구간 복원용 굴림 현재값
+        self.hidden_defrost = None # 전력이 빠진 동안 제상이 시작됐다고 처음 추측한 분 (count)
 
     # ------------------------------------------------------------------ 상태 저장·복원
     @property
@@ -174,6 +243,7 @@ class StreamingDetector:
             "alarm": self.alarm, "alarm_info": self.alarm_info,
             "roll_T": None if self.roll_T is None else float(self.roll_T),
             "gap_T": None if self.gap_T is None else float(self.gap_T),
+            "hidden_defrost": self.hidden_defrost,
         }
 
     def load_state(self, st: dict):
@@ -210,6 +280,7 @@ class StreamingDetector:
         self._last_W, self._last_Ta = st["last_W"], st["last_Ta"]
         self.alarm, self.alarm_info = bool(st["alarm"]), st["alarm_info"]
         self.roll_T, self.gap_T = st["roll_T"], st["gap_T"]
+        self.hidden_defrost = st.get("hidden_defrost")       # #190 이전에 저장한 상태에는 없다
 
     # ------------------------------------------------------------------ 입력
     def process(self, bin_ts: int, T=None, P=None, W=None, Ta=None) -> MinuteResult | None:
@@ -241,10 +312,10 @@ class StreamingDetector:
         T, P, W, Ta = a["T"], a["P"], a["W"], a["Ta"]
         n = len(T)
         t = n - 1
-        state, started = live_states(art["power"], W)
+        miss = a["W_miss"] > 0
+        state, started = live_states(art["power"], W, miss)
         u, d, since = sim_models.state_features(state)
 
-        miss = a["W_miss"] > 0
         Tv = self._virtual_temp(P, Ta, u, d, since)
 
         sig = {}
@@ -318,17 +389,42 @@ class StreamingDetector:
         보고 온도가 그 범위를 벗어나면 가까운 쪽 경계를 돌려준다. 압력으로 추정할 수 없는 분은 NaN이다.
         범위 안이면 판단을 미룬다(NaN, 누적 점수 유지). 짧게 막아 점수를 깎는 공격을 막기 위해서다.
         전력이 HIDDEN_CYCLE_MIN분 이상 이어서 끊겼을 때만 어긋남을 0으로 보아 점수를 줄인다. 그대로 두면 두절이 긴 동안
-        범위를 살짝 벗어난 분만 쌓여 정상인데도 경보가 난다. 이만큼 끊기면 power_lost가 따로 울린다."""
+        범위를 살짝 벗어난 분만 쌓여 정상인데도 경보가 난다. 이만큼 끊기면 power_lost가 따로 울린다.
+        제상 중에는 압력이 올라가 온도를 높게 추정한다. 전력이 빠진 동안 제상이 있었을 수 있으면 그 경우도 범위에 넣는다 (#190)."""
         k0 = max(0, t - self.context - HIDDEN_CYCLE_MIN)
         states = possible_states(state, miss) if miss[max(0, t - H):].any() else (state,)
         paths = possible_pressures(P[k0:], [s[k0:] for s in states], self.context, HIDDEN_CYCLE_MIN)
         if not paths or np.isnan(T[t]):
             return np.nan
-        est = [self._virtual_temp(p, Ta[k0:], *(x[k0:] for x in f), last=1)[-1]
-               for f in map(sim_models.state_features, states) for p in paths]
+        temps = lambda ss: [self._virtual_temp(p, Ta[k0:], *(x[k0:] for x in f), last=1)[-1]
+                            for f in map(sim_models.state_features, ss) for p in paths]
+        est = temps(states)
+        if self.defrost and miss[max(0, t - H):].any():
+            seen, guess = defrost_paths(state, miss, self.defrost["length"], self.context)
+            est += temps(seen)
+            off = abs(T[t] - np.clip(T[t], min(est), max(est))) / self.art["scale"]["virtual_pt"][1]
+            if guess and off > DEFROST_GUESS * self.art["thr"]["virtual_pt"] and self._defrost_due(state, miss, t):
+                est += temps(guess)
         if miss[max(0, t - HIDDEN_CYCLE_MIN + 1):].all():
             return float(np.clip(T[t], min(est), max(est)))
         return _outside(T[t], min(est), max(est))
+
+    def _defrost_due(self, state, miss, t):
+        """전력이 빠진 동안 제상이 시작됐다고 볼 수 있는 때인지 정한다 (#190).
+
+        아무 때나 인정하면, 전력을 막은 공격자가 온도를 1 °C쯤 낮춰 말해도 "제상일 수 있다"며 계속 넘어간다.
+        그래서 마지막으로 본 제상에서 한 주기가 거의 지났을 때만, 그리고 한 주기에 한 번(제상 하나의 길이)만 인정한다."""
+        every, length = self.defrost["every"] * DEFROST_EARLY, self.defrost["length"]
+        used = self.hidden_defrost
+        if used is not None and self.count - used < length + self.context:
+            return True
+        real = np.flatnonzero((state == 2) & ~miss)
+        last = max(real[-1] if len(real) else -np.inf,
+                   -np.inf if used is None else t - (self.count - used) + length)
+        if t - last < every - length:
+            return False
+        self.hidden_defrost = self.count
+        return True
 
     def _advance(self, T, Ta, feats, i):
         """열모델로 i분 → i+1분을 굴린다. feats는 T의 줄마다 쓸 (u, d, since) 배열이다."""

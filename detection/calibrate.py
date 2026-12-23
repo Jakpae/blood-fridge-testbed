@@ -58,6 +58,18 @@ def thresholds(signals, art):
     return out
 
 
+def defrost_cycle(states):
+    """정상 운전에서 본 제상의 가장 짧은 주기(시작 → 시작)와 가장 긴 길이 [분]. 주기를 알 수 없으면 None.
+    전력이 끊긴 동안 제상이 있었을 수 있는지 판단할 때 쓴다 (#190)."""
+    every, length = [], []
+    for s in states:
+        edge = np.diff((np.asarray(s) == 2).astype(int))
+        on, off = np.flatnonzero(edge == 1) + 1, np.flatnonzero(edge == -1) + 1
+        every += list(np.diff(on))
+        length += [int(off[off > i][0] - i) for i in on if (off > i).any()]
+    return {"every": int(min(every)), "length": int(max(length))} if every and length else None
+
+
 def train(tr, va, ca):
     """냉장고 한 대의 모델을 학습하고 임계값을 정한다. (아티팩트 dict, 요약 dict)
 
@@ -78,6 +90,8 @@ def train(tr, va, ca):
     TP = np.column_stack([T, P])
     art["mu_TP"] = TP.mean(0)
     art["icov_TP"] = np.linalg.inv(np.cov(TP.T) + 1e-6 * np.eye(2))
+
+    art["defrost"] = defrost_cycle([state] + [art["power"].predict(x["W"]) for x in (*va, *ca)])
 
     sigs = [raw_signals(v, art) for v in va]
     art["scale"] = {k: sim_detect.robust_scale(np.concatenate([s[k][H:] for s, _ in sigs])) for k in sigs[0][0]}
