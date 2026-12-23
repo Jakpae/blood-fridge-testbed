@@ -178,6 +178,7 @@ class DetectorService:
         self._say(f"표본을 기다리는 동안 시각이 {behind}분 바뀌었다. 두절 감시를 지금부터 다시 센다")
         self._reset_watches()
         self.binner.next_min = now // MIN_MS
+        self._alarm_ts = 0      # 앞선 시각으로 낸 ts를 이어 쓰면 새 경보가 미래 시각(future)으로 거부된다
 
     def on_message(self, topic: str, payload: bytes):
         with self._lock:
@@ -199,7 +200,8 @@ class DetectorService:
                 self._resume_pending = False
                 self._resume_check(body["ts"])
             self.binner.add(node, body["ts"], body["v"])
-            self._waiting = False
+            if self.binner.pending:           # 이미 지난 분이라 버린 표본은 첫 표본으로 치지 않는다
+                self._waiting = False
             self.node_ts[node] = max(self.node_ts.get(node, 0), body["ts"])
             self._last_rx = self.node_rx[node] = self._mono()
             if self._first_rx is None:

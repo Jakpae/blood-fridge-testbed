@@ -246,6 +246,24 @@ def test_clock_fixed_while_waiting(art, feed, wrong):
     _tick(svc, now, 600)
     assert sorted((a["event"], a["module"], a["onset_ts"]) for a in _alarms(out[2:])) == [
         ("start", "env_lost", T0), ("start", "power_lost", T0)]
+    last, sent = {}, T0 + (POWER_LOST_MIN * 60 + 91) * 1000
+    for t, p in out[2:]:                       # 앞선 시계로 낸 ts를 이어 써서 future가 되지 않는다
+        code, body = verify(t, p, {IDS[3]: ks.get(IDS[3])}, last, now_ms=sent, clock="wall")
+        assert code == "ok"
+        last[body["id"]] = (body["boot"], body["seq"])
+
+
+def test_dropped_late_sample_is_not_the_first_sample(art, feed):
+    """켜기 전 시각의 늦은 표본은 버린다. 그 뒤 시계가 바뀌어도 빈 구간으로 메우지 않는다 (#211 리뷰)."""
+    ks, tele = feed
+    out, now = [], {"ms": T0 + 10 * MIN}
+    svc = _wall(ks, art, out, now)
+    svc.begin()
+    svc.on_message(*tele[0])
+    assert svc.verdicts == {"late": 1} and svc.binner.late == 1
+    now["ms"] += 600 * MIN
+    svc.tick()
+    assert out == [] and svc.binner.next_min == now["ms"] // MIN
 
 
 def test_power_lost_survives_restart(art, feed, tmp_path):
