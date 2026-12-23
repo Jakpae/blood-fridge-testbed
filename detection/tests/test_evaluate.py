@@ -342,6 +342,13 @@ def test_lost_start_does_not_shift_other_alarms(lost):
     assert alarm_bins(est, al.iloc[keep].reset_index(drop=True)) == [on[i] for i in keep]
 
 
+def test_lost_est_does_not_shift_other_alarms():
+    """꺼진 분의 est가 빠져 켜진 분이 하나로 보여도, 다음 경보가 앞 경보의 분을 가져가지 않는다 (#203)."""
+    est = pd.DataFrame({"bin_ts": [m * 60_000 for m in range(30) if m != 11], "alarm": [m in (10, 12) for m in range(30) if m != 11]})
+    al = pd.DataFrame({"ts": [11 * 60_000 + 2_000, 13 * 60_000 + 2_000], "event": "start", "module": "thermal"})
+    assert alarm_bins(est, al) == [10, 12]
+
+
 def test_detection_is_not_lost_with_an_earlier_start():
     """공격 직전 오경보의 start가 빠져도, 공격 첫 분의 탐지가 미탐과 오경보로 바뀌지 않는다 (#203)."""
     minutes = range(400)

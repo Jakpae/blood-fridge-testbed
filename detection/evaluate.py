@@ -67,9 +67,9 @@ def alarm_bins(est: pd.DataFrame, alarms: pd.DataFrame) -> list[int]:
     """경보마다 원인이 된 1분 구간(epoch 분). det/alarm에는 구간 시각이 없고, 표본을 기다린 경보의 ts는 발행 시각이라
     60초 넘게 기다리면 ts로 구한 분이 한 칸 밀린다 (#170). 공격 직전 분의 오경보가 탐지로 바뀔 수 있다.
 
-    start는 det/est의 alarm이 꺼졌다가 켜진 분과 짝지어 구한다. 마지막 경보부터 거꾸로, 발행 전에 끝난 분 가운데
-    가장 늦은 분을 준다. 앞에서부터 짝지으면 start 하나가 빠졌을 때 다음 경보가 빠진 경보의 분을 가져간다 (#203). 짝이 없으면 (채널 두절 경보, end, est가 빠진 경우)
-    ts가 구간 끝이라고 보고 1분을 뺀다."""
+    start는 det/est의 alarm이 꺼졌다가 켜진 분과 짝지어 구한다. 순서를 지키면서 가장 많이 짝짓고, 그중
+    기다린 시간의 합이 가장 짧은 쪽을 고른다. 그래야 start나 est 하나가 빠져도 옆 경보의 분을 가져가지 않는다 (#203).
+    짝이 없으면 (채널 두절 경보, end, est가 빠진 경우) ts가 구간 끝이라고 보고 1분을 뺀다."""
     bins = [int(m) for m in _minute(alarms["ts"]) - 1]
     if est.empty or "alarm" not in est or "event" not in alarms:
         return bins
@@ -79,11 +79,22 @@ def alarm_bins(est: pd.DataFrame, alarms: pd.DataFrame) -> list[int]:
     module = list(alarms["module"]) if "module" in alarms else [None] * len(alarms)
     rows = sorted((int(ts), i) for i, (ts, ev) in enumerate(zip(alarms["ts"], alarms["event"]))
                   if ev == "start" and module[i] not in CHANNEL_LOST)
-    for ts, i in reversed(rows):
-        while edges and (edges[-1] + 1) * MIN > ts:
-            edges.pop()             # 경보 이벤트가 빠진 구간 (탐지기 재시작 공백 등)
-        if edges and ts - (edges[-1] + 1) * MIN <= DET_WAIT_MS:
-            bins[i] = edges.pop()
+    # best[j]: 앞의 j개 구간까지 썼을 때의 (짝 수, -기다린 시간의 합, 짝 목록을 거꾸로 이은 것)
+    best = [(0, 0, None)] * (len(edges) + 1)
+    for ts, i in rows:
+        new = [best[0]]
+        for j, m in enumerate(edges):
+            pick = max(new[j], best[j + 1], key=lambda x: x[:2])
+            wait = ts - (m + 1) * MIN
+            if 0 <= wait <= DET_WAIT_MS:
+                n, w, pairs = best[j]
+                pick = max(pick, (n + 1, w - wait, (i, m, pairs)), key=lambda x: x[:2])
+            new.append(pick)
+        best = new
+    pairs = best[-1][2]
+    while pairs:
+        i, m, pairs = pairs
+        bins[i] = m
     return bins
 
 
