@@ -57,11 +57,11 @@
 | 지표군 | 세부 지표 | 정의 / 산식 | 단위 | 기준선 참고값 (`README.md`, PR #17) |
 | --- | --- | --- | --- | --- |
 | **1. 탐지율** | 공격 탐지율 (TPR) | $\frac{\text{공격 구간 내 } \ge 1\text{회 경보 발생 에피소드 수}}{\text{전체 공격 에피소드 수}} \times 100$ | % | 전체 350/350 (100%), 위장 150/150 (100%) |
-| **2. 오경보율** | 일당 오경보 횟수 (FAR/day) | $\frac{\text{정상 운전 구간에서 발생한 독립 경보 이벤트 수}}{\text{정상 운전 총 일수}}$ | 회/일 | 0.07회/일 (정상 약 627일) |
+| **2. 오경보율** | 일당 오경보 횟수 (FAR/day) *(계획과 달라진 점 참조)* | $\frac{\text{정상 운전 구간에서 발생한 독립 경보 이벤트 수}}{\text{정상 운전 총 일수}}$ | 회/일 | 0.07회/일 (정상 약 627일) |
 | | 에피소드당 오경보율 (FPR) | 공격 시작 이전 정상 구간에 경보가 울린 에피소드 비율 | % | 목표 < 1% |
-| **3. 탐지 지연** | 탐지 지연 (TTD) | $t_{\text{first\_alarm}} - t_{\text{attack\_onset}}$ (중앙값, IQR, 95백분위) | 분 | 위장 공격 중앙값 8~12분 (스트리밍 `defrost_replay` +9분, 1회 실행, #17) |
+| **3. 탐지 지연** | 탐지 지연 (TTD) *(계획과 달라진 점 참조)* | $t_{\text{first\_alarm}} - t_{\text{attack\_onset}}$ (중앙값, IQR, 95백분위) | 분 | 위장 공격 중앙값 8~12분 (스트리밍 `defrost_replay` +9분, 1회 실행, #17) |
 | | 6°C 도달 전 탐지율 | 실제 온도 $T_{\text{true}}$가 6.0°C를 넘기 전에 첫 경보가 울린 위장 공격 비율 | % | 138/150 (92.0%, 12회 초과) |
-| | 안전 여유 시간 (Margin) | $t_{T_{\text{true}} \ge 6^\circ\text{C}} - t_{\text{first\_alarm}}$ (양수면 6°C 도달 전 경보) | 분 | 양수 클수록 안전 |
+| | 안전 여유 시간 (Margin) *(계획과 달라진 점 참조)* | $t_{T_{\text{true}} \ge 6^\circ\text{C}} - t_{\text{first\_alarm}}$ (양수면 6°C 도달 전 경보) | 분 | 양수 클수록 안전 |
 | **4. 복원 오차** | 공격 구간 복원 MAE / RMSE | $\frac{1}{|A|}\sum_{t \in A} |T_{\text{est}}(t) - T_{\text{true}}(t)|$, $\sqrt{\frac{1}{|A|}\sum_{t \in A}(T_{\text{est}}(t) - T_{\text{true}}(t))^2}$ | °C | 위장 공격 MAE 0.9~1.5°C (보고값 6.5~13.2°C) |
 | | 결측 구간 복원 MAE | `missing` 또는 패킷 손실로 `T_rep`이 결측된 구간의 `T_est`(`gap_thermal`) MAE | °C | 스트리밍 `missing` 0.09°C (1회 실행, #17) |
 | | 조작 시작 추정 오차 | $|\hat{t}_{\text{onset}} - t_{\text{attack\_onset}}|$ (중앙값, IQR) | 분 | 1~4분 |
@@ -130,6 +130,14 @@
   - **EXP-C**: 4.1절은 지속 연결 `1,000 메시지 × 5회 반복`(5,000건/모드)으로 적었으나, 실제 코드(`network/experiments/expc.py`, [PR #171](https://github.com/Jakpae/blood-fridge-testbed/pull/171))와 측정(시드 3개)은 **시드마다 지속 연결 `1,000건 × 30회차`(30,000건/모드, 워밍업 50건 제외) + 재연결 50회/모드**로 실행했다(변경 이유는 [PR #171](https://github.com/Jakpae/blood-fridge-testbed/pull/171)에 따로 기록하지 않았다).
   - **EXP-B**: 4.1절(D4)은 핵심 공격 4종 × **30회**로 적었으나, [#137](https://github.com/Jakpae/blood-fridge-testbed/issues/137) 이후 B-09 재측정은 공격 7종(+ `none`) × **시드 60개**로 실행했다(시드 30개로는 손실로 놓친 회차가 0회여도 단측 95% 상한이 9.5%라 5%p 기준을 판정할 수 없기 때문). 실시간 B-00~B-07은 시드 30개로 실행했다.
 
+- **지표 정의 차이 (3장 계획 vs 실제 `detection/evaluate.py`, 2026-12-24 추가)**:
+
+| 지표 | 3장 계획 | 실제 구현 (`detection/evaluate.py`, `detection/README.md`) |
+| --- | --- | --- |
+| **탐지 지연** | 첫 경보 시각까지($t_{\text{first\_alarm}} - t_{\text{attack\_onset}}$) | `delay_min`은 경보의 원인이 된 1분 구간까지이고, 경보가 나간 시각까지는 `alert_delay_min`(`delay_min` + 구간 종료까지 1분 + 늦은 표본 대기 시간, #208)이다 |
+| **안전 여유** | 6 °C 이상(`>=`) 도달 시각에서 첫 경보 시각을 뺌 | 실제 코드는 6.0 °C 초과(`>`, `g[m] > SAFE_LIMIT`) 비교를 쓴다. 첫 경보는 나간 시각(`alert_delay_min`) 기준이다 |
+| **오경보율** | 정상 운전 구간 경보 수 ÷ 정상 운전 총 일수 | 공격 구간과 공격 종료 뒤 60분(`AFTERMATH_MIN`)을 빼고(`aftermath_alarms` 별도 집계), 추정값(`det/est`)이 있는 분만 분모(`normal_days`)로 쓴다(#208). 해당 분이 없으면 `None`이다 |
+
 ---
 
 ## 5. #8 네트워크 실험 시나리오 표
@@ -158,6 +166,7 @@
 > - **[D2 확정]** `env_only`(제어망만 손상)를 기본으로 하되, `B-07`로 `both`(`env`+`pwr` 동시 손상) 비교군을 **포함**한다.
 > - **[D3 확정]** 극한 지연 경계(`B-06`: **실시간 마감 대기 최대 90 s**(이전 15 s; 다 오면 바로 마감, v1.5), `tele` 30 s~3,600 s `late` 중 마감 전 도착분 실시간 사용 / `>3,600 s` `stale` 경계)와 **#27 `late` 저장 비교(규약 v1.2, [PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨; 실시간 사용은 v1.5 [#154](https://github.com/Jakpae/blood-fridge-testbed/issues/154))**를 **포함**한다.
 > - **[D6 확정]** MQTT QoS 1은 TCP 위에서 동작하므로 `tc netem loss 5~20%`가 패킷 영구 유실보다 **TCP 재전송 지연 및 연결 끊김**으로 주로 나타난다. 따라서 **① 실제 `tc netem` + MQTT QoS 1 종단 간 실험**과 **② 10초/1분 메시지 단위의 순수 결측 주입(`detection replay`, `B-09`)**을 **병행 보고**한다.
+> - **손상 주입 방향 한계 (`#170`, `network/impair/netem.py`, `network/README.md`)**: `tc qdisc ... root netem`으로 건 손상은 송신 쪽 인터페이스에서 브로커로 나가는 **한 방향**에만 적용되므로 브로커에서 돌아오는 확인 응답(TCP ACK, PUBACK)은 손상되지 않는다. 또한 MQTT는 TCP 위에서 동작해 사라진 패킷이 재전송되므로, 결과는 유실이 아니라 지연으로 나타난다.
 
 | 시나리오 ID | YAML 프로파일명(제안) | `tc netem` 조건 | 적용 채널 | 결합 공격 (`cps_attack`) | 주요 관측 지표 |
 | --- | --- | --- | --- | --- | --- |
