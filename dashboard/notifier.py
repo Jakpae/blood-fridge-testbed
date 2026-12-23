@@ -18,8 +18,10 @@ GATEWAY_INTEGRITY = (
     Path(__file__).resolve().parent.parent / "gateway" / "collector" / "integrity.py"
 )
 ALARM_FUTURE_MS = 5_000
+DEFAULT_MAX_ACCEPT_AGE_MS = 86_400_000
 MAX_QUEUE_ITEMS = 200
 DELAYED_PREFIX = "[지연 전송] "
+DELAYED_ENDED_NOTE = "이미 끝난 경보일 수 있으니 현재 상태를 확인하세요."
 
 
 def _invalid_constant(value):
@@ -111,14 +113,15 @@ def verify_alarm_envelope(
     last: dict[str, tuple[int, int]],
     *,
     now_ms: int | None = None,
-    max_age_ms: int = 300_000,
+    max_age_ms: int = DEFAULT_MAX_ACCEPT_AGE_MS,
     allow_unsigned: bool = False,
     prefix: str = "bft/v1",
 ) -> tuple[str, dict | None]:
     """docs/interfaces.md v1.1 순서대로 det/alarm 봉투를 검증한다 (기본 fail-closed).
 
     - 1~5단계(malformed, unknown_node, id_mismatch, auth_fail, replay)는 gateway verify()를 따른다.
-    - 6~7단계(신선도)는 알림 특성상 max_age_ms(기본 5분) 초과를 stale, +5초 초과를 future로 거부한다.
+    - 6~7단계(신선도)는 max_age_ms(기본 24시간) 초과를 stale, +5초 초과를 future로 거부한다.
+    - 5분(ALARM_MAX_AGE_MS) 초과 ~ max_age_ms 이하는 통과시키며 호출 측에서 [지연 전송]을 붙여 보낸다.
     - 키가 없을 때는 기본 unknown_node로 거부하며, allow_unsigned=True일 때만 시험용으로 허용한다.
     """
     if not topic.endswith("/det/alarm"):
@@ -200,16 +203,22 @@ def format_alarm_message(body: dict) -> tuple[str, str]:
 def _format_coalesced_summary(bucket: dict, window_s: float) -> tuple[str, str]:
     """같은 냉장고·같은 module의 반복 start 경보를 하나로 묶은 요약 알림을 생성한다."""
     count = bucket["count"]
-    window_label = f"{max(1, round(window_s / 60))}분" if window_s >= 60 else f"{window_s:g}초"
     first_str = datetime.fromtimestamp(bucket["first_ms"] / 1000.0, tz=timezone.utc).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
     )
     last_str = datetime.fromtimestamp(bucket["last_ms"] / 1000.0, tz=timezone.utc).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
     )
-    subject = f"[{window_label} 안에 {count}회 발생] {bucket['subject']}"
+    if bucket.get("has_delayed"):
+        label = f"연결이 끊긴 동안 {count}회 발생"
+        header = f"[지연 경보 묶음 요약: {label}]"
+    else:
+        window_label = f"{max(1, round(window_s / 60))}분" if window_s >= 60 else f"{window_s:g}초"
+        label = f"{window_label} 안에 {count}회 발생"
+        header = f"[반복 경보 묶음 요약: {label}]"
+    subject = f"[{label}] {bucket['subject']}"
     text = (
-        f"[반복 경보 묶음 요약: {window_label} 안에 {count}회 발생]\n"
+        f"{header}\n"
         f"- 최초 발생: {first_str}\n"
         f"- 최근 발생: {last_str}\n\n"
         f"{bucket['text']}"
@@ -456,7 +465,11 @@ def _format_delayed_message(subject: str, text: str, age_ms: int) -> tuple[str, 
     if text.startswith(DELAYED_PREFIX):
         delayed_text = text
     else:
-        delayed_text = f"{DELAYED_PREFIX}원본 시각 대비 약 {delay_min}분 지연 전송\n{text}"
+        delayed_text = (
+            f"{DELAYED_PREFIX}원본 시각 대비 약 {delay_min}분 지연 전송\n"
+            f"{DELAYED_ENDED_NOTE}\n"
+            f"{text}"
+        )
     return delayed_subject, delayed_text
 
 
@@ -493,7 +506,7 @@ class AlarmNotifier:
                 self._dropped[ch] = self._dropped.get(ch, 0) + cnt
             _save_dropped_counts(self._dropped_path, self._dropped)
             _save_retry_queue(self._queue_path, self._queue)
-        self._coalesce: dict[tuple[str, str], dict] = {}
+        self._coalesce: dict[tuple[str, str, bool], dict] = {}
         if self.cfg.allow_unsigned_alarms:
             print(
                 "[alarm][WARNING] NOTIFY_ALLOW_UNSIGNED=1 이 활성화되어 있습니다. "
@@ -596,6 +609,12 @@ class AlarmNotifier:
         created_ms를 창 끝 시각으로 두어 정상 창 종료 발송 시 [지연 전송]으로 오표기되지 않게 한다.
         """
         sum_subject, sum_text = _format_coalesced_summary(bucket, self.cfg.alarm_coalesce_s)
+        if bucket.get("has_delayed"):
+            sum_subject, sum_text = _format_delayed_message(
+                sum_subject,
+                sum_text,
+                int(bucket.get("max_delay_ms", 0)),
+            )
         due_ms = bucket["window_end_ms"]
         module = bucket.get("module", "unknown")
         added = False
@@ -639,16 +658,19 @@ class AlarmNotifier:
         channels = [ch for ch in ("telegram", "email") if self._channel_configured(ch)]
         subject = ""
         text = ""
+        alarm_age_ms = 0
+        is_delayed = False
         channel_keys: dict[str, tuple[str, int, int, str, str]] = {}
 
         with self._lock:
+            max_accept_age_ms = int(self.cfg.alarm_queue_max_age_s * 1000)
             code, body = verify_alarm_envelope(
                 topic,
                 payload,
                 verifiers,
                 self._last,
                 now_ms=now,
-                max_age_ms=self.cfg.alarm_max_age_ms,
+                max_age_ms=max_accept_age_ms,
                 allow_unsigned=self.cfg.allow_unsigned_alarms,
                 prefix=self.cfg.topic_prefix,
             )
@@ -662,22 +684,35 @@ class AlarmNotifier:
                 return "ignored_non_start"
 
             subject, text = format_alarm_message(body)
+            event_ts = int(body["ts"])
+            alarm_age_ms = now - event_ts
+            is_delayed = alarm_age_ms > self.cfg.alarm_max_age_ms
             if not channels:
                 self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
                 _save_alarm_state(self.cfg.alarm_state_path, self._last)
-                print(f"[alarm] 전송 채널 미설정 (로그 출력):\n{text}", flush=True)
+                log_text = (
+                    _format_delayed_message(subject, text, alarm_age_ms)[1]
+                    if is_delayed
+                    else text
+                )
+                print(f"[alarm] 전송 채널 미설정 (로그 출력):\n{log_text}", flush=True)
                 return "logged"
 
             coalesce_ms = int(max(0.0, self.cfg.alarm_coalesce_s) * 1000)
             if coalesce_ms > 0:
-                group_key = (str(body["id"]), str(body["v"].get("module", "unknown")))
+                # 지연 경보와 실시간 경보의 묶음 창을 분리해 옛 경보가 새 경보를 늦추거나 요약을 오염시키지 않게 한다.
+                group_key = (str(body["id"]), str(body["v"].get("module", "unknown")), is_delayed)
                 bucket = self._coalesce.get(group_key)
                 # < (미만) 판정으로 창 끝 정각에 온 start는 새 창으로 시작해 요약 중복 발송을 막는다.
                 if bucket is not None and now - bucket["window_start_ms"] < coalesce_ms:
                     bucket["count"] += 1
-                    bucket["last_ms"] = now
+                    bucket["first_ms"] = min(bucket["first_ms"], event_ts)
+                    bucket["last_ms"] = max(bucket["last_ms"], event_ts)
                     bucket["subject"] = subject
                     bucket["text"] = text
+                    if is_delayed:
+                        bucket["has_delayed"] = True
+                        bucket["max_delay_ms"] = max(bucket["max_delay_ms"], alarm_age_ms)
                     # _last 저장 전에 요약 항목을 디스크 대기열에 먼저 기록·갱신한다.
                     self._upsert_summary_unlocked(bucket=bucket, channels=channels)
                     _save_retry_queue(self._queue_path, self._queue)
@@ -687,8 +722,8 @@ class AlarmNotifier:
                 self._coalesce[group_key] = {
                     "window_start_ms": now,
                     "window_end_ms": now + coalesce_ms,
-                    "first_ms": now,
-                    "last_ms": now,
+                    "first_ms": event_ts,
+                    "last_ms": event_ts,
                     "count": 1,
                     "id": str(body["id"]),
                     "boot": int(body["boot"]),
@@ -696,6 +731,8 @@ class AlarmNotifier:
                     "module": str(body["v"].get("module", "unknown")),
                     "subject": subject,
                     "text": text,
+                    "has_delayed": is_delayed,
+                    "max_delay_ms": alarm_age_ms if is_delayed else 0,
                 }
 
             # (a) Write-ahead: 전송 전에 새 항목 키를 먼저 _in_flight에 등록하고 대기열에 기록(next_retry_ms = now)한다.
@@ -720,12 +757,17 @@ class AlarmNotifier:
             self._last[body["id"]] = (int(body["boot"]), int(body["seq"]))
             _save_alarm_state(self.cfg.alarm_state_path, self._last)
 
+        send_subject, send_text = (
+            _format_delayed_message(subject, text, alarm_age_ms)
+            if is_delayed
+            else (subject, text)
+        )
         # 잠금 밖에서 채널별 전송 수행 (예외가 나도 finally에서 _in_flight를 해제한다)
         succeeded = 0
         outcomes: dict[tuple[str, int, int, str, str], bool] = {}
         try:
             for ch in channels:
-                ok = self._send_channel(ch, subject, text)
+                ok = self._send_channel(ch, send_subject, send_text)
                 outcomes[channel_keys[ch]] = ok
                 if ok:
                     succeeded += 1
@@ -752,7 +794,7 @@ class AlarmNotifier:
 
         if succeeded == 0:
             return "send_failed"
-        print(f"[alarm] 알림 전송 완료: {subject}", flush=True)
+        print(f"[alarm] 알림 전송 완료: {send_subject}", flush=True)
         return "sent"
 
     def process_retry_queue(self, *, now_ms: int | None = None) -> dict[str, int]:
