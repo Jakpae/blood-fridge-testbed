@@ -32,6 +32,7 @@ services:
       - "${BIND_IP:-127.0.0.1}:8883:8883"
     volumes:
       - ./certs/generated:/certs/generated:ro
+      - broker-data:/mosquitto/data
   influx:
     image: influxdb:2.7.11
     environment:
@@ -89,5 +90,6 @@ services:
     ports:
       - "${BIND_IP:-127.0.0.1}:${NTP_PORT:-123}:123/udp"
 volumes:
+  broker-data:
   collector-state:
   influx-data:
