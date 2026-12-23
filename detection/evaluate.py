@@ -148,7 +148,7 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
         # 6°C 여유: 실제 온도가 SAFE_LIMIT를 처음 넘은 분 - 첫 경보가 나간 시각 (음수면 넘은 뒤에 경보)
         over = [m for m in range(s["start_min"], s["end_min"]) if m in g.index and g[m] > SAFE_LIMIT]
         cross = over[0] if over else None
-        margin = (cross - (s["start_min"] + alert)) if (cross is not None and alert is not None) else None
+        margin = (cross - s["start_min"] - alert) if (cross is not None and alert is not None) else None
         rows.append({
             "attack": s["kind"], "start_min": s["start_min"], "length_min": s["end_min"] - s["start_min"],
             "detected": delay is not None, "delay_min": delay, "alert_delay_min": alert,
@@ -183,10 +183,12 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
         aftermath = int((outside & starts["minute"].isin(after)).sum())
         false_starts = int((outside & ~starts["minute"].isin(after)).sum())
     evaluated = set(range(first_min, last_min + 1)) if len(e) else set()
-    normal_days = len(evaluated - attack_mins - after) / 1440
+    normal = evaluated - attack_mins - after
+    normal_days = len(normal) / 1440
+    in_normal = 0 if starts.empty else int(starts["minute"].isin(normal).sum())    # 추정 범위 밖의 경보는 비율에 넣지 않는다
 
     control = None
-    if control_window is not None:
+    if control_window is not None and evaluated:        # 추정값이 없으면 경보가 없었다고 할 수 없다
         lo, hi = (int(x) for x in _minute(control_window))
         control = 0 if starts.empty else int(((starts["minute"] >= lo) & (starts["minute"] < hi)).sum())
 
@@ -207,7 +209,7 @@ def evaluate(gt: pd.DataFrame, est: pd.DataFrame, alarms: pd.DataFrame, control_
             "alarm_before_6c": sum(r["margin_6c_min"] is not None and r["margin_6c_min"] > 0 for r in rows),
             "false_alarms": false_starts,
             "aftermath_alarms": aftermath,
-            "false_alarms_per_day": false_starts / normal_days if normal_days else None,
+            "false_alarms_per_day": in_normal / normal_days if normal_days else None,
             "minutes_evaluated": len(evaluated),
             "missing_MAE": float(np.mean(miss)) if miss else None,
             "power_lost_alarms": lost["power_lost"],

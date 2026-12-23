@@ -165,6 +165,8 @@ def test_false_alarm_rate_excludes_aftermath():
     al = pd.DataFrame({"ts": [41 * M, 111 * M], "event": "start"})
     s = evaluate(gt, est, al)["summary"]
     assert s["aftermath_alarms"] == 1 and s["false_alarms"] == 1 and s["false_alarms_per_day"] == pytest.approx(24)
+    part = evaluate(gt, est.iloc[91:], pd.DataFrame({"ts": [6 * M, 111 * M], "event": "start"}))["summary"]
+    assert part["false_alarms"] == 2 and part["false_alarms_per_day"] == pytest.approx(48)   # 추정 범위(91~120분) 안의 1건 / 30분
     assert evaluate(gt.iloc[30:80], est.iloc[30:80], al.iloc[:1])["summary"]["false_alarms_per_day"] is None
 
 
@@ -182,6 +184,9 @@ def test_recording_without_estimates(attack):
     s = r["summary"]
     assert s["power_lost_alarms"] == 1 and s["minutes_evaluated"] == 0 and s["false_alarms_per_day"] is None
     assert s["attacks"] == (attack is not None) and s["detected"] == 0
+    if attack is None:
+        s = evaluate(*from_messages(msgs), control_window=(T0, T0 + 8 * 60_000))["summary"]
+        assert s["control_alarms"] is None and s["control_detected"] is None
     assert all(ep["MAE_restored_all"] is None and ep["alarm_before"] is None for ep in r["episodes"])
 
 

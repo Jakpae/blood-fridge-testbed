@@ -344,7 +344,7 @@ python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with
 | `reported_min` / `restored_min` | 위 두 값의 평균에 실제로 쓴 분 수 (값이 빈 분은 뺀다) |
 | `delay_obs_min` | 탐지했으면 탐지 지연, 미탐이면 공격 길이. `detected`와 함께 중도절단 자료로 쓴다 |
 | `alarm_before` | 공격 직전 분에 이미 경보가 켜져 있었는지. 새 경보가 없어 미탐으로 센 회차를 구별한다 |
-| `control_alarms`, `control_detected` | 공격이 없는 기록에서, `evaluate(..., control_window=(시작 ms, 끝 ms))`로 준 구간 안에 시작된 경보 수와 유무 |
+| `control_alarms`, `control_detected` | 공격이 없는 기록에서, `evaluate(..., control_window=(시작 ms, 끝 ms))`로 준 구간 안에 시작된 경보 수와 유무. `det/est`가 하나도 없으면 `None`이다 |
 | `false_alarms`, `false_alarms_per_day` | 공격 구간과 종료 뒤 60분 밖에서 시작된 경보. 하루당 횟수의 분모도 같은 구간이고, 그런 분이 없으면 `None`이다 (#208) |
 | `power_lost_alarms`, `env_lost_alarms` | 채널 두절 경보 수. 위변조 탐지·오경보와 따로 센다 |
 | `aftermath_alarms` | 공격이 끝난 뒤 60분 안에 시작된 경보 (오경보와 따로 센다) |
