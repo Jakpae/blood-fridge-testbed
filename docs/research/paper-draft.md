@@ -2,8 +2,8 @@
 
 - **국문 가제**: 대역 외 전력 계측과 경량 인증 MQTT 기반 혈액 냉장고 센서 위변조 실시간 탐지·복원 테스트베드 설계 및 네트워크 성능 평가
 - **영문 가제**: *Out-of-Band Power-Assisted Real-Time Detection and Temperature Reconstruction of Stealthy Sensor Tampering in Blood Cold-Chain Refrigerators: Testbed Design and Network Evaluation*
-- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진), 5장(실험 결과), 6장(논의 및 한계) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.5), [`threat-model.md`](threat-model.md), `detection/`(PR #183, `d9a3471`) 및 `simulation/` 기준선 참조 *(초록과 7장 결론은 ESP32 실측 이후 작성)*
-- **집필 원칙**: 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 표기하며(4장의 #183 변경부는 PR #183 `d9a3471` 기준), 5장의 모든 수치는 [이슈 #177](https://github.com/Jakpae/blood-fridge-testbed/issues/177) 및 [이슈 #184](https://github.com/Jakpae/blood-fridge-testbed/issues/184) 지정 출처([#173 원인 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994), [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), [#8 새 엔진 재평가 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880), [#173 `switch` 분석 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7959194897))에서만 가져와 출처 링크를 병기한다. **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진, 5.6절의 "고친 뒤" 60일 값은 `#174`(`main` `94cdfce`) 실시간 엔진, 5.7절은 PR #183(`d9a3471`; B-09·실시간 재채점은 커밋 `78a271f`) 엔진 결과**로 분리하며, 같은 시드·같은 조건에서 엔진만 다름이 확실한 표(표 11·12, 표 13, 표 14) 말고는 서로 다른 엔진의 결과를 한 표에 섞지 않는다(5.6절의 1,000일 값은 배치 계산 결과로 별도 구분하고, 표 14·실시간 재채점의 "이전"은 `#174` 수정 전 엔진이므로 표 13의 "이전"=`#174` 엔진과 구분한다). 6장(논의 및 한계)은 새 실험 수치를 만들지 않고 5장 및 `detection/README.md`(PR #183, `d9a3471`), `docs/interfaces.md`(v1.5), [`threat-model.md`](threat-model.md)의 근거만 인용한다.
+- **작성 범위**: 1장(서론), 2장(관련 연구), 3장(시스템 아키텍처 및 위협 모델), 4장(전력 기반 실시간 위변조 탐지 및 온도 복원 엔진), 5장(실험 결과), 6장(논의 및 한계) 본문 초안 — [`paper-outline.md`](paper-outline.md) 목차, [`experiment-design.md`](experiment-design.md) 연구 질문(1차 논문 RQ1~RQ3; RQ4는 D1 안 B 결정에 따라 후속 확장), [`literature.md`](literature.md) 검증 문헌, [`docs/interfaces.md`](../interfaces.md)(v1.6), [`threat-model.md`](threat-model.md), `detection/`(PR #183, `d9a3471`) 및 `simulation/` 기준선 참조 *(초록과 7장 결론은 ESP32 실측 이후 작성)*
+- **집필 원칙**: 3~4장의 수식·임계값·규약 파라미터에는 근거 파일 경로와 행 번호를 표기하며(4장의 #183 변경부는 PR #183 `d9a3471` 기준), 5장의 모든 수치는 [이슈 #177](https://github.com/Jakpae/blood-fridge-testbed/issues/177) 및 [이슈 #184](https://github.com/Jakpae/blood-fridge-testbed/issues/184) 지정 출처([#173 원인 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7950715994), [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183), [#8 새 엔진 재평가 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8#issuecomment-7959119880), [#173 `switch` 분석 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/173#issuecomment-7959194897))에서만 가져와 출처 링크를 병기한다. **5.3~5.5절은 [#174](https://github.com/Jakpae/blood-fridge-testbed/pull/174) 수정 전 엔진, 5.6절의 "고친 뒤" 60일 값은 `#174`(`main` `94cdfce`) 실시간 엔진, 5.7절은 PR #183(`d9a3471`; B-09·실시간 재채점은 커밋 `78a271f`) 엔진 결과**로 분리하며, 같은 시드·같은 조건에서 엔진만 다름이 확실한 표(표 11·12, 표 13, 표 14) 말고는 서로 다른 엔진의 결과를 한 표에 섞지 않는다(5.6절의 1,000일 값은 배치 계산 결과로 별도 구분하고, 표 14·실시간 재채점의 "이전"은 `#174` 수정 전 엔진이므로 표 13의 "이전"=`#174` 엔진과 구분한다). 6장(논의 및 한계)은 새 실험 수치를 만들지 않고 5장 및 `detection/README.md`(PR #183, `d9a3471`), `docs/interfaces.md`(v1.6), [`threat-model.md`](threat-model.md)의 근거만 인용한다.
 
 ---
 
@@ -112,7 +112,7 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 
 ## 3. 시스템 아키텍처 및 위협 모델 (System Architecture & Threat Model)
 
-본 장에서는 암호학적 전송 보호(제1 방어선)와 대역 외 전력 계측 기반 물리 교차 검증(제2 방어선)의 책임 경계를 명확히 분리한 테스트베드 구조, 통신 무결성 규약(`v1.5`, [`docs/interfaces.md`](../interfaces.md)), 그리고 2계층 공격자 모델 및 핵심 신뢰 가정([`threat-model.md`](threat-model.md))을 정의한다. OT 보안의 일반 분류 체계는 NIST SP 800-82 Rev. 3 [[30](https://doi.org/10.6028/NIST.SP.800-82r3)]을 참고하였다.
+본 장에서는 암호학적 전송 보호(제1 방어선)와 대역 외 전력 계측 기반 물리 교차 검증(제2 방어선)의 책임 경계를 명확히 분리한 테스트베드 구조, 통신 무결성 규약(`v1.6`, [`docs/interfaces.md`](../interfaces.md)), 그리고 2계층 공격자 모델 및 핵심 신뢰 가정([`threat-model.md`](threat-model.md))을 정의한다. OT 보안의 일반 분류 체계는 NIST SP 800-82 Rev. 3 [[30](https://doi.org/10.6028/NIST.SP.800-82r3)]을 참고하였다.
 
 ### 3.1 테스트베드 전체 구조 및 신뢰 경계
 
@@ -133,9 +133,9 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 4. **실시간 탐지 엔진(`det`) 및 평가 정답(`gt`)**: `det`은 게이트웨이 내부에서 별도 프로세스로 실행되며 `pwr/tele`와 `env/tele`만 구독하고 `det/est`(1분 추정값)와 `det/alarm`(경보 이벤트)을 서명 발행한다. `gt/tele`는 에뮬레이터만 발행하는 실제 온도·문 열림·공격 라벨 정답 데이터이며, 브로커 ACL로 `det`의 `gt/#` 구독을 차단하고 평가 계정(`eval`)만 읽도록 격리한다(`gateway/broker/policy.py`).
 5. **대시보드 및 경보(`dashboard/`)**: 별도 Compose 스택으로 실행되며, 구독 전용 `dashboard` 계정(`pwr`/`env`/`det`의 `status`와 `det/alarm`만 수신 허용, `gt/status` 제외; `gateway/broker/policy.py`)으로 경보 브리지·Prometheus·Grafana를 구동한다.
 
-### 3.2 통신 규약 및 무결성 설계 (규약 `v1.5`)
+### 3.2 통신 규약 및 무결성 설계 (규약 `v1.6`)
 
-모든 구성요소는 공개 인터페이스 규약 `v1.5`([`docs/interfaces.md`](../interfaces.md))를 단일 기준으로 삼는다. 노드 전체 식별자는 `{site}/{fridge}/{node}`(기본 `lab01/fr01/{node}`) 형식이며, MQTT 토픽은 `bft/v1` 접두사를 사용한다. 측정값(`tele`)과 경보(`det/alarm`)는 QoS 1·비유지(`retain=false`), 온라인 상태(`status`)는 QoS 1·유지(`retain=true`) 및 유언 메시지(LWT, `{"online":false}`)로 발행한다.
+모든 구성요소는 공개 인터페이스 규약 `v1.6`([`docs/interfaces.md`](../interfaces.md))를 단일 기준으로 삼는다. 노드 전체 식별자는 `{site}/{fridge}/{node}`(기본 `lab01/fr01/{node}`) 형식이며, MQTT 토픽은 `bft/v1` 접두사를 사용한다. 측정값(`tele`)과 경보(`det/alarm`)는 QoS 1·비유지(`retain=false`), 온라인 상태(`status`)는 QoS 1·유지(`retain=true`) 및 유언 메시지(LWT, `{"online":false}`)로 발행한다.
 
 **서명 봉투 구조.** `tele`, `det/est`, `det/alarm`의 페이로드는 `simulation/integrity.py`에서 계승해 밀리초 시각(`ts`)과 부팅 카운터(`boot`)를 추가한 UTF-8 JSON 이중 봉투 `{"body":"...","tag":"..."}`를 사용한다([`docs/interfaces.md`](../interfaces.md) 3장). `body`는 공백 없는 압축 JSON **문자열**로 담고, `tag`는 노드별 32바이트 사전 공유 키로 계산한 $\text{HMAC-SHA256}(K_{\text{id}}, \text{UTF-8}(\text{body}))$의 소문자 16진수 64자 문자열이다. 수신 측은 `body`를 재직렬화하지 않고 수신된 UTF-8 바이트 그대로 검증하므로, C(ESP32)와 Python(게이트웨이·탐지기) 간 부동소수점 표기 차이로 인한 검증 실패를 원천 차단한다.
 
@@ -173,7 +173,7 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 
 표 2는 구성요소별 공격 표면과 두 방어 계층 및 `verdict` 코드의 매핑을 정리한 것이다([`threat-model.md`](threat-model.md), `network/attacks/campaign.py` 기준).
 
-**Table 2. 공격 표면별 위협, 방어 계층 및 규약 `v1.5` 판정 매핑**
+**Table 2. 공격 표면별 위협, 방어 계층 및 규약 `v1.6` 판정 매핑**
 
 | 공격 표면 / 유형 | 세부 시나리오 | 제1 방어선 (전송·프로토콜) | 제2 방어선 (물리·채널 감시) | 기대 `verdict` / 상태 | 범위 |
 | --- | --- | --- | --- | --- | :---: |
@@ -193,7 +193,7 @@ EFS 보도 사례 [[19](https://www.bleepingcomputer.com/news/security/cyberatta
 
 ## 4. 전력 기반 실시간 위변조 탐지 및 온도 복원 엔진 (Detection & Reconstruction Engine)
 
-본 장에서는 배치 기준선(`simulation/models.py`, `simulation/detect.py`, `simulation/step2_train.py`)을 미래 데이터 없이 1분 단위로 동작하도록 이식하고 규약 `v1.5` 결측·지연·채널 두절 대응과 오경보 원인 수정([PR #174](https://github.com/Jakpae/blood-fridge-testbed/pull/174), [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183) `d9a3471`)을 통합한 실시간 스트리밍 엔진(`detection/`)의 설계를 기술한다. 모든 수식과 상수에는 근거 파일 및 행 번호를 병기한다(`PlantThermal`·`PlantVirtual`·검벨 임계값·압력/전력 결측 범위 판단은 PR #183 `d9a3471` 기준; 기준선 `simulation/`은 수정하지 않는다).
+본 장에서는 배치 기준선(`simulation/models.py`, `simulation/detect.py`, `simulation/step2_train.py`)을 미래 데이터 없이 1분 단위로 동작하도록 이식하고 규약 `v1.6` 결측·지연·채널 두절 대응과 오경보 원인 수정([PR #174](https://github.com/Jakpae/blood-fridge-testbed/pull/174), [PR #183](https://github.com/Jakpae/blood-fridge-testbed/pull/183) `d9a3471`)을 통합한 실시간 스트리밍 엔진(`detection/`)의 설계를 기술한다. 모든 수식과 상수에는 근거 파일 및 행 번호를 병기한다(`PlantThermal`·`PlantVirtual`·검벨 임계값·압력/전력 결측 범위 판단은 PR #183 `d9a3471` 기준; 기준선 `simulation/`은 수정하지 않는다).
 
 ```mermaid
 flowchart TD
@@ -215,7 +215,7 @@ flowchart TD
     EST --> PUB
 ```
 
-*Fig. 2. 규약 `v1.5` 및 탐지 엔진 개선(PR #183 `d9a3471`) 기반 실시간 스트리밍 탐지·복원 파이프라인(`detection/binning.py`, `detection/plant_models.py`, `detection/calibrate.py`, `detection/engine.py`, `detection/service.py`).*
+*Fig. 2. 규약 `v1.6` 및 탐지 엔진 개선(PR #183 `d9a3471`) 기반 실시간 스트리밍 탐지·복원 파이프라인(`detection/binning.py`, `detection/plant_models.py`, `detection/calibrate.py`, `detection/engine.py`, `detection/service.py`).*
 
 ### 4.1 10초→UTC 1분 구간 집계, 마감 정책 및 압력 변환
 
@@ -287,7 +287,7 @@ $$\text{thr}_k = \max\!\left(\text{THR\_MARGIN} \cdot \max_j M_{k,j},\;\; \text{
   - `virtual`, `virtual_pt`: 최근 30분에 전력 결측이 있거나 최근 6분에 압력 결측이 있으면(`detection/engine.py:257`) 가능한 운전 상태와 가능한 압력 경로의 모든 조합으로 추정 범위를 구한다(`detection/engine.py:322-331`). 범위 안이면 판단을 미루고(`NaN`, 누적 점수 유지) 짧게 막아 점수를 깎는 공격을 억제한다. 다만 **전력이 5분(`HIDDEN_CYCLE_MIN`) 이상 연속으로 끊겼을 때만** 보고 온도를 범위 안으로 잘라(`np.clip`) 어긋남을 0으로 두고 누적 점수를 줄인다(긴 두절 중 경계 부근 오차가 쌓여 나는 오경보 방지; 5분 끊기면 `power_lost`가 따로 울린다).
   - `switch`, `switch_P`: 판단 대상 분 `s`(대개 현재 분 `t`, 늦게 밝혀진 기동은 기동 분 `i`)부터 현재까지 전력 결측이 맞닿아 있으면(`miss[s - 1:t + 1].any()`, `detection/engine.py:267-268`) 판정에서 제외한다.
 
-**채널 두절 감시 (`ChannelWatch`, `detection/engine.py:473-548`).** `power_lost`(전력 `W` 감시)와 `env_lost`(표시 온도 `T` 감시)는 위변조 경보와 독립적으로 동작한다. 연속 **`5`분**(`POWER_LOST_MIN = ENV_LOST_MIN = 5`) 이상 값이 없거나, 간헐 방해를 포착하기 위해 최근 **`30`분(`POWER_LOST_WINDOW`) 중 `15`분(`POWER_LOST_IN_WINDOW`) 이상** 값이 없으면 `start`를 발행하고(`onset_ts` = 최초 결측 분, `sensors = "?"`), 값이 들어온 분에 최근 30분 결측이 15분 미만으로 내려가거나 연속 5분 회복되면 `end`를 발행한다. 탐지기 프로세스가 꺼져 있던 재시작 공백(`outage=True`)은 두절로 세거나 해제하지 않는다.
+**채널 두절 감시 (`ChannelWatch`, `detection/engine.py:471, 474-548`).** `power_lost`(전력 `W` 감시)와 `env_lost`(표시 온도 `T` 감시)는 위변조 경보와 독립적으로 동작한다. 연속 **`5`분**(`POWER_LOST_MIN = ENV_LOST_MIN = 5`) 이상 값이 없거나, 간헐 방해를 포착하기 위해 최근 **`30`분(`POWER_LOST_WINDOW`) 중 `15`분(`POWER_LOST_IN_WINDOW`) 이상** 값이 없으면 `start`를 발행한다(`onset_ts` = 최초 결측 분, `sensors = "?"`). 끝 조건(규약 `v1.6`)은 **기준(기본 `5`분) 연속으로 값이 들어왔고 최근 `30`분 중 없는 분이 `5`분 이하(`LOST_END_IN_WINDOW = 5`)일 때**이며, `end`를 보낸 뒤에도 최근 `30`분 기록(`recent`)은 지우지 않는다. 그래서 기본값 기준 한 번 `6`분 이상 끊겼으면 복구 `25`분째에, `5`분 끊겼으면 `5`분째에 `end`가 나간다. 탐지기 프로세스가 꺼져 있던 재시작 공백(`outage=True`)은 두절로 세거나 해제하지 않는다.
 
 **조작 시작 추정, 원인 판별 및 복원 온도 `T_est` (`simulation/detect.py:118-151`, `detection/engine.py:395-464`).** 점별 모듈(`z_T`, `z_P`, `maha`, `virtual_pt`)의 `onset_ts`는 경보 발생 분이며, CUSUM 모듈은 점수가 직전에 0이었던 마지막 분까지 역추적한다. 원인 판별 `attribute()`는 구간 내 절대 표준화 잔차 평균을 임계값 **`attr_limit = 2.0`**(`detection/calibrate.py:84`)과 비교해 ① 보고 온도 `T`, ② 가상 온도 `Tv`, ③ 전력 기반 열모델의 3중 정합성으로 조작 범위를 결정한다:
 
@@ -309,7 +309,7 @@ $$\text{thr}_k = \max\!\left(\text{THR\_MARGIN} \cdot \max_j M_{k,j},\;\; \text{
 | **모델·임계값 규칙** | 단일 분 상태 `ThermalModel`, `Ta` 없는 트리 `VirtualTemp`, 최댓값 $\times 1.1$ | 앞뒤 2분 상태 `PlantThermal`, `Ta`+선형 기저 `PlantVirtual`(`CONTEXT=5`), `max(최댓값×1.1, 검벨 1년 수준, THR_FLOOR)` (`MODEL_VERSION=2`; 이전 형식 아티팩트는 호환 유지, `#183`) | `detection/plant_models.py:27-171`, `detection/calibrate.py:26-58` |
 | **구간 집계·지연 처리** | 이상적 1분 표본 전제 | 10초→UTC 1분 평균, 양 노드 완료 시 즉시 / 미완료 시 최대 `90 s` 대기, 마감 전 `late` 수용 | `detection/binning.py:20, 77-94` |
 | **전력·압력 결측 처리** | 결측 없음 전제 | `W` 결측 시 직전 값 유지(복원), `thermal`은 `[t-H, t+two_minutes)` 범위 검사(`HIDDEN_CYCLE_MIN=5분`), `P` 결측(상태 동일·1~4분) 및 `W` 결측은 `virtual`/`virtual_pt` 범위 판단(5분 이상 연속 `W` 두절 시에만 점수 감쇠), `switch`는 인접 전환 생략, 경보 중 `Tv` 결측 시 `thermal` 복원 전환 | `detection/plant_models.py:113-134`, `detection/engine.py:257-274, 316-331, 354-367, 445-451` |
-| **채널 두절 경보** | 없음 | `power_lost`·`env_lost` 별도 발행(연속 5분 또는 30분 중 15분 이상), 재시작 공백 제외 | `detection/engine.py:473-548` |
+| **채널 두절 경보** | 없음 | `power_lost`·`env_lost` 별도 발행(시작: 연속 5분 또는 30분 중 15분 이상; 끝 v1.6: 5분 연속 수신·최근 30분 결측 5분 이하, `recent` 유지), 재시작 공백 제외 | `detection/engine.py:471, 474-548` |
 | **원인 판별 구간** | `[경보 시점, 에피소드 끝]` 1회 판정 | 시작 시 `[추정 시작, 지금]`, 유지 중 매분 `[경보 시점, 지금]` 재판정(`end` 이벤트가 최종) | `detection/engine.py:13-14, 416-443` |
 | **버퍼·예열·재시작 복원** | 전체 구간 메모리 보관, 예열(`[WINDOW_H:]`) 후평가 | 링 버퍼(`buffer_min=1440`, 하한 `640`), 예열 `30`분; `STATE_VERSION=2` 상태 파일(`artifact_id` 지문 검증, 최대 공백 `30`분·역행 `2`분 이내 이어 쓰기; 아티팩트 재보정 시 예열 30분부터 시작) | `detection/engine.py:48-55, 134-212`, `detection/service.py:22-24, 274-292` |
 | **발행 `ts` 규칙** | 해당 없음 | 구간 끝 시각(`bin_ts + 60 s`); 대기 지연 `>15 s`(`BACKDATE_MAX_MS`) 시 발행 시각 사용, 동시 발행 `+1 ms` | `detection/service.py:23, 330, 336-347` |
@@ -548,7 +548,7 @@ TCP/QoS 1 재전송 없이 표본이 끝내 사라지는 오프라인 순수 드
 
 ## 6. 논의 및 한계 (Discussion & Limitations)
 
-5.8절이 각 실험의 절차적·통계적 한계를 정리했다면, 본 장에서는 그 결과와 위협 모델([`threat-model.md`](threat-model.md)), 인터페이스 규약([`docs/interfaces.md`](../interfaces.md) v1.5), 그리고 탐지 엔진 동작(`detection/README.md`, PR `#183` `d9a3471`)이 실제 병원 혈액 냉장고 운영 환경에 주는 의미와 확장 방향을 논의한다.
+5.8절이 각 실험의 절차적·통계적 한계를 정리했다면, 본 장에서는 그 결과와 위협 모델([`threat-model.md`](threat-model.md)), 인터페이스 규약([`docs/interfaces.md`](../interfaces.md) v1.6), 그리고 탐지 엔진 동작(`detection/README.md`, PR `#183` `d9a3471`)이 실제 병원 혈액 냉장고 운영 환경에 주는 의미와 확장 방향을 논의한다.
 
 ### 6.1 계측 채널 분리의 실제 적용
 
@@ -558,7 +558,7 @@ TCP/QoS 1 재전송 없이 표본이 끝내 사라지는 오프라인 순수 드
 
 따라서 실제 운영 환경에서는 MVP의 논리적 분리에서 **물리적·이종 매체 망분리**로 이행해야 한다([`docs/interfaces.md`](../interfaces.md) 1장, [`threat-model.md`](threat-model.md) 2장). 구체적으로는 `pwr` 노드의 통신 경로를 제어망(`env`·원격 제어기)과 물리적으로 분리된 전용 유선 이더넷, 격리된 AP, 또는 별도 저전력 무선 링크(예: LPWAN)로 구성하고, AC 전원선 계측부·`Ta` 센서 배선도 제어망 케이블과 떨어뜨려야 한다. 별도 VLAN은 스위치를 함께 쓰므로 물리적 분리가 아니며 스위치가 장악되면 함께 무너지는 더 약한 대안이다. 여기에 분전반·CT 클램프·노드 외함의 시건 및 봉인으로 물리 우회와 더미 부하 연결을 어렵게 하고, 노드별 펌웨어·키 관리와 로컬 시간 동기화의 신뢰 경로(예: NTS 등 인증 NTP 확장, [`threat-model.md`](threat-model.md) 5.1절)를 보강해야 A1과 A2의 현실적 강도를 높일 수 있다. 다만 이러한 물리적 분리는 기존 시설의 배선·운영 비용을 수반하며, 본 테스트베드에서는 실물 물리 망분리의 구축 비용과 운영 부담을 재지 않았다.
 
-물리적 분리를 갖추더라도 정전·단선·노드 고장·재시작에 따른 일시적 공백은 피할 수 없으므로, **무결성을 확인할 수 없는 상태를 정상 상태로 오인하지 않는 관제 절차**가 뒤따라야 한다. 규약 `v1.5`의 `power_lost`·`env_lost` 경보는 감시 근거가 약해지거나 사라진 구간을 위변조 경보와 구분해 노출한다([`docs/interfaces.md`](../interfaces.md) 4장). 또한 `det` 프로세스가 꺼져 있던 재시작 공백 동안 종료된 경보의 `end` 이벤트는 발행되지 않고 재시작 직후 `det/est`의 `alarm=false`로만 확인되며(`detection/README.md`), 공격이 끝난 뒤에도 `switch`처럼 다음 상태 전환 시점까지 점수가 남아 경보가 자동 해제되지 않을 수 있다(4.5절, `detection/README.md`). 따라서 운영 현장에서는 2026년 EFS 보도 사례([[19](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)])처럼 경보 수신 즉시 보관품 확인·긴급 이송과 설비 점검으로 이어지는 인적 대응 절차, 그리고 확인 후 경보를 수동 초기화하는 절차를 함께 설계해야 한다.
+물리적 분리를 갖추더라도 정전·단선·노드 고장·재시작에 따른 일시적 공백은 피할 수 없으므로, **무결성을 확인할 수 없는 상태를 정상 상태로 오인하지 않는 관제 절차**가 뒤따라야 한다. 규약 `v1.6`의 `power_lost`·`env_lost` 경보는 감시 근거가 약해지거나 사라진 구간을 위변조 경보와 구분해 노출한다([`docs/interfaces.md`](../interfaces.md) 4장). 또한 `det` 프로세스가 꺼져 있던 재시작 공백 동안 종료된 경보의 `end` 이벤트는 발행되지 않고 재시작 직후 `det/est`의 `alarm=false`로만 확인되며(`detection/README.md`), 공격이 끝난 뒤에도 `switch`처럼 다음 상태 전환 시점까지 점수가 남아 경보가 자동 해제되지 않을 수 있다(4.5절, `detection/README.md`). 따라서 운영 현장에서는 2026년 EFS 보도 사례([[19](https://www.bleepingcomputer.com/news/security/cyberattack-disrupts-blood-storage-refrigeration-systems-in-france/)])처럼 경보 수신 즉시 보관품 확인·긴급 이송과 설비 점검으로 이어지는 인적 대응 절차, 그리고 확인 후 경보를 수동 초기화하는 절차를 함께 설계해야 한다.
 
 ### 6.2 보안과 실시간성의 주고받기
 
@@ -566,7 +566,7 @@ TCP/QoS 1 재전송 없이 표본이 끝내 사라지는 오프라인 순수 드
 
 보안과 실시간성의 충돌은 암호 연산보다 **신선도 창과 구간 마감 대기 설계**에서 훨씬 크게 나타난다. 규약 `v1.5`는 재전송 공격 차단을 위해 `det/*`에는 `30 s` 신선도 한도를 유지하면서, `tele`에는 펌웨어 보관 한도(10초 표본 360개 = 1시간)와 맞춘 `3,600 s` 한도를 두고 `30~3,600 s` 지연분을 `late`로 수용한다([`docs/interfaces.md`](../interfaces.md) 6장). 5.4절(표 8, `#174` 수정 전 엔진)에서 확인되듯 `v1.4`처럼 `30 s`가 넘은 `late` 표본을 실시간에서 버리면 `35±2초` 지연(실제 중앙값 `52.3초`)에서 탐지가 `0/60`으로 멈추지만, 최대 `90 s` 대기를 허용한 `v1.5`에서는 `60/60`을 모두 탐지하고 평균 알림 지연 증가를 `0.9분`으로 묶었다(새 엔진 `#183` 재채점에서도 `35초` 조건 평균 `+0.84분`, 5.7절). 반대로 `90 s` 대기는 공짜가 아니다. `detection/README.md`("늦은 표본 기다리기")가 지적하듯 **한 채널이 완전히 끊기면 그동안의 모든 1분 구간이 90 s를 끝까지 기다리므로 다른 위변조 경보도 이전(15 s)보다 75 s 늦어지고**, 구간 종료 후 `15 s`를 넘겨 발행되는 `det/*`는 `ts`가 발행 시각으로 바뀌어 수신 측이 `bin_ts`를 기준으로 삼지 않으면 시각 해석이 어긋난다. B-06 수신 기록 재처리에서 분 종료 후 닫을 때까지 최대 시간은 `35±2초` 지연에서 `74초`(중앙값 `53초`)였으나(`detection/README.md`), `90 s`는 실험 지연 분포에 맞춘 값이므로 실제 현장 망에서의 최적 대기 시간은 재지 않았다.
 
-두절 경보(`power_lost`, `env_lost`)는 보안 검사가 사실상 멈춘 구간을 숨기지 않기 위한 안전장치이지만 그 자체로 탐지나 복원을 대체하지는 못한다. 두 경보는 연속 `5분` 이상 또는 최근 `30분` 중 `15분` 이상 결측 시 `start`를 발행하고, 복구 시 최근 30분 결측이 `15분` 미만이거나 연속 `5분` 수신되면 `end`를 발행한다(`docs/interfaces.md` 4장, `detection/README.md`). 에뮬레이터 실험(시드 5)에서 `power_lost`는 `10·30·60·120분` 전력 차단 모두 `5분째`에 시작을 알렸으며, 통신 손실만 준 조건(1~20%, 시드 60개)에서는 `2분` 이하 연속 결측에 `env_lost`가 한 번도 울리지 않았다(`detection/README.md`). 그러나 `env_lost`가 유지되는 동안에는 비교할 보고 온도가 없어 위변조 검사가 멈추며, **`#174`·`#183`을 넣기 전 엔진(`#157`)**의 `90분` 완전 차단 실험(시드 16개, 정식 모델)에서 `60~90분` 복원 오차 중앙값은 공격이 없을 때 `0.07 °C`(최대 `0.19 °C`)였으나 `compoff_replay`에서는 `0.41 °C`(최대 `0.94 °C`), `defrost_replay`에서는 `1.29 °C`(최대 `1.52 °C`, 실제 변화 `9.4 °C`)였다(`detection/README.md`). 고친 엔진(`#174`·`#183`)으로는 다시 재지 않았다. 현장에서는 두절 경보를 "정상 유지 중"이 아니라 "공격 여부를 확인할 수 없는 점검 대상 상태"로 취급해야 하며, 장기간 운영 시의 두절 경보 빈도와 경보 피로도는 재지 않았다.
+두절 경보(`power_lost`, `env_lost`)는 보안 검사가 사실상 멈춘 구간을 숨기지 않기 위한 안전장치이지만 그 자체로 탐지나 복원을 대체하지는 못한다. 두 경보는 연속 `5분` 이상 또는 최근 `30분` 중 `15분` 이상 결측 시 `start`를 발행하고, 복구 시 `5분` 연속 들어왔고 최근 `30분` 중 없는 분이 `5분` 이하일 때 `end`를 발행한다(규약 `v1.6`; `end` 뒤에도 최근 `30분` 기록을 지우지 않아 기본값 기준 한 번 `6분` 이상 끊기면 복구 `25분`째에, `5분`이면 `5분`째에 끝나며 짧게 끊고 통과시키기를 되풀이하는 동안 경보가 켜졌다 꺼지기를 반복하지 않게 한다, `docs/interfaces.md` 4장, `detection/README.md`). 에뮬레이터 실험(시드 5)에서 `power_lost`는 `10·30·60·120분` 전력 차단 모두 `5분째`에 시작을 알렸으며, 통신 손실만 준 조건(1~20%, 시드 60개)에서는 `2분` 이하 연속 결측에 `env_lost`가 한 번도 울리지 않았다(`detection/README.md`). 그러나 `env_lost`가 유지되는 동안에는 비교할 보고 온도가 없어 위변조 검사가 멈추며, **`#174`·`#183`을 넣기 전 엔진(`#157`)**의 `90분` 완전 차단 실험(시드 16개, 정식 모델)에서 `60~90분` 복원 오차 중앙값은 공격이 없을 때 `0.07 °C`(최대 `0.19 °C`)였으나 `compoff_replay`에서는 `0.41 °C`(최대 `0.94 °C`), `defrost_replay`에서는 `1.29 °C`(최대 `1.52 °C`, 실제 변화 `9.4 °C`)였다(`detection/README.md`). 고친 엔진(`#174`·`#183`)으로는 다시 재지 않았다. 현장에서는 두절 경보를 "정상 유지 중"이 아니라 "공격 여부를 확인할 수 없는 점검 대상 상태"로 취급해야 하며, 장기간 운영 시의 두절 경보 빈도와 경보 피로도는 재지 않았다.
 
 가장 까다로운 주고받기는 **전력 채널을 골라 막는 표적 공격**과 결측 중 오경보 억제 규칙 사이에서 나타난다(`detection/README.md`, "전력이 빠진 동안의 위변조 검사"). 공격 시작과 함께 전력을 완전히 차단하면 `T`·`P` 동시 위조 재생 공격 2종의 탐지가 각각 `20/20`에서 `11/20`으로 크게 떨어지지만(`#173` 전 `5/20`), `5분째`에 `power_lost`가 울려 완전 은폐는 막힌다. 반대로 `power_lost`를 피하려고 `10분마다 4분씩` 막으면 `offset`·`drift`·재생 2종이 모두 `20/20` 탐지되는 대신 지연 중앙값이 재생 공격 `0~4분 → 7.5분`, `drift` `37분 → 42.5분`으로 늘어난다(`5분마다 4분씩` 막아도 네 종류 모두 `20/20` 탐지되나 재생 `9분`, `drift` `46.5분`으로 늦어지며 이때는 `power_lost`가 함께 울린다). 더 정교한 공격자가 **압축기가 켜지고 꺼지는 순간만 골라 `4분씩` 막으면** `power_lost`를 울리지 않으면서도 `drift` 지연 중앙값이 `36.5분 → 50.5분`으로 늦어지고(`#173` 전 `35.5 → 39분`; `0.6 °C` 위조와 재생 2종 지연은 변화 없음, 5.7절), 같은 순간에 온도·압력을 `1분만` 막아도 `virtual`과 `virtual_pt`가 그 분을 포함해 `6분` 동안 판단을 멈춘다(이 방법만 단독으로 쓴 공격의 지연은 재지 않았다). 이는 두절 중 오경보를 줄이려고 보류 규칙을 보수적으로 둘수록(5.7절의 `120분` 전력 두절에서도 여전히 `6/30`건 잔존) 경계 시점을 노린 회피 공격에 더 많은 시간을 내주게 되는 구조적 한계를 뜻하므로, 두절 판정 기준을 단순히 더 짧게 조이기보다 6.1절의 물리적 분리와 반복적 전환 시점 결측 감시를 병행하는 방향이 타당하다.
 

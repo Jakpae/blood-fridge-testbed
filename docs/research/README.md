@@ -2,7 +2,7 @@
 
 혈액 냉장고 센서 위변조 탐지·복원 실물 테스트베드 연구(이슈 #9)의 선행연구, 위협 모델, 실험 설계, 논문 목차 초안을 관리하는 폴더이다.
 
-> 기준 규약: [`docs/interfaces.md`](../interfaces.md) (v1.2 확정)
+> 기준 규약: [`docs/interfaces.md`](../interfaces.md) (v1.6 확정)
 > 참고 맥락: [`README.md`](../../README.md), [`simulation/README.md`](../../simulation/README.md), PR #17(`detection/README.md`)
 > 작성 기준일: 2026-12-20
 
@@ -22,7 +22,7 @@
 이 폴더는 실행 코드나 자동 테스트 대상이 없으며, 다음 절차로 검수한다(`docs/agent-assignments.md` 교차 리뷰 규칙).
 
 1. **출처 링크 검증**: [`literature.md`](literature.md), [`threat-model.md`](threat-model.md), [`paper-outline.md`](paper-outline.md)에 포함된 모든 DOI(`https://doi.org/...`)와 공식 URL을 직접 열어 실존 여부와 서지 정합성을 확인한다.
-2. **인터페이스 규약 정합성 검증**: 토픽(`bft/v1/...`), 노드 ID(`pwr`, `env`, `det`, `gt`), 검증 판정 코드(`malformed`, `unknown_node`, `id_mismatch`, `auth_fail`, `replay`, `late`, `stale`, `future`), 주기(10초 발행, 1분 집계, `tele` 30~3,600초 `late` / 3,600초 초과 `stale`, `det/*` 30초 초과 `stale`, `future=5s`)가 [`docs/interfaces.md`](../interfaces.md) v1.2와 일치하는지 확인한다.
+2. **인터페이스 규약 정합성 검증**: 토픽(`bft/v1/...`), 노드 ID(`pwr`, `env`, `det`, `gt`), 검증 판정 코드(`malformed`, `unknown_node`, `id_mismatch`, `auth_fail`, `replay`, `late`, `stale`, `future`), 주기(10초 발행, 1분 집계, `tele` 30~3,600초 `late` / 3,600초 초과 `stale`, `det/*` 30초 초과 `stale`, `future=5s`)가 [`docs/interfaces.md`](../interfaces.md) v1.6과 일치하는지 확인한다.
 3. **실험 설계 의사결정 반영 현황**: [`experiment-design.md`](experiment-design.md) 7장의 **D1~D6, D8은 확정(2026-12-20, [이슈 #8 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8))**되었고 **D7(ESP32 전력 측정 장비)만 보류(장비 확인 중)** 상태이다. 이슈 #8(`network/`)의 손실률별 실험은 D2·D3·D4·D6을 기준선으로 삼는다.
 
 ## 알려진 한계 및 출처 확인 내역

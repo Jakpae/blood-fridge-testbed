@@ -164,7 +164,7 @@ def format_alarm_message(body: dict) -> tuple[str, str]:
             f"[전력 채널 두절 경보 시작]\n"
             f"- 대상: {node_id}\n"
             f"- 탐지 모듈: {module}\n"
-            f"- 안내: 전력 채널(pwr) 연속 결측으로 탐지 엔진의 판단 근거가 약해졌습니다.\n"
+            f"- 안내: 전력 채널(pwr) 연속 또는 간헐 결측으로 탐지 엔진의 판단 근거가 약해졌습니다.\n"
             f"- 보고 온도(T_rep): {t_rep_str}\n"
             f"- 복원 온도(T_est): {t_est_str}\n"
             f"- 최초 결측 구간 시각: {onset_str}"

@@ -4,7 +4,7 @@
 사람(레포 소유자)의 검토와 승인을 거쳐 #8 구현 및 논문 본 실험의 기준으로 확정한다(`docs/agent-assignments.md` 교차 리뷰 규칙).
 
 > 상태: **확정 (D1~D6, D8: 2026-12-20 소유자 결정 / D7: 보류 — 장비 확인 중)** — 결정 기록은 [이슈 #8 댓글](https://github.com/Jakpae/blood-fridge-testbed/issues/8)에 있으며, 7장 표에 요약하였다.
-> 기준 규약: [`docs/interfaces.md`](../interfaces.md) (v1.5, `late` 저장 v1.2 · `power_lost` v1.3~v1.4 · `env_lost` 및 실시간 최대 90초 대기/마감 전 `late` 사용 v1.5 — [PR #157](https://github.com/Jakpae/blood-fridge-testbed/pull/157) merge됨), [`README.md`](../../README.md), [`simulation/README.md`](../../simulation/README.md), PR #17(`detection/README.md`), [`threat-model.md`](threat-model.md)
+> 기준 규약: [`docs/interfaces.md`](../interfaces.md) (v1.6, `late` 저장 v1.2 · `power_lost` v1.3~v1.4 · `env_lost` 및 실시간 최대 90초 대기/마감 전 `late` 사용 v1.5 [PR #157](https://github.com/Jakpae/blood-fridge-testbed/pull/157) merge됨 · 두절 경보 끝 조건 변경 v1.6 [PR #189](https://github.com/Jakpae/blood-fridge-testbed/pull/189) merge됨; 기존 B-09의 두절 경보 횟수는 v1.5 규칙 기준 값), [`README.md`](../../README.md), [`simulation/README.md`](../../simulation/README.md), PR #17(`detection/README.md`), [`threat-model.md`](threat-model.md)
 
 ---
 
