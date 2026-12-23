@@ -58,6 +58,21 @@ def thresholds(signals, art):
     return out
 
 
+def defrost_cycle(states):
+    """정상 운전에서 본 제상의 가장 짧은 주기(시작 → 시작)와 가장 긴 길이 [분].
+    이어진 자료 한 토막에서 두 번 이상 보지 못했거나, 주기가 길이의 두 배 이하면 None이다.
+    전력이 끊긴 동안 제상이 있었을 수 있는지 판단할 때 쓴다 (#190)."""
+    every, length = [], []
+    for s in states:
+        edge = np.diff((np.asarray(s) == 2).astype(int))
+        on, off = np.flatnonzero(edge == 1) + 1, np.flatnonzero(edge == -1) + 1
+        every += list(np.diff(on))
+        length += [int(off[off > i][0] - i) for i in on if (off > i).any()]
+    if not every or not length or min(every) <= 2 * max(length):     # 너무 촘촘하면 주기로 걸러낼 수 없다
+        return None
+    return {"every": int(min(every)), "length": int(max(length))}
+
+
 def train(tr, va, ca):
     """냉장고 한 대의 모델을 학습하고 임계값을 정한다. (아티팩트 dict, 요약 dict)
 
@@ -78,6 +93,8 @@ def train(tr, va, ca):
     TP = np.column_stack([T, P])
     art["mu_TP"] = TP.mean(0)
     art["icov_TP"] = np.linalg.inv(np.cov(TP.T) + 1e-6 * np.eye(2))
+
+    art["defrost"] = defrost_cycle([state] + [art["power"].predict(x["W"]) for x in (*va, *ca)])
 
     sigs = [raw_signals(v, art) for v in va]
     art["scale"] = {k: sim_detect.robust_scale(np.concatenate([s[k][H:] for s, _ in sigs])) for k in sigs[0][0]}
@@ -180,9 +197,12 @@ def main(args):
     out.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(art, out)
     i = art["_meta"]["info"]
+    cycle = art["defrost"]
     print(f"저장: {out} ({art['_meta']['train_seconds']:.0f}초)\n"
           f"  전력 상태 정확도 {'측정 불가 (실측)' if np.isnan(i['power_acc']) else format(i['power_acc'], '.3f')}, 단열 시정수 {1 / i['a']:.0f}분, 냉각 {i['b']:.3f}, 히터 {i['h']:.3f}\n"
-          f"  30분 굴림 RMSE {i['rmse30_hybrid']:.3f} °C, 가상 센서 MAE {i['virtual_mae']:.3f} °C")
+          f"  30분 굴림 RMSE {i['rmse30_hybrid']:.3f} °C, 가상 센서 MAE {i['virtual_mae']:.3f} °C\n"
+          "  제상 " + (f"주기 {cycle['every']}분, 길이 {cycle['length']}분" if cycle else
+                     "주기를 알 수 없음: 전력이 끊긴 동안의 제상을 따지지 않는다"))
 
 
 def load_artifact(path):
