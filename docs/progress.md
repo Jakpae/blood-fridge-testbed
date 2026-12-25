@@ -1,6 +1,6 @@
 # 진행 현황
 
-> 마지막 갱신: 2026-12-23. 큰 작업이 merge될 때마다 이 절을 갱신한다. 최신 상태는 [열린 PR](https://github.com/Jakpae/blood-fridge-testbed/pulls)과 [이슈](https://github.com/Jakpae/blood-fridge-testbed/issues)를 본다.
+> 마지막 갱신: 2026-12-23. 큰 작업이 merge될 때마다 이 문서를 갱신한다. 최신 상태는 [열린 PR](https://github.com/Jakpae/blood-fridge-testbed/pulls)과 [이슈](https://github.com/Jakpae/blood-fridge-testbed/issues)를 본다.
 
 상태: ✅ 완료(merge됨) · 🟢 리뷰 통과, merge 대기 · 🔄 작업·리뷰 중 · ⏳ 시작 전·선행 작업 대기 · ❓ 사람 결정 대기
 
