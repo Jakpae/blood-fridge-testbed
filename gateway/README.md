@@ -43,6 +43,12 @@ docker compose logs -f collector
 냉장고 ID를 넣는다. collector, eval, dashboard는 사이트 공용 계정이다. 다른 노드에는 해당 계정과 해당 노드 키만 전달한다.
 InfluxDB 초기 설정은 빈 볼륨에만 적용된다. .env, influx-secrets/와 볼륨을 함께 보존한다.
 
+## 재부팅 후 자동 시작
+
+부팅 시 Docker가 실행되도록 `sudo systemctl enable docker`를 실행한다. 기존 배포는 기존과 같은 Compose 옵션으로 `docker compose up -d`를 한 번 다시 실행해야 적용된다.
+
+PC나 Docker가 재시작되면 broker, influx, collector, chrony가 자동으로 시작된다. `docker compose stop`으로 직접 멈추거나 `docker compose down`으로 제거한 서비스는 자동으로 시작되지 않는다. 설정 오류로 시작에 실패하면 재시작이 반복되므로 `docker compose ps`와 `docker compose logs`로 상태와 원인을 확인한다.
+
 ## InfluxDB 초기화와 토큰 분리
 
 신규 환경에서는 위 시작 명령으로 필요한 파일이 만들어진다. `tools/init_env.py`가
