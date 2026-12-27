@@ -77,6 +77,9 @@ def main(argv=None):
     if argv[:1] == ["expc"]:
         from .expc import main as expc_main
         return expc_main(argv[1:])
+    if argv[:1] == ["esp32"]:
+        from .esp32 import main as esp32_main
+        return esp32_main(argv[1:])
     if argv[:1] == ["loss"]:
         from .loss import main as loss_main
         return loss_main(argv[1:])
