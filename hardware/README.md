@@ -16,7 +16,7 @@
 | [`safety.md`](safety.md) | AC 220V 계측 안전 수칙, CT 비접촉 계측, 절연·퓨즈·외함, R600a 냉매 안전 및 연구실 규정 확인 체크리스트 |
 | [`datasheets.md`](datasheets.md) | 주요 부품 데이터시트 링크, 핵심 사양 요약, `docs/interfaces.md` 10초 주기·1 Hz 샘플링 충족 여부 검증 |
 | [`bringup.md`](bringup.md) | 실물 노드 단계별 점검(무전원 배선 → 저전압 단독·단선 시험 → 현행 펌웨어 기본 TLS·`late`·NTP·폐기율 → 게이트웨이 `verdict=ok`) 및 정상 운전 데이터 수집(최소 4일, 권장 7일 이상)·`export`·`calibrate` 절차서 (규약 v1.7 기준) |
-| [`lab-checklist.md`](lab-checklist.md) | 연구실 현장 점검표(A4 두 장 이내): 찾아볼 장비 목록, 220V 없이 하는 순서(게이트웨이·에뮬레이터·`#230`·`#231`), 220V 작업 연결, 가져올 자료와 공유 금지 파일 |
+| [`lab-checklist.md`](lab-checklist.md) | 연구실 현장 점검표(A4 두 장 이내): 찾아볼 장비 목록, 220V 없이 하는 순서(게이트웨이·에뮬레이터·`env-node`·`#230`·`#231`), 220V 작업 연결, 가져올 자료와 공유 금지 파일 |
 
 ## 활용 및 검증 방법
 

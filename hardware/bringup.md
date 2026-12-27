@@ -139,6 +139,10 @@ flowchart LR
      docker compose ps broker
      ```
      - 최초 기동 시 네트워크를 끈 일회성 `cert-init`이 CA와 서버 인증서를 발급하고 종료합니다. **`certs/private/ca.key`는 브로커에 마운트되지 않으며**, 별도 오프라인 저장소에 백업한 뒤 평상시 분리 보관할 수 있습니다(재시작에는 불필요). 노드에는 공개 `certs/generated/ca.crt`만 배포합니다.
+     - **ESP32용 서버 인증서 SAN 점검 (`#235`)**: ESP32의 mbedTLS 2.28은 인증서의 IP 항목을 읽지 못합니다. `#235` 수정 전에 발급한 인증서로는 8883 접속이 거부되므로 아래 명령 출력에 **`DNS:<게이트웨이IP>`**가 있는지 확인하고, 없으면 [`gateway/certs/README.md` — 서버 인증서 갱신](../gateway/certs/README.md#서버-인증서-갱신) 절차로 갱신합니다.
+       ```sh
+       openssl x509 -in certs/generated/server.crt -noout -ext subjectAltName
+       ```
      - *(기존 배포에서 `BIND_IP`를 바꾼 경우 `sh certs/make_certs.sh`를 직접 실행하지 말고 [`gateway/certs/README.md` — 서버 인증서 갱신](../gateway/certs/README.md#서버-인증서-갱신) 절차를 따릅니다. 기본 `compose.yaml`만 쓰면 호스트 `1883`은 `127.0.0.1:1883`에만 열려 ESP32 평문 빌드로는 접속할 수 없습니다.)*
    - **재부팅 후 자동 시작 설정**:
      ```sh
@@ -177,7 +181,7 @@ flowchart LR
 
 ### 실패하면 확인할 것
 - **SNTP 동기화 무한 대기 (`tele` 미발행)**: 게이트웨이 `chrony` 컨테이너 실행 상태(`docker compose ps`), 호스트 UDP `123` 방화벽 허용 여부, `gateway/.env`의 `NTP_NET` 대역에 노드 IP가 포함되는지 확인.
-- **TLS(8883) 연결 실패**: `BFT_CA_PEM`이 현재 `gateway/certs/generated/ca.crt`와 일치하는지, `BFT_GATEWAY` IP가 서버 인증서 SAN(`BIND_IP`)과 일치하는지, 게이트웨이 호스트 UTC 시각이 맞는지 확인.
+- **TLS(8883) 연결 실패**: `BFT_CA_PEM`이 현재 `gateway/certs/generated/ca.crt`와 일치하는지, `BFT_GATEWAY` IP가 서버 인증서 SAN(`BIND_IP`)과 일치하는지, 게이트웨이 호스트 UTC 시각이 맞는지 확인합니다. **ESP32의 mbedTLS 2.28은 IP SAN을 읽지 못하므로(`#235`)** `openssl x509 -in certs/generated/server.crt -noout -ext subjectAltName`에 **`DNS:<게이트웨이IP>`**가 있는지 반드시 확인하고, 없으면 [`gateway/certs/README.md` — 서버 인증서 갱신](../gateway/certs/README.md#서버-인증서-갱신) 절차로 갱신합니다.
 - **재부팅 후 `replay` 연속 발생**: NVS 파티션 초기화나 보드 교체로 `boot`가 게이트웨이 `counters` 테이블에 기록된 값보다 작아진 경우. 새 보드 교체 시 게이트웨이 `counters`의 해당 `id` 행을 확인·정리하거나 `boot` 카운터를 맞춰야 함([`firmware/README.md`](../firmware/README.md) 참조).
 - **에뮬레이터와 실물 노드 연결이 자꾸 끊김**: 게이트웨이는 계정별 고정 client ID(`lab01-fr01-pwr`, `lab01-fr01-env` 등)를 강제하므로 같은 냉장고 ID로 에뮬레이터와 실물 노드를 동시에 켜면 서로 연결을 끊습니다([`gateway/README.md`](../gateway/README.md#계정과-수집)). 실물 시험 전 같은 ID의 에뮬레이터를 종료하세요.
 

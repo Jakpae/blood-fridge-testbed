@@ -46,17 +46,25 @@
 
 ### 2-2. 에뮬레이터로 전체 연결 확인 (`emulator/README.md`)
 - [ ] 같은 냉장고 ID(`fr01`)의 실물 노드가 꺼져 있는지 확인 *(client ID 충돌 방지)*
-- [ ] 에뮬레이터 발행 확인: `python -m emulator --keys-file gateway/.env --auth-file gateway/.env --broker <게이트웨이IP> --tls --cafile gateway/certs/generated/ca.crt --speed 60 --duration-min 10`
+- [ ] 에뮬레이터 발행 확인: `python -m emulator --keys-file gateway/.env --auth-file gateway/.env --broker <게이트웨이IP> --tls --cafile gateway/certs/generated/ca.crt --speed 1 --duration-min 3`
+  - 게이트웨이 기본값은 `CLOCK=wall`이므로 배속(`--speed > 1`)을 쓰면 표본 시각이 실제 시각을 5초 이상 앞질러 `future`로 거부됩니다.
 - [ ] `gateway/`에서 `docker compose logs --tail=30 collector`로 `ok` 판정 확인
 - [ ] 확인이 끝나면 실물 시험 전에 `fr01` 에뮬레이터 종료
 - [ ] *(선택)* 자동 통합 검사 실행: `gateway/`에서 `LIVE=1 python -m pytest -q tests`
 
-### 2-3. ESP32 보드 한 개로 보안 전송 비용 측정 (`#230`)
+### 2-3. 실물 보드(`env-node`) TLS 접속과 폐기율 시험 (`#73`)
+- [ ] `env-node`는 USB 전원만으로 동작하며, 센서가 없어도 결측(`null`)으로 발행합니다.
+- [ ] `firmware/env-node/src/secrets.h` 설정 후 업로드(`pio run -t upload`) → 시리얼(`115200 bps`)에서 **`HMAC OK`** 확인
+- [ ] `8883` 접속과 `status`(`sync:true`) 확인 *(접속 거부 시 [`bringup.md`](bringup.md) 3단계의 `subjectAltName` `DNS:<게이트웨이IP>` 점검 참조, `#235`)*
+- [ ] 게이트웨이 `verdict`에서 `lab01/fr01/env`의 **`ok`** 판정 확인
+- [ ] **30분 이상** 켜 두고 시리얼에 출력되는 `windows=… dropped=…` 기록 *(폐기율 `100 × dropped / windows`)*
+
+### 2-4. ESP32 보드 한 개로 보안 전송 비용 측정 (`#230`)
 - [ ] 준비 확인: ESP32 보드 1개, USB 데이터 케이블, 격리망 공유기, 확보한 전력 측정 장비(USB 전류계 / INA219 / PPK2)
 - [ ] 안내 경로 확인 *(이슈 #230 병합 후 사용; 현재 저장소에는 아직 없음)*: `firmware/bench/`, `network/experiments/README.md`의 ESP32 절
 - [ ] 측정 절차대로 평문 / HMAC / TLS / HMAC+TLS 조건 실행 후 시리얼 로그와 전력 측정값 저장
 
-### 2-4. 게이트웨이 탐지 부하 측정 (`#231`)
+### 2-5. 게이트웨이 탐지 부하 측정 (`#231`)
 - [ ] 안내 경로 확인 *(이슈 #231 병합 후 사용; 현재 저장소에는 아직 없음)*: `network/experiments/README.md`의 게이트웨이 부하 측정 절
 - [ ] 게이트웨이 CPU·메모리·OS 정보와 함께 부하 측정 실행 및 결과 저장
 
