@@ -22,6 +22,7 @@ from network.attacks.safety import guard_target
 ROOT = Path(__file__).resolve().parents[2]
 MODES = {"plain": "C-01", "hmac": "C-02", "tls": "C-03", "hmac_tls": "C-04"}
 BOOTSTRAPS = 10_000
+MAX_GAP_MS = 1000        # 전류 기록이 이보다 길게 비면 평균을 믿지 않는다
 METRICS = {"persistent": ("connect_ms", "encode_us", "esp32_sign_us", "puback_ms"), "reconnect": ("connect_ms",)}
 
 
@@ -35,6 +36,7 @@ def prepare(folder, host):
     if folder.exists() and any(folder.iterdir()):
         raise ValueError(f"{folder}가 비어 있지 않다. 새 폴더를 지정한다")
     folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)      # 비밀번호와 서버 키가 들어가므로 다른 사용자가 열지 못하게 한다
     # 실제 게이트웨이와 같은 방법으로 발급해야 TLS 비용이 같다. 키는 이 폴더에 새로 만든다.
     shutil.copy(ROOT / "gateway/certs/make_certs.sh", folder)
     made = subprocess.run(["sh", "make_certs.sh", "init"], cwd=folder, env={**os.environ, "BIND_IP": host},
@@ -42,16 +44,18 @@ def prepare(folder, host):
     if made.returncode:
         raise ValueError(f"인증서를 만들지 못했다: {made.stderr[-500:]}")
     password = secrets.token_urlsafe(18)
+    (folder / "passwd").touch(0o600)
     (folder / "passwd").write_text(f"bench:{password}\n", encoding="ascii")
     subprocess.run([os.getenv("MOSQUITTO_PASSWD_BIN", "mosquitto_passwd"), "-U", "passwd"], cwd=folder, check=True)
     (folder / "acl").write_text("user bench\ntopic write bench/v1/esp32\n", encoding="ascii")
     (folder / "mosquitto.conf").write_text(
         "per_listener_settings false\nallow_anonymous false\npassword_file passwd\nacl_file acl\n"
-        f"set_tcp_nodelay true\npersistence false\nlog_type error\nlog_type warning\nlistener 1883 {host}\n"
+        f"persistence false\nlog_type error\nlog_type warning\nlistener 1883 {host}\n"
         f"listener 8883 {host}\ncertfile generated/server.crt\nkeyfile generated/server.key\n", encoding="ascii")
     ca = (folder / "generated/ca.crt").read_text(encoding="ascii").strip().replace("\n", "\\n") + "\\n"
     (folder / "host").write_text(host, encoding="ascii")
-    with open(folder / "secrets.h", "x", encoding="ascii", newline="\n") as stream:    # 끝까지 만들었을 때만 생긴다
+    (folder / "secrets.h").touch(0o600, exist_ok=False)           # 끝까지 만들었을 때만 생긴다
+    with open(folder / "secrets.h", "w", encoding="ascii", newline="\n") as stream:
         stream.write('#pragma once\n#define BENCH_SSID ""\n#define BENCH_WIFI_PASS ""\n'
                      f'#define BENCH_HOST "{host}"\n#define BENCH_NTP "{host}"\n'
                      f'#define BENCH_PASSWORD "{password}"\n#define BENCH_CA "{ca}"\n')
@@ -171,10 +175,14 @@ def summary(rows):
                            p50=statistics.median(values), **tail, max=values[-1])
 
 
-def paired(rows, seed):
-    """같은 회차의 중앙값끼리 뺀다. 재표집 단위는 메시지가 아니라 회차다 (EXP-C와 같은 방법)."""
+def paired(rows, failures, seed):
+    """같은 회차의 중앙값끼리 뺀다. 재표집 단위는 메시지가 아니라 회차다 (EXP-C와 같은 방법).
+    도중에 실패한 회차는 표본이 모자라므로 비교에서 뺀다."""
+    broken = {(f["conn_pattern"], f["trial"], f["sec_mode"]) for f in failures}
     groups = defaultdict(list)
     for row in rows:
+        if (row["conn_pattern"], row["trial"], row["sec_mode"]) in broken:
+            continue
         for metric in METRICS[row["conn_pattern"]]:
             if row[metric] is not None:
                 groups[row["conn_pattern"], metric, row["sec_mode"], row["trial"]].append(row[metric])
@@ -211,8 +219,12 @@ def read_power(path, voltage):
     power = np.array([float(r["current_ma"]) for r in rows]) * volts
     if not (np.isfinite(time).all() and np.isfinite(power).all() and (np.diff(time) > 0).all()):
         raise ValueError("전류계 CSV의 시각은 계속 커져야 하고 값은 유한해야 한다")
-    marker = np.array([float(r["marker"]) >= .5 for r in rows]) if "marker" in rows[0] else None
-    return time, power, marker
+    if "marker" not in rows[0]:
+        return time, power, None
+    marker = np.array([float(r["marker"]) for r in rows])
+    if not np.isfinite(marker).all():
+        raise ValueError("marker 열에 빈 값이 있다")
+    return time, power, marker >= .5
 
 
 def clock_offset(time, marker, phases):
@@ -227,20 +239,23 @@ def clock_offset(time, marker, phases):
     return float(np.median(gaps))
 
 
-def power_rows(time, power, phases, offset):
+def power_rows(time, power, phases, failures, offset):
+    broken = {f["sec_mode"] for f in failures if f["conn_pattern"] == "power"}
     idle = {}
     for p in phases:
         start, end = p["start_ms"] + offset, p["end_ms"] + offset
         inside = (time >= start) & (time <= end)
         if inside.sum() < 2 or time[0] > start or time[-1] < end:
             raise ValueError(f"{p['sec_mode']} {p['phase']} 구간의 전류 기록이 없거나 모자란다")
+        if np.diff(time[inside]).max() > MAX_GAP_MS:
+            raise ValueError(f"{p['sec_mode']} {p['phase']} 구간의 전류 기록이 {MAX_GAP_MS} ms 넘게 끊겼다")
         mean = float(np.trapezoid(power[inside], time[inside]) / np.ptp(time[inside]))
         row = dict(scenario_id=MODES[p["sec_mode"]], sec_mode=p["sec_mode"], phase=p["phase"],
-                   seconds=(end - start) / 1000, messages=p["messages"], esp32_power_mw=mean,
-                   extra_mj_per_message=None)
+                   failed=int(p["sec_mode"] in broken), seconds=(end - start) / 1000, messages=p["messages"],
+                   esp32_power_mw=mean, extra_mj_per_message=None)
         if p["phase"] == "idle":
             idle[p["sec_mode"]] = mean
-        elif p["messages"] and p["sec_mode"] in idle:
+        elif p["messages"] and p["sec_mode"] in idle and not row["failed"]:
             # 같은 모드에서 접속만 유지할 때보다 더 쓴 에너지를 건수로 나눈다
             row["extra_mj_per_message"] = (mean - idle[p["sec_mode"]]) * row["seconds"] / p["messages"]
         yield row
@@ -249,10 +264,12 @@ def power_rows(time, power, phases, offset):
 def analyze(args):
     if args.output.exists():
         raise ValueError("새 출력 폴더를 지정한다")
+    if args.voltage is not None and not args.voltage > 0:
+        raise ValueError("--voltage는 0보다 커야 한다")
     records = read_log(args.log)
     rows = list(rows_of(records))
     tables = {"overhead_metrics": rows, "summary": list(summary(rows)),
-              "paired_summary": list(paired(rows, records["meta"][0]["seed"])),
+              "paired_summary": list(paired(rows, records["fail"], records["meta"][0]["seed"])),
               "meta": records["meta"], "failures": records["fail"]}
     if args.power:
         time, power, marker = read_power(args.power, args.voltage)
@@ -261,7 +278,7 @@ def analyze(args):
             if marker is None:
                 raise ValueError("marker 열이 없으면 --offset-ms(전류계 시각 - 보드 시각)를 지정한다")
             offset = clock_offset(time, marker, records["phase"])
-        tables["power"] = list(power_rows(time, power, records["phase"], offset))
+        tables["power"] = list(power_rows(time, power, records["phase"], records["fail"], offset))
     args.output.mkdir(parents=True)
     for name, data in tables.items():
         if data:

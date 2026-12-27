@@ -87,6 +87,22 @@ def test_failure_lines_are_kept(tmp_path):
     assert records["fail"] == [dict(conn_pattern="reconnect", trial=2, order=3, sec_mode="tls", reason="connect")]
 
 
+def test_broken_runs_are_left_out_of_comparisons(tmp_path):
+    lines = log_lines()
+    lines[-1:-1] = ["BENCH,fail,reconnect,2,3,tls,connect", "BENCH,fail,power,1,3,tls,puback"]
+    lines[-1] = lines[-1][:-1] + "2"
+    log, out = write(tmp_path / "bench.log", lines), tmp_path / "out"
+    assert main(["esp32", "analyze", str(log), "--output", str(out), "--power",
+                 str(power_csv(tmp_path / "current.csv", 0)), "--voltage", "5"]) == 0
+    pairs = {(r["conn_pattern"], r["metric"], r["baseline"], r["sec_mode"]): int(r["pairs"])
+             for r in table(out / "paired_summary.csv")}
+    assert pairs["reconnect", "connect_ms", "plain", "tls"] == 19
+    assert pairs["reconnect", "connect_ms", "plain", "hmac"] == 20
+    rows = {(r["sec_mode"], r["phase"]): r for r in table(out / "power.csv")}
+    assert rows["tls", "paced"]["failed"] == "1" and rows["tls", "paced"]["extra_mj_per_message"] == ""
+    assert rows["hmac", "paced"]["failed"] == "0" and rows["hmac", "paced"]["extra_mj_per_message"]
+
+
 def power_csv(path, offset, marker=True):
     """10 ms 간격, 5 V. 대기 100 mA에 paced 동안만 모드별 전류를 더한다."""
     phases = [p for p in map(lambda s: s.split(","), log_lines()) if p[1] == "phase" and p[5] == "paced"]
@@ -119,7 +135,10 @@ def test_power_problems_are_rejected(tmp_path):
     with pytest.raises(ValueError, match="올라갔는데"):
         esp32.clock_offset(time, np.zeros_like(marker), records["phase"])
     with pytest.raises(ValueError, match="모자란다"):
-        list(esp32.power_rows(time[:500], power[:500], records["phase"], 0))
+        list(esp32.power_rows(time[:500], power[:500], records["phase"], [], 0))
+    keep = (time < 104_000) | (time > 106_000)
+    with pytest.raises(ValueError, match="끊겼다"):
+        list(esp32.power_rows(time[keep], power[keep], records["phase"], [], 0))
     with pytest.raises(ValueError, match="--voltage"):
         esp32.read_power(tmp_path / "a.csv", None)
 
@@ -137,6 +156,8 @@ def test_broker_only_listens_inside_the_lab_network(tmp_path, host):
 def test_prepare_makes_files_once(tmp_path):
     folder = tmp_path / "broker"
     esp32.prepare(folder, "10.42.0.1")
+    if os.name != "nt":
+        assert [(folder / n).stat().st_mode & 0o077 for n in (".", "secrets.h", "passwd")] == [0, 0, 0]
     text = (folder / "secrets.h").read_text(encoding="ascii")
     assert '#define BENCH_HOST "10.42.0.1"' in text and "BEGIN CERTIFICATE" in text and "PRIVATE KEY" not in text
     password = text.split('BENCH_PASSWORD "')[1].split('"')[0]

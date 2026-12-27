@@ -114,6 +114,7 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
 1. 격리망 주소(`10.42.0.0/24`)를 가진 Linux PC나 Raspberry Pi에서 게이트웨이의 브로커를 멈춘다(1883과 8883이 비어 있어야 한다). 시각 서버는 켜 둔다. 보드가 TLS 인증서를 검사하려면 시각이 필요하다.
 
    ```sh
+   python -m pip install -r network/experiments/requirements.txt
    (cd gateway && docker compose stop broker collector && docker compose up -d chrony)
    python -m network.experiments esp32 broker --host 10.42.0.1
    ```
@@ -129,13 +130,13 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
      --power current.csv --voltage 5.0
    ```
 
-4. 끝나면 시험용 브로커를 끄고 게이트웨이를 다시 켠다.
+4. 끝나면 시험용 브로커를 Ctrl+C로 끄고 `(cd gateway && docker compose up -d)`로 게이트웨이를 다시 켠다.
 
-`overhead_metrics.csv`(실험 설계 6장의 열), `summary.csv`(백분위), `paired_summary.csv`(회차별 중앙값의 차이와 95% 신뢰구간), `meta.csv`가 나온다. 실패가 있으면 `failures.csv`에 남는다. 지속 연결은 5회차뿐이라 신뢰구간이 넓을 수 있다.
+`overhead_metrics.csv`(실험 설계 6장의 열), `summary.csv`(백분위), `paired_summary.csv`(회차별 중앙값의 차이와 95% 신뢰구간), `meta.csv`가 나온다. 실패가 있으면 `failures.csv`에 남고, 그 회차는 짝 비교에서 뺀다. 지속 연결은 5회차뿐이라 신뢰구간이 넓을 수 있다.
 
-전류계 CSV는 `time_ms,current_ma` 열이 필요하고, 전압을 함께 쟀으면 `voltage_v`를 더한다. 보드의 GPIO 4를 같이 기록했으면 `marker` 열(0 또는 1)로 두 시계를 자동으로 맞춘다. 없으면 `--offset-ms`로 차이를 준다. `power.csv`의 `extra_mj_per_message`는 접속만 유지할 때보다 더 쓴 에너지를 메시지 수로 나눈 값이다.
+전류계 CSV는 `time_ms,current_ma` 열이 필요하고, 전압을 함께 쟀으면 `voltage_v`를 더한다. 보드의 GPIO 4를 같이 기록했으면 `marker` 열(0 또는 1)로 두 시계를 자동으로 맞춘다. 없으면 `--offset-ms`로 차이를 준다. `power.csv`의 `extra_mj_per_message`는 접속만 유지할 때보다 더 쓴 에너지를 메시지 수로 나눈 값이다. 도중에 실패한 모드는 `failed=1`로 표시하고 이 값을 비운다. 전력은 메시지마다 재는 값이 아니므로 `overhead_metrics.csv`의 `esp32_power_mw`와 `esp32_energy_mj`는 비워 둔다.
 
-- `puback_ms`에는 무선 왕복, 브로커 처리, Wi-Fi 절전과 Nagle 지연이 들어간다. 실제 노드와 같은 기본 설정이다.
+- `puback_ms`에는 무선 왕복, 브로커 처리, Wi-Fi 절전과 Nagle 지연이 들어간다. 보드와 브로커 모두 실제 노드와 게이트웨이처럼 기본 설정을 쓴다. 에뮬레이터 측정은 브로커에 `set_tcp_nodelay`를 켰으므로 조건이 다르다.
 - 에뮬레이터 측정의 `e2e_latency_ms`(구독자가 받을 때까지)와는 재는 구간이 달라서 직접 비교하지 않고, 해당 열은 비워 둔다.
 - 재연결 순간의 피크 전류와 에너지(C-05)는 보드가 접속 시각을 남기지 않아 자동으로 계산하지 않는다. 전류계 화면에서 따로 읽는다.
 - 와이어 바이트는 pcap이 필요해 비워 둔다.
