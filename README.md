@@ -275,7 +275,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
 | [`docs/research/paper-outline.md`](docs/research/paper-outline.md) | 논문 목차 |
-| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 1~6장 (서론 ~ 논의 및 한계). 초록과 결론은 ESP32 실측 뒤에 쓴다 |
+| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 (초록, 1~7장). ESP32와 실물 냉장고 측정값은 아직 없다 |
 | [`hardware/README.md`](hardware/README.md) | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 목록 |
 | [`hardware/bringup.md`](hardware/bringup.md) | 실물 노드 점검과 정상 운전 데이터 수집 절차 |
 | [`docs/agent-assignments.md`](docs/agent-assignments.md) | 에이전트별 이슈 배정과 교차 리뷰 규칙 |
