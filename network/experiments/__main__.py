@@ -80,6 +80,9 @@ def main(argv=None):
     if argv[:1] == ["esp32"]:
         from .esp32 import main as esp32_main
         return esp32_main(argv[1:])
+    if argv[:1] == ["detection-load"]:
+        from .detection_load import main as load_main
+        return load_main(argv[1:])
     if argv[:1] == ["loss"]:
         from .loss import main as loss_main
         return loss_main(argv[1:])
