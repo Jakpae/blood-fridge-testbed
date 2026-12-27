@@ -107,6 +107,39 @@ plain·tls의 서명 없는 본문은 이 로컬 비교 실험에서만 사용�
   `cpu.csv`는 첫 연결부터 마지막 연결 종료까지 약 1초마다 시스템 전체 사용률(%), 구간 길이(초),
   UTC 종료 시각을 기록한다. 마지막 짧은 구간도 포함한다. 인증서 생성과 통계 계산은 제외한다.
 
+### ESP32 실측 (#230)
+
+보드에 올릴 펌웨어와 측정 방법은 [`firmware/bench/`](../../firmware/bench/README.md)에 있다. 여기서는 보드가 접속할 **시험 전용 브로커**와 기록 분석만 다룬다. 센서와 220V는 필요 없다. **실제 보드에서는 아직 재지 않았다.** 분석 도구는 합성 기록으로만 시험했다.
+
+1. 격리망 주소(`10.42.0.0/24`)를 가진 Linux PC나 Raspberry Pi에서 게이트웨이의 브로커를 멈춘다(1883과 8883이 비어 있어야 한다). 시각 서버는 켜 둔다. 보드가 TLS 인증서를 검사하려면 시각이 필요하다.
+
+   ```sh
+   (cd gateway && docker compose stop broker collector && docker compose up -d chrony)
+   python -m network.experiments esp32 broker --host 10.42.0.1
+   ```
+
+   Mosquitto 2, OpenSSL 3, `mosquitto_passwd`가 필요하고 일반 사용자로 실행한다. 처음 실행하면 `network/experiments/results/esp32-broker/`에 게이트웨이와 같은 방법으로 인증서를 새로 만들고, 비밀번호와 CA가 들어간 `secrets.h`를 둔다. 다음부터는 같은 값을 다시 쓴다. 이 폴더는 비밀값이 있으므로 공유하지 않는다. 계정은 `bench` 하나고 `bench/v1/esp32`에만 발행할 수 있다.
+
+2. `secrets.h`를 `firmware/bench/src/`로 복사해 Wi-Fi 이름과 비밀번호를 채우고, 보드에 올려 시리얼을 `bench.log`로 저장한다. `BENCH,done`이 나올 때까지 둔다.
+3. 표로 정리한다. 중간에 끊기거나 줄이 빠진 기록은 받지 않는다.
+
+   ```sh
+   python -m network.experiments esp32 analyze bench.log --output network/experiments/results/esp32-1
+   python -m network.experiments esp32 analyze bench.log --output network/experiments/results/esp32-2 \
+     --power current.csv --voltage 5.0
+   ```
+
+4. 끝나면 시험용 브로커를 끄고 게이트웨이를 다시 켠다.
+
+`overhead_metrics.csv`(실험 설계 6장의 열), `summary.csv`(백분위), `paired_summary.csv`(회차별 중앙값의 차이와 95% 신뢰구간), `meta.csv`가 나온다. 실패가 있으면 `failures.csv`에 남는다. 지속 연결은 5회차뿐이라 신뢰구간이 넓을 수 있다.
+
+전류계 CSV는 `time_ms,current_ma` 열이 필요하고, 전압을 함께 쟀으면 `voltage_v`를 더한다. 보드의 GPIO 4를 같이 기록했으면 `marker` 열(0 또는 1)로 두 시계를 자동으로 맞춘다. 없으면 `--offset-ms`로 차이를 준다. `power.csv`의 `extra_mj_per_message`는 접속만 유지할 때보다 더 쓴 에너지를 메시지 수로 나눈 값이다.
+
+- `puback_ms`에는 무선 왕복, 브로커 처리, Wi-Fi 절전과 Nagle 지연이 들어간다. 실제 노드와 같은 기본 설정이다.
+- 에뮬레이터 측정의 `e2e_latency_ms`(구독자가 받을 때까지)와는 재는 구간이 달라서 직접 비교하지 않고, 해당 열은 비워 둔다.
+- 재연결 순간의 피크 전류와 에너지(C-05)는 보드가 접속 시각을 남기지 않아 자동으로 계산하지 않는다. 전류계 화면에서 따로 읽는다.
+- 와이어 바이트는 pcap이 필요해 비워 둔다.
+
 ## 손실률별 탐지·복원 실험
 
 저장소 루트에서 Python 3.12 이상으로 실행한다. [실험 설계](../../docs/research/experiment-design.md)의
