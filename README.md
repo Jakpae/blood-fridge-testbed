@@ -260,7 +260,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | [`docs/results.md`](docs/results.md) | 실험 결과와 알려진 한계 |
 | [`docs/progress.md`](docs/progress.md) | 진행 현황과 사람이 정할 일 |
 | [`docs/interfaces.md`](docs/interfaces.md) | 인터페이스 규약 v1.6: 토픽, 메시지 형식, 단위, 서명·검증 순서, 기본 설정 |
-| [`docs/research/literature.md`](docs/research/literature.md) | 선행연구 25편과 2026년 냉장설비 공격 사례(출처 구분) |
+| [`docs/research/literature.md`](docs/research/literature.md) | 선행연구 26편과 2026년 냉장설비 공격 사례(출처 구분) |
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
 | [`docs/research/paper-outline.md`](docs/research/paper-outline.md) | 논문 목차 |
