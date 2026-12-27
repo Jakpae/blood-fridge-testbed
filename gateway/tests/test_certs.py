@@ -87,3 +87,35 @@ def test_expiry_and_legacy_key(tmp_path, issue):
             issue("init", ok=False)
     issue("renew")
     issue("check")
+
+
+def test_esp32_dns_san_and_legacy_warning(tmp_path, issue):
+    ip = "10.42.0.1"
+    cert = tmp_path / "generated" / "server.crt"
+    assert "DNS:" not in issue("init", ip="").stderr
+    assert "DNS:127.0.0.1" in subprocess.check_output(
+        ["openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"], text=True
+    )
+
+    # IP 검증은 통과하지만 앞부분만 같은 다른 DNS 항목이 있는 기존 인증서다.
+    (tmp_path / "legacy.ext").write_text(
+        "subjectAltName=DNS:broker,DNS:localhost,IP:127.0.0.1,IP:10.42.0.1,DNS:10.42.0.10\n",
+        encoding="ascii",
+    )
+    subprocess.run(["openssl", "req", "-new", "-key", "generated/server.key",
+                    "-subj", "/CN=broker", "-out", "legacy.csr"], cwd=tmp_path, check=True)
+    subprocess.run(["openssl", "x509", "-req", "-in", "legacy.csr", "-CA", "generated/ca.crt",
+                    "-CAkey", "private/ca.key", "-set_serial", "43", "-days", "365",
+                    "-extfile", "legacy.ext", "-out", str(cert)], cwd=tmp_path, check=True)
+    before = cert.read_bytes()
+    for action in ("check", "init"):
+        warning = issue(action, ip=ip).stderr
+        assert f"DNS:{ip} " in warning and "갱신" in warning
+        assert "BIND_IP=" not in warning
+        assert cert.read_bytes() == before
+    assert "DNS:" not in issue("renew", ip=ip).stderr
+    assert "DNS:" not in issue("check", ip=ip).stderr
+    san = subprocess.check_output(
+        ["openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"], text=True
+    )
+    assert {f"DNS:{ip}", f"IP Address:{ip}"} <= set(san.splitlines()[1].strip().split(", "))
