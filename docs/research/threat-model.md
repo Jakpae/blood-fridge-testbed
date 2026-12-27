@@ -1,7 +1,7 @@
 # 위협 모델 (`threat-model.md`)
 
 본 문서는 혈액 냉장고 센서 위변조 탐지·복원 테스트베드의 보안 경계, 신뢰 가정, 공격자 능력, 공격 표면, 그리고 **범위 밖(Out of Scope) 항목**을 정의한다.
-아키텍처와 프로토콜 세부 규격은 [`docs/interfaces.md`](../interfaces.md)(v1.6), 실시간 탐지 동작은 `detection/README.md`, 브로커 접근 제어는 `gateway/broker/policy.py`, 인증서 관리는 `gateway/certs/README.md`, OT 보안 일반 분류는 NIST SP 800-82 Rev. 3([https://doi.org/10.6028/NIST.SP.800-82r3](https://doi.org/10.6028/NIST.SP.800-82r3))을 따른다.
+아키텍처와 프로토콜 세부 규격은 [`docs/interfaces.md`](../interfaces.md)(v1.7), 실시간 탐지 동작은 `detection/README.md`, 브로커 접근 제어는 `gateway/broker/policy.py`, 인증서 관리는 `gateway/certs/README.md`, OT 보안 일반 분류는 NIST SP 800-82 Rev. 3([https://doi.org/10.6028/NIST.SP.800-82r3](https://doi.org/10.6028/NIST.SP.800-82r3))을 따른다.
 
 ---
 
@@ -14,7 +14,7 @@
 4. **인증 비밀정보**: 노드별 32바이트 HMAC-SHA256 키(`BFT_KEY_*`), MQTT 계정 비밀번호, TLS CA/서버 개인키.
 
 ### 보안 목표 (Security Goals)
-- **전송 무결성 및 재전송 방지**: 네트워크 구간의 위조·변조·재전송·기한 만료 주입 메시지 등 거부 대상을 수신 측 8단계 검증으로 차단(`verdict` 기록)하고, 30~3,600 s 지연된 `tele`는 `late`로 구분 수용한다.
+- **전송 무결성 및 재전송 방지**: 네트워크 구간의 위조·변조·재전송·기한 만료 주입 메시지 등 거부 대상을 수신 측 8단계 검증으로 차단(`verdict` 기록)하고, 30~3,600 s 지연된 `tele`와 30 s~24시간 지연된 `det/alarm`(v1.7)은 `late`로 구분 수용한다.
 - **스텔스 센서 위조 탐지**: 제어망과 온도·압력 센서가 장악되어 정상 서명된 거짓 값이 유입되더라도, 대역 외 전력 계측과 열물리 모델로 위변조를 탐지.
 - **실제 온도 복원 및 원인 판별**: 위조 구간에서 조작된 센서(`T` vs `T+P`)와 조작 시작 시각(`onset_ts`)을 추정하고, 실제 고내 온도를 복원하여 운영자의 긴급 혈액 이송 판단을 지원.
 
@@ -110,7 +110,7 @@ flowchart LR
 | **MQTT 브로커 (Mosquitto)** | 무단 토픽 발행/구독, `det`의 `gt/#` 접근, 타 노드 토픽·`clientid` 사칭 | Dynamic Security ACL(기본 거부 정책, PBKDF2-HMAC-SHA512 100,000회), **계정별 고정 `clientid` 바인딩**(`gateway/broker/policy.py`, `gateway/collector/topology.py`), 토픽-`id` 일치 검사(`id_mismatch`) | 브로커 자체 침해는 TCB 가정(A2)에 따라 범위 밖. `dashboard` 계정은 `pwr`/`env`/`det` `status`와 `det/alarm`만 구독 허용(`gt/status` 제외) |
 | **시간 동기화 (SNTP/chrony)** | 시각 조작으로 `ts` 신선도 검사 우회 또는 지연 재전송 허용 | 게이트웨이 로컬 chrony 서버(격리망), 미동기화 시 발행 차단(`status.sync=false`) | NTP 스푸핑은 격리망 방화벽 및 향후 NTS/인증 확장 과제 |
 | **계측 채널 (`pwr`)** | 전력·외기 온도 변조, 단기·간헐·장기 전력 차단 | **가정 A1(접근 불가)** + 독립 계정/HMAC 키 + 전력 결측 이중 경계 검사(`HIDDEN_CYCLE_MIN = 5분`, `detection/engine.py`) + 두절 중 숨은 제상 제한 인정(`#190`: `art["defrost"]` 주기의 90% 경과·한 주기에 한 번·제상 길이+5분, 보고 온도가 범위 하한보다 낮을 때만 의심, 두절 인접 짧은 제상 유지) + **`power_lost`(시작 v1.3/v1.4: 연속 5분 또는 최근 30분 중 15분 이상 결측; 끝 v1.6: 5분 연속 수신·최근 30분 결측 5분 이하)** | 가정 A1이 깨지는 경우(동시 침해·장기 마비)는 6.1장 범위 밖. 전력 완전 차단 시 `T`·`P` 동시 위조 재생 공격 탐지력 저하(`#190` 기준 `20/40 → 15/40`, 두 재생 공격은 시드 40개 모두에서 입력이 같아 독립 확인이 아니며 줄어든 5회 중 4회는 옛 제상 오경보, 1회는 숨은 제상 인정으로 실제로 잃은 탐지; 공통 탐지 15회 중 1회 `1 → 39분` 지연, 중앙값 `1분` 유지; [PR #196](https://github.com/Jakpae/blood-fridge-testbed/pull/196)) 및 지연 증가(`detection/README.md`) |
-| **수집기·탐지기·DB** | 재시작 직후 재전송 공격, 재시작 직후 30분 예열 공백, 늦은 발행으로 인한 `det/*` `stale` | **`collector`와 `det` 모두 마지막 `(boot, seq)`를 디스크에 영속화**(`det`: `--state-dir/last_{site}_{fridge}.json`, 1분마다 저장; `detection/service.py:125, 236-245, 376`). `det`은 `STATE_VERSION=2` 엔진 상태를 저장해 최대 30분 공백 이내 재시작 시 이어 씀. `>15 s` 지연 발행 `det/*`는 발행 시각을 `ts`로 기록(`BACKDATE_MAX_MS`, 규약 v1.5) | 프로세스 급사 시 직전 저장(기본 최대 1분 전) 이후 분은 빈 구간으로 재처리. `det` 재시작 공백 중 종료된 경보의 `end` 이벤트는 미발행 |
+| **수집기·탐지기·DB** | 재시작 직후 재전송 공격, 재시작 직후 30분 예열 공백, 늦은 발행으로 인한 `det/est` `stale` | **`collector`와 `det` 모두 마지막 `(boot, seq)`를 디스크에 영속화**(`det`: `--state-dir/last_{site}_{fridge}.json`, 1분마다 저장; `detection/service.py:125, 236-245, 376`). `det`은 `STATE_VERSION=2` 엔진 상태를 저장해 최대 30분 공백 이내 재시작 시 이어 씀. `>15 s` 지연 발행 `det/*`는 발행 시각을 `ts`로 기록(`BACKDATE_MAX_MS`, 규약 v1.5) | 프로세스 급사 시 직전 저장(기본 최대 1분 전) 이후 분은 빈 구간으로 재처리. `det` 재시작 공백 중 종료된 경보의 `end` 이벤트는 미발행 |
 
 ### 5.2 수신 측 무결성 검증 실패 코드와 공격 매핑 (`docs/interfaces.md` 6장)
 
@@ -121,10 +121,12 @@ flowchart LR
 | `env` 계정·토픽으로 `pwr` 등 타 노드 ID 사칭 (`id_spoof`) | `id_mismatch` | 자기 토픽에 다른 `body.id`를 넣은 메시지는 `body.id`와 MQTT 토픽의 `{site}/{fridge}/{node}` 불일치로 `id_mismatch`가 차단. 다른 노드의 토픽에 쓰는 것은 브로커 ACL이 막는다. *(고정 `clientid` 바인딩은 연결 ID 도용을 막는 별도 대책이다.)* |
 | 빈 서명, 위조 서명, 비ASCII 태그 주입 (`no_signature`, `forged_signature`, `non_ascii_tag`) | `auth_fail` | `tag.isascii()` 검사 및 상수 시간 HMAC-SHA256 검증 실패 |
 | 캡처 메시지 재전송, `boot` 또는 `seq` 되감기 (`replay`, `boot_rewind`) | `replay` | `(boot, seq)`가 디스크에 저장된 마지막 수신값 이하(`collector`·`det` 모두 `ok`와 `late`에서 갱신) |
-| 30초~3,600초 지연 도착 (`tele` 한정, 규약 v1.2·v1.5; 대조군 `late_control`) | `late` (수락·저장) | `30 s < now - ts <= 3,600 s`. 거부가 아니라 지연 수용으로 InfluxDB에 `late=true` 필드와 함께 저장. **규약 v1.5**: 자기 1분 구간이 닫히기 전(양 노드 완료 시 즉시 / 최대 90 s 대기)에 도착하면 실시간 탐지 모델에도 `ok`와 동일하게 투입하고, 마감 이후 도착분만 실시간에서 제외(사후 분석용) |
-| 만료 시각 주입·지연 재전송 (`stale_replay`, `past_stale`; `tele` 3,600초 초과 / `det/*` 30초 초과) | `stale` | `tele`: `now - ts > 3,600 s`, `det/*`: `now - ts > 30 s` *(단, 15 s 초과 지연 발행된 `det/*`는 발행 시각을 `ts`로 기록해 `stale` 회피; `bin_ts`로 구간 식별)* |
+| 30초~3,600초 지연 `tele`(v1.2·v1.5; 대조군 `late_control`) / 30초~24시간 지연 `det/alarm`(v1.7) | `late` (수락·저장) | `tele`: `30 s < now - ts <= 3,600 s`, `det/alarm`: `30 s < now - ts <= 86,400 s`. 거부가 아니라 지연 수용으로 InfluxDB에 `late=true` 필드와 함께 저장. **규약 v1.5**: `tele`는 자기 1분 구간이 닫히기 전(양 노드 완료 시 즉시 / 최대 90 s 대기)에 도착하면 실시간 탐지 모델에도 `ok`와 동일하게 투입하고, 마감 이후 도착분만 실시간에서 제외(사후 분석용) |
+| 만료 시각 주입·지연 재전송 (`stale_replay`, `past_stale`; `tele` 3,600초 초과 / `det/alarm` 24시간 초과 / `det/est` 30초 초과) | `stale` | `tele`: `now - ts > 3,600 s`, `det/alarm`: `now - ts > 86,400 s`(24시간, v1.7), `det/est`: `now - ts > 30 s` *(단, 15 s 초과 지연 발행된 `det/*`는 발행 시각을 `ts`로 기록해 `det/est` `stale` 회피; `bin_ts`로 구간 식별)* |
 | 미래 시각을 넣어 신선도 우회 시도 (`future_ts`) | `future` | `ts - now > 5 s` |
 | **`env` 노드 장악 후 정상 서명된 거짓 온도 발행** | **`ok` (통과 → 탐지기 `det`에서 포착)** | 암호학적 검증은 통과하나 제2 방어선(물리 모델 CUSUM)이 탐지 |
+
+> **`det/alarm` `late` 수용의 새 위험 (v1.7)**: 공격자가 가로채 전달하지 않은 경보를 24시간 안에 처음 전달하면 받아들인다. `late=true` 필드와 원래 `ts`로 늦게 온 경보임을 구별할 수 있고, 이미 받은 경보의 재전송은 `replay`로 거부된다.
 
 ---
 
@@ -171,6 +173,6 @@ flowchart LR
 | `env` 단독 센서 위조 (`offset`, `spike`, `drift`) | 통과 (`ok`) | **탐지 + 원인 `T` + 가상 센서 복원(`virtual`)** | 범위 내 |
 | 설비 조작 없는 `T`·`P` 일관 위조 (`multi`) | 통과 (`ok`) | **탐지 + 원인 `T+P` + 전력 열모델 복원(`thermal`)** | 범위 내 |
 | 제어기 조작 + `T`,`P` 일관 위장 (`defrost_replay`, `compoff_replay`, `defrost_freeze`) | 통과 (`ok`) | **탐지 + 원인 `T+P` + 전력 열모델 복원(`thermal`)** | 범위 내 |
-| 제어망 패킷 손실·지연(0~20%) 중 공격 발생 | `tele` 30~3,600 s 지연 시 `late` 수락·저장, `>3,600 s` 시 `stale` 거부(`det/*`는 `>30 s` `stale`, `>15 s` 지연 발행 시 발행 시각 `ts`) | **마감 전 `late` 사용(최대 90 s 대기) + 결측 내성 CUSUM(이중 경계) + `power_lost`/`env_lost` 별도 경보** | 범위 내 (#8 검증) |
+| 제어망 패킷 손실·지연(0~20%) 중 공격 발생 | `tele` 30~3,600 s·`det/alarm` 30 s~24시간(v1.7) 지연 시 `late` 수락·저장, 초과 시 `stale` 거부(`det/est`는 `>30 s` `stale`, `>15 s` 지연 발행 시 발행 시각 `ts`) | **마감 전 `late` 사용(최대 90 s 대기) + 결측 내성 CUSUM(이중 경계) + `power_lost`/`env_lost` 별도 경보** | 범위 내 (#8 검증) |
 | `pwr` 계측 채널 동시 침해 / 전원선 더미 부하 / `pwr` 장기 차단 (A1 위반) | — | 우회·무력화 가능 | **범위 밖 (6.1장)** |
 | 문 강제 개방, 냉매 누설, 인버터 냉장고, 1°C 미만 과냉 은폐 | — | 미대응 / 한계 | **범위 밖 (6.2장)** |

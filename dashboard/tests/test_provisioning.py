@@ -155,3 +155,43 @@ def test_compose_mounts_collector_state_readonly_and_uses_tele_token():
     grafana_env = services["grafana"]["environment"]
     assert "INFLUX_TELE_READ_TOKEN" in grafana_env
     assert "INFLUX_TOKEN" not in grafana_env
+
+
+def test_alarm_panels_distinguish_late_alarms():
+    doc = json.loads(OVERVIEW_JSON.read_text(encoding="utf-8"))
+    panels = doc["panels"]
+
+    # 경보 주석은 late 필드가 없는 조회 범위에서도 exists r.late로 안전하게 동작하고 [늦게 도착]을 붙인다.
+    alarm_ann = next(
+        ann for ann in doc["annotations"]["list"]
+        if "target" in ann and 'r._measurement == "alarm"' in ann["target"].get("query", "")
+    )
+    ann_q = alarm_ann["target"]["query"]
+    assert 'r._field == "late"' in ann_q
+    assert "exists r.late" in ann_q
+    assert "[늦게 도착]" in ann_q
+
+    # 경보 이벤트 목록 표(id 8)는 late 필드를 안전하게 처리해 "늦게 도착" 열로 구별한다.
+    alarm_table = next(p for p in panels if p["id"] == 8)
+    table_q = alarm_table["targets"][0]["query"]
+    assert 'r._field == "late"' in table_q
+    assert "exists r.late" in table_q
+    assert '"late"' in table_q
+    late_ov = next(ov for ov in alarm_table["fieldConfig"]["overrides"] if ov["matcher"]["options"] == "late")
+    assert next(prop["value"] for prop in late_ov["properties"] if prop["id"] == "displayName") == "늦게 도착"
+    late_map = next(prop["value"][0]["options"] for prop in late_ov["properties"] if prop["id"] == "mappings")
+    assert late_map["true"]["text"] == "늦게 도착"
+    assert late_map["true"]["color"] == "blue"
+    assert late_map["false"]["text"] == "제때"
+
+    # 현재 경보 상태 패널(id 3)은 est를 쓰므로 바꾸지 않는다.
+    status_panel = next(p for p in panels if p["id"] == 3)
+    status_q = status_panel["targets"][0]["query"]
+    assert 'r._measurement == "est"' in status_q
+    assert '"alarm"' not in status_q
+    assert "late" not in status_q
+
+    # 판정 패널(id 10) 설명에 30초~24시간 늦은 det/alarm(v1.7)이 포함된다.
+    verdict_bar = next(p for p in panels if p["id"] == 10)
+    assert "30초~1시간 늦은 tele" in verdict_bar["description"]
+    assert "30초~24시간 늦은 det/alarm(v1.7)" in verdict_bar["description"]
