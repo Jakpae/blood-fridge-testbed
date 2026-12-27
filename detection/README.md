@@ -369,7 +369,7 @@ python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with
 
 1. 독립된 온도계로 냉장고 안의 온도를 직접 재고, 표시 온도와 1 °C 안에서 맞는지 본다. 맞지 않으면 진짜 경보다.
 2. 대시보드에서 표시 온도와 복원 온도가 다시 겹치는지 보고, 노드와 배선, 계정에 이상이 없는지 확인한다.
-3. 탐지기를 끄고 `--no-resume`을 붙여 다시 켠다. 저장한 엔진 상태(경보와 점수)만 버리고, 재전송 방지 카운터는 그대로 이어 쓴다.
+3. 탐지기를 끄고 `--no-resume`을 붙여 다시 켠다. 저장한 엔진 상태(경보와 점수)와 두절 감시 상태를 버리고, 재전송 방지 카운터는 그대로 이어 쓴다. 켜져 있던 두절 경보(`power_lost`, `env_lost`)도 풀리고, 채널이 아직 끊겨 있으면 5분째에 다시 울린다. TLS를 쓰지 않는 게이트웨이면 `--tls`와 `--cafile`을 뺀다.
 
    ```powershell
    python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file gateway/.env --auth-file gateway/.env --tls --cafile gateway/certs/generated/ca.crt --no-resume
@@ -378,11 +378,11 @@ python -m detection replay --artifact detection/artifacts/fr01.joblib --csv with
 4. 예열 30분 동안은 온도를 직접 확인한다. 이때도 두절 경보(`power_lost`, `env_lost`)는 울린다.
 5. 다음에 켤 때는 `--no-resume`을 뺀다. 붙여 두면 재시작할 때마다 30분씩 경보가 꺼진다.
 
-초기화로 풀린 경보는 끝 이벤트(`det/alarm`의 `end`)를 내지 않는다. 대시보드에서는 `det/est`의 `alarm=false`로 바뀌는 것으로 확인한다. 언제, 누가, 왜 초기화했는지는 따로 적어 둔다.
+초기화로 풀린 경보는 두절 경보를 포함해 끝 이벤트(`det/alarm`의 `end`)를 내지 않는다. 대시보드에서는 `det/est`의 `alarm=false`로 바뀌는 것으로 확인한다. 언제, 누가, 왜 초기화했는지는 따로 적어 둔다.
 
 ## 아직 남은 것
 
-- **경보가 풀리지 않을 수 있다.** 공격이 끝나도 `switch` 같은 CUSUM 점수는 다음 전환 시점까지 값을 유지해서 경보가 계속 켜져 있을 수 있다. 원본 평가에는 공격 종료가 없어서 다루지 않은 부분이다. 자동으로 푸는 기능은 없고, 아래 "경보 초기화" 절차로 운영자가 직접 푼다.
+- **경보가 풀리지 않을 수 있다.** 공격이 끝나도 `switch` 같은 CUSUM 점수는 다음 전환 시점까지 값을 유지해서 경보가 계속 켜져 있을 수 있다. 원본 평가에는 공격 종료가 없어서 다루지 않은 부분이다. 자동으로 푸는 기능은 없고, 위 "경보 초기화" 절차로 운영자가 직접 푼다.
 
 - `integrity.py`는 게이트웨이 구현(`gateway/collector/integrity.py`)이 있으면 그것을 쓴다. 대체 구현도 규약 v1.7(늦은 `det/alarm`)까지 반영했고, 게이트웨이 구현과 판정이 같은지 `test_late.py`로 비교한다.
 - 탐지기가 받은 노드별 마지막 `(boot, seq)`는 `--state-dir`의 `last_{site}_{fridge}.json`에 1분마다 저장한다. 재시작해도 이미 받은 메시지는 replay로 거부한다.
