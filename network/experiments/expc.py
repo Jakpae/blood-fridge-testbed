@@ -221,7 +221,7 @@ def cpu_name():
         with Path("/proc/cpuinfo").open(encoding="utf8") as stream:
             for line in stream:
                 key, _, value = line.partition(":")
-                if key.strip() in ("model name", "Hardware"):
+                if key.strip() in ("model name", "Hardware", "Model"):
                     return value.strip()
     if platform.system() == "Windows":
         import winreg
