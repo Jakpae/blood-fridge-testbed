@@ -8,6 +8,13 @@
 | 한국어 | [PDF](system-architecture-ko.pdf) · [SVG](system-architecture-ko.svg) | [PNG](system-architecture-ko.png) | [회색조 PNG](system-architecture-ko-gray.png) |
 | English | [PDF](system-architecture-en.pdf) · [SVG](system-architecture-en.svg) | [PNG](system-architecture-en.png) | [회색조 PNG](system-architecture-en-gray.png) |
 
+## README용 개요 그림
+
+루트 README 맨 위에 쓴다. 논문용 그림과 따로 만든 SVG이며 아래 생성기로 다시 만들지 않는다.
+
+- 넓은 화면: [system-overview-ko.svg](system-overview-ko.svg) (온도 그래프는 개념 예시)
+- 좁은 화면: [system-overview-mobile-ko.svg](system-overview-mobile-ko.svg)
+
 ## 편집과 재생성
 
 [원본](src/system-architecture.py)의 `LABELS`에서 한국어와 영어 순서로 문구를 고친다.
