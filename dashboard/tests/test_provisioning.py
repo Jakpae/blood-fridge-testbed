@@ -195,3 +195,25 @@ def test_alarm_panels_distinguish_late_alarms():
     verdict_bar = next(p for p in panels if p["id"] == 10)
     assert "30초~1시간 늦은 tele" in verdict_bar["description"]
     assert "30초~24시간 늦은 det/alarm(v1.7)" in verdict_bar["description"]
+
+
+def test_string_stat_panels_set_reduce_fields():
+    doc = json.loads(OVERVIEW_JSON.read_text(encoding="utf-8"))
+    string_stats = []
+    for panel in doc["panels"]:
+        if panel.get("type") != "stat":
+            continue
+        mappings = panel.get("fieldConfig", {}).get("defaults", {}).get("mappings", [])
+        has_string_mapping = any(
+            m.get("type") == "value"
+            and any(not re.fullmatch(r"-?\d+(\.\d+)?", k) for k in m.get("options", {}))
+            for m in mappings
+        )
+        if has_string_mapping:
+            string_stats.append(panel)
+            fields = panel.get("options", {}).get("reduceOptions", {}).get("fields", "")
+            assert fields, f"stat panel id={panel['id']} uses string values but missing reduceOptions.fields"
+
+    state_panel = next(p for p in string_stats if p["id"] == 4)
+    assert state_panel["options"]["reduceOptions"]["fields"] == "/.*/"
+    assert 'keep(columns: ["_value"])' in state_panel["targets"][0]["query"]
