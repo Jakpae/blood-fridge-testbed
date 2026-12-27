@@ -19,6 +19,7 @@ services:
       - ./certs/private:/certs/private
       - ./certs/generated:/certs/generated
   broker:
+    restart: unless-stopped
     build: *broker-build
     depends_on:
       cert-init:
@@ -34,6 +35,7 @@ services:
       - ./certs/generated:/certs/generated:ro
       - broker-data:/mosquitto/data
   influx:
+    restart: unless-stopped
     image: influxdb:2.7.11
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup
@@ -81,8 +83,9 @@ services:
     volumes:
       - collector-state:/app/state
       - ./influx-secrets/write:/app/influx-secrets/write:ro
-    restart: on-failure
+    restart: unless-stopped
   chrony:
+    restart: unless-stopped
     build: ./chrony
     environment:
       BIND_IP: ${BIND_IP:-127.0.0.1}
