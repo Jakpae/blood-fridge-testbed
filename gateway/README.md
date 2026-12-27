@@ -248,14 +248,17 @@ gt 개별 토픽, tele, det/est 구독과 모든 발행은 거부한다.
 
 collector는 저장 목적으로만 gt를 수신한다. 탐지기에는 해당 냉장고의 {fridge}-det 계정만 준다.
 서명 없는 status는 수집하지 않는다. `CLOCK=wall`에서는 서명과 순번을 확인한 뒤
-[규약 v1.2](../docs/interfaces.md)의 수신 시각과 측정 구간 시작 시각 차이로 판정한다.
+[규약 v1.7](../docs/interfaces.md)에 따라 수신 시각과 메시지의 `ts` 차이로 판정한다.
 
-| 수신 시각 − ts | pwr·env·gt의 tele | det/est·det/alarm |
-| --- | --- | --- |
-| −5초 미만 | future | future |
-| −5초 이상 30초 이하 | ok | ok |
-| 30초 초과 3600초 이하 | late | stale |
-| 3600초 초과 | stale | stale |
+| 수신 시각 − ts | pwr·env·gt의 tele | det/est | det/alarm |
+| --- | --- | --- | --- |
+| −5초 미만 | future | future | future |
+| −5초 이상 30초 이하 | ok | ok | ok |
+| 30초 초과 3600초 이하 | late | stale | late |
+| 3600초 초과 24시간 이하 | stale | stale | late |
+| 24시간 초과 | stale | stale | stale |
+
+늦게 도착한 경보는 원래 `ts` 시각의 기록이다. 이미 끝난 경보일 수 있다.
 
 가속 실험에서는 .env에 `CLOCK=message`를 설정해 시각 검사만 생략한다. 이때는 late가 발생하지 않는다.
 

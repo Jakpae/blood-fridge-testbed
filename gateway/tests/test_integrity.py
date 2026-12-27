@@ -49,10 +49,14 @@ def test_tele_age(role, age, expected):
         assert body == json.loads(json.loads(payload)["body"])
 
 
-@pytest.mark.parametrize("kind", ["est", "alarm"])
-@pytest.mark.parametrize("age,expected", [(30_000, "ok"), (30_001, "stale"), (31_000, "stale")])
-def test_detector_keeps_short_limit(kind, age, expected):
-    node = "lab01/fr01/det"
+@pytest.mark.parametrize("role,kind,age,expected", [
+    ("det", "est", 30_000, "ok"), ("det", "est", 30_001, "stale"),
+    ("det", "alarm", 30_000, "ok"), ("det", "alarm", 30_001, "late"),
+    ("det", "alarm", 86_400_000, "late"), ("det", "alarm", 86_400_001, "stale"),
+    ("env", "alarm", 30_001, "stale"),
+])
+def test_detector_age(role, kind, age, expected):
+    node = f"lab01/fr01/{role}"
     topic = f"bft/v1/{node}/{kind}"
     code, body = verify(topic, packet(id=node, ts=NOW - age), {node: KEYS[NODE]}, {}, now_ms=NOW)
     assert code == expected
@@ -101,6 +105,29 @@ def test_late_restart_and_delivery(role, bucket, tmp_path, monkeypatch):
     ])]
     assert not deliver(second.db)
     second.db.close()
+
+
+def test_late_alarm_delivery(tmp_path, monkeypatch):
+    monkeypatch.setattr("collector.main.time.time_ns", lambda: NOW * 1_000_000)
+    node = "lab01/fr01/det"
+    topic = f"bft/v1/{node}/alarm"
+    collector = Collector(tmp_path / "alarm.db", {node: KEYS[NODE]})
+    ts = NOW - 86_400_000
+    alarm = packet(id=node, ts=ts, seq=1, v={"module": "power_lost"})
+    assert collector.receive(topic, alarm) == "late"
+    assert collector.receive(topic, alarm) == "replay"
+    est = packet(id=node, ts=NOW - 30_001, seq=2)
+    assert collector.receive(f"bft/v1/{node}/est", est) == "stale"
+    assert collector.last[node] == (1, 1)
+
+    writes = []
+    monkeypatch.setattr("collector.main.write", lambda target, lines: writes.append((target, lines)))
+    assert deliver(collector.db)
+    assert writes == [("tele", [
+        f'alarm,id={node} boot=1i,seq=1i,late=true,v_module="power_lost" {ts}',
+    ])]
+    assert not deliver(collector.db)
+    collector.db.close()
 
 
 def test_late_counter_failure_rolls_back(monkeypatch):
