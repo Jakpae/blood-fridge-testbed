@@ -11,6 +11,7 @@ import multiprocessing as mp
 import os
 import pickle
 import platform
+import queue
 import random
 import shutil
 import statistics
@@ -36,7 +37,7 @@ def service(art, name, folder, boot):
     published = []
     # 표본은 미리 만든 시각을 쓰므로 message 시계로 돌린다. 분마다 하는 계산은 wall과 같다.
     out = DetectorService(art, "lab01", name, keys, Signer(det, keys[det], boot),
-                          lambda topic, payload, retain: published.append(len(payload)), clock="message", log=None,
+                          lambda topic, payload, retain: published.append(topic), clock="message", log=None,
                           stall_s=WAIT_S, last_path=folder / "last.json", engine_path=folder / "engine.json")
     return out, published
 
@@ -80,7 +81,10 @@ def build(index, root, models, minutes, seed):
         for message in messages:
             detector.on_message(*message)
     detector.save_engine()
-    (folder / "feed.pkl").write_bytes(pickle.dumps(feed[BUFFER_MIN + 1:]))
+    # 마지막 분(BUFFER_MIN)은 닫히지 않아 저장한 상태에 없다. 측정할 때 다시 넣어야 빈 구간이 생기지 않으므로,
+    # 그 표본을 재전송으로 거부하지 않게 받은 기록을 지운다.
+    (folder / "last.json").unlink(missing_ok=True)
+    (folder / "feed.pkl").write_bytes(pickle.dumps(feed[BUFFER_MIN:]))
     return name
 
 
@@ -98,9 +102,11 @@ def worker(name, root, barrier, results):
         from detection.calibrate import load_artifact
         source, folder = Path(root) / name, Path(root) / f"run-{os.getpid()}"
         shutil.copytree(source, folder)
-        feed = pickle.loads((folder / "feed.pkl").read_bytes())
+        first, *feed = pickle.loads((folder / "feed.pkl").read_bytes())
         detector, published = service(load_artifact(folder / "model.joblib"), name, folder, 2)
         assert detector.resumed and len(detector.engine.cols["ts"]) == BUFFER_MIN, "24시간 버퍼가 차지 않았다"
+        for message in first:                # 저장한 상태에 이어지는 분. 첫 측정에서 이 분이 닫힌다
+            detector.on_message(*message)
         times = []
         barrier.wait(WAIT_S)
         cpu = time.process_time()
@@ -111,8 +117,10 @@ def worker(name, root, barrier, results):
                 detector.on_message(*message)
             times.append((time.perf_counter() - start) * 1000)
         cpu = (time.process_time() - cpu) * 1000 / len(feed)
-        assert detector.minutes == len(feed) and set(detector.verdicts) == {"ok"}, "표본을 모두 처리하지 못했다"
-        results.put((name, times, cpu, peak_mb(), len(published)))
+        estimates = sum(topic.endswith("/det/est") for topic in published)
+        assert detector.minutes == estimates == len(feed) and set(detector.verdicts) == {"ok"}, "표본을 모두 처리하지 못했다"
+        assert detector.filler == 0 and max(list(detector.engine.cols["W_miss"])[-len(feed):]) == 0, "빈 구간이 섞였다"
+        results.put((name, times, cpu, peak_mb(), estimates))
         shutil.rmtree(folder)
     except BaseException as exc:
         barrier.abort()                      # 남은 탐지기가 기다리지 않게 한다
@@ -124,11 +132,24 @@ def trial(names, root):
     context = mp.get_context("spawn")
     barrier, results = context.Barrier(len(names)), context.Queue()
     workers = [context.Process(target=worker, args=(name, str(root), barrier, results)) for name in names]
-    for process in workers:
-        process.start()
-    out = [results.get(timeout=WAIT_S) for _ in workers]
-    for process in workers:
-        process.join()
+    out, dead = [], False
+    try:
+        for process in workers:
+            process.start()
+        while len(out) < len(workers):
+            try:
+                out.append(results.get(timeout=5))
+            except queue.Empty:
+                if dead:                     # 강제 종료(메모리 부족 등)는 결과를 남기지 않는다
+                    raise RuntimeError(f"탐지기가 결과 없이 끝났다: 종료 코드 {[p.exitcode for p in workers]}") from None
+                dead = any(process.exitcode for process in workers)
+        for process in workers:
+            process.join()
+    finally:
+        for process in workers:
+            if process.is_alive():
+                process.terminate()
+                process.join()
     errors = [r for r in out if len(r) == 2]
     if errors:
         raise RuntimeError(f"탐지기 실행 실패: {errors}")
