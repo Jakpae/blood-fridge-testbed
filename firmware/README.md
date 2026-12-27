@@ -81,3 +81,7 @@ tests/test_vector.py는 emulator/tests/test_envelope.py와 같은 0x00부터 0x1
 Python 표준 라이브러리 결과를 계산한다. tests/host.cpp는 실제 펌웨어의 본문 생성과 서명이 같은 태그를
 만드는지 확인하고 결측, UTC 경계, 대기열 만료와 덮어쓰기도 검사한다.
 가상 I2C 버스로 SHT31의 두 주소, 온도 변환, CRC 오류 구간의 `null`, 응답 누락과 복구도 검사한다.
+
+## ESP32 보안 전송 비용 측정
+
+[bench 실행 안내](bench/README.md)에 따라 ESP32 한 대로 EXP-C의 네 모드를 비교한다. 센서 없이 합성값을 시험 전용 브로커에만 보낸다.
