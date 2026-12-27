@@ -78,3 +78,6 @@ states with a Gaussian mixture model (GMM) and uses a thermal model and a cumula
 (CUSUM) statistic to detect temperature anomalies. Solid and dashed lines with filled arrowheads
 denote signed and unsigned messages, respectively. Open arrowheads indicate physical effects,
 storage or queries.
+
+[dashboard.png](dashboard.png)는 README의 빠른 시작 경로 2로 `offset` 공격(300분째부터 1.5 °C 낮게)을 재생하고
+Grafana 화면의 위쪽을 잘라 낸 것이다(2026-12-28).

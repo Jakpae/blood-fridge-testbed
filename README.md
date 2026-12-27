@@ -32,16 +32,15 @@
 
 출발점은 [Blood-fridge-tamper-detection](https://github.com/Jakpae/Blood-fridge-tamper-detection)(2026 ADSA+ 아이디어톤 제출본, 태그 `v1.0-ideathon`)이다.
 
-<!-- 화면 구성: Grafana 대시보드와 경보 알림을 캡처해 docs/figures/에 넣은 뒤 주석을 푼다.
 ### 화면 구성
-|대시보드|경보 알림|
-|:---:|:---:|
-|<img src="docs/figures/dashboard.png" width="400"/>|<img src="docs/figures/alert.png" width="400"/>|
--->
+
+<img src="docs/figures/dashboard.png" width="100%" alt="Grafana 대시보드: 표시 온도를 1.5도 낮게 조작한 공격에서 표시 온도와 복원 온도가 갈라지고, 위변조 경보가 빨간색으로 켜져 있다. 아래에는 전력과 외기 온도, 경보 목록이 나온다">
+
+에뮬레이터로 표시 온도를 1.5 °C 낮게 조작한 공격(`offset`)을 재생한 화면이다. 빨간 선이 표시 온도, 파란 점선이 전력으로 복원한 온도다. 경보가 울리면 텔레그램이나 이메일로 알릴 수 있다.
 
 ## 📊 핵심 결과
 
-아래 값은 모두 **가상 냉장고 1대**의 시뮬레이션 결과이고, 학습과 평가가 같은 시뮬레이션에서 나왔다.
+아래 값은 모두 **가상 냉장고**의 시뮬레이션 결과이고, 학습과 평가가 같은 시뮬레이션에서 나왔다. 따로 적지 않으면 냉장고 1대의 값이다.
 
 ### 표시 온도는 그대로인데 냉장고는 따뜻해질 때
 
@@ -56,6 +55,8 @@
 | 공격 탐지 | **415/420** | 공격 7종 × 60회, 통신 손실 없음. 놓친 5회는 변조가 일어나지 않은 `spike` |
 | 평균 탐지 지연 | **9.9분** | 위와 같음 |
 | 정상 운전 오경보 | **하루 0.020건** | 정상 1,000일, #183 엔진 (#190 이후 다시 재지 않음) |
+| 냉장고 8대 공격 탐지 | **1,656/1,680** | 성질이 다른 8대 × 공격 7종 × 같은 시드 30개, 통신 손실 없음, #190 엔진. 놓친 24회는 변조가 일어나지 않은 `spike` |
+| 냉장고 8대 정상 운전 오경보 | **하루 0.006건** | 냉장고마다 120일, 모두 960일에 6건. #190 엔진 |
 
 | 공격 | 보고 온도 오차 | 복원 온도 오차 |
 |---|---|---|
@@ -195,8 +196,10 @@ cd ..
 # 창 1: 탐지기 (게이트웨이 계정과 키 사용)
 python -m detection run --artifact detection/artifacts/fr01.joblib --keys-file gateway/.env --auth-file gateway/.env --clock message
 
-# 창 2: 가상 냉장고. 게이트웨이를 거칠 때는 --speed 300 이하 (emulator/README.md)
-python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120 --duration-min 400 --attack offset --at 300
+# 창 2: 가상 냉장고. 게이트웨이를 거칠 때는 --speed 300 이하 (emulator/README.md). 약 3분 20초 걸린다
+# 시작 시각을 과거로 주면 재생이 끝날 때 지금 시각에 닿아, 대시보드의 "최근 3시간"에 바로 보인다
+$start = (Get-Date).AddMinutes(-396).ToString("yyyy-MM-ddTHH:mm")
+python -m emulator --keys-file gateway/.env --auth-file gateway/.env --speed 120 --duration-min 400 --attack offset --at 300 --start $start
 ```
 
 실시간 재생(`--speed 1`)을 할 때는 `CLOCK=wall` 그대로 두고, 탐지기의 `--clock message`도 뺀다. 대시보드(Grafana, 알림)까지 보려면 [`dashboard/README.md`](dashboard/README.md)를 따라 읽기 전용 토큰을 만들고, 대시보드 MQTT 계정 비밀번호 `MQTT_DASHBOARD`를 `gateway/.env`와 `dashboard/.env`에 같은 값으로 넣은 뒤 `dashboard/`에서 `docker compose up --build -d`를 실행한다. 자세한 옵션은 각 폴더의 README를 본다.
@@ -272,7 +275,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |
 | [`docs/research/paper-outline.md`](docs/research/paper-outline.md) | 논문 목차 |
-| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 1~6장 (서론 ~ 논의 및 한계). 초록과 결론은 ESP32 실측 뒤에 쓴다 |
+| [`docs/research/paper-draft.md`](docs/research/paper-draft.md) | 논문 초안 (초록, 1~7장). ESP32와 실물 냉장고 측정값은 아직 없다 |
 | [`hardware/README.md`](hardware/README.md) | BOM, 핀맵, 배선도, 안전 수칙, 데이터시트 목록 |
 | [`hardware/bringup.md`](hardware/bringup.md) | 실물 노드 점검과 정상 운전 데이터 수집 절차 |
 | [`docs/agent-assignments.md`](docs/agent-assignments.md) | 에이전트별 이슈 배정과 교차 리뷰 규칙 |
