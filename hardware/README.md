@@ -3,7 +3,7 @@
 혈액 냉장고 센서 위변조 탐지 실물 테스트베드(이슈 #2)의 하드웨어 설계 문서 모음입니다.
 **회로 제작과 AC 220V 배선은 사람이 직접 수행**하며, 이 폴더는 문서만 다룹니다(`AGENTS.md` 2장 6항).
 
-> 기준 규약: [`docs/interfaces.md`](../docs/interfaces.md) (v1 확정, 2026-12-20)
+> 기준 규약: [`docs/interfaces.md`](../docs/interfaces.md) (v1 확정 2026-12-20, 현행 **v1.7**)
 > 조사 날짜: 2026-12-20 (판매처 가격·재고·환율은 변동 가능)
 
 ## 문서 목록
@@ -15,9 +15,12 @@
 | [`wiring.md`](wiring.md) | Mermaid 블록도 및 ASCII 배선도(AC 220V 측·DC 3.3V/5V 측 분리, PZEM-004T 5V↔3.3V 레벨 변환 포함) |
 | [`safety.md`](safety.md) | AC 220V 계측 안전 수칙, CT 비접촉 계측, 절연·퓨즈·외함, R600a 냉매 안전 및 연구실 규정 확인 체크리스트 |
 | [`datasheets.md`](datasheets.md) | 주요 부품 데이터시트 링크, 핵심 사양 요약, `docs/interfaces.md` 10초 주기·1 Hz 샘플링 충족 여부 검증 |
-| [`bringup.md`](bringup.md) | 실물 노드 단계별 점검(무전원 배선 → 저전압 단독·단선 시험 → #23 펌웨어·NTP·재전송 → 게이트웨이 `verdict=ok`) 및 4일 이상 정상 운전 데이터 수집·내보내기(`detection export`)·보정(`detection calibrate`) 절차서 |
+| [`bringup.md`](bringup.md) | 실물 노드 단계별 점검(무전원 배선 → 저전압 단독·단선 시험 → 현행 펌웨어 기본 TLS·`late`·NTP·폐기율 → 게이트웨이 `verdict=ok`) 및 정상 운전 데이터 수집(최소 4일, 권장 7일 이상)·`export`·`calibrate` 절차서 (규약 v1.7 기준) |
+| [`lab-checklist.md`](lab-checklist.md) | 연구실 현장 점검표(A4 두 장 이내): 찾아볼 장비 목록, 220V 없이 하는 순서(게이트웨이·에뮬레이터·`#230`·`#231`), 220V 작업 연결, 가져올 자료와 공유 금지 파일 |
 
 ## 활용 및 검증 방법
+
+- **연구실 첫 방문**: [`lab-checklist.md`](lab-checklist.md)를 위에서 아래로 따라 하며, 세부 작업은 [`safety.md`](safety.md)와 [`bringup.md`](bringup.md)를 참고합니다.
 
 - **펌웨어 개발(이슈 #4)**: [`pinmap.md`](pinmap.md)의 GPIO 배정과 [`datasheets.md`](datasheets.md)의 비동기 1-Wire 읽기/UART 9600 bps 지침을 `config.h` 기본값으로 사용합니다.
 - **구매 전 확인**: [`BOM.md`](BOM.md)의 국내 전자부품 16종은 디바이스마트·제조사 공식 페이지(2026-12-20 기준, VAT 포함 여부·최소 주문 수량·배송비 구분)로 단가를 검증했습니다. 자동 접속 차단이나 사양 비공개로 `(미확인)`을 유지한 항목(`PZEM-004T` 해외직구 실시간 단가·배송비, 미니 PC·냉장고 오픈마켓 실시간 최저가 및 실물 명판 사양)은 발주 직전 사람이 직접 판매 페이지와 명판을 확인합니다(`docs/agent-assignments.md` 교차 리뷰 규칙).
