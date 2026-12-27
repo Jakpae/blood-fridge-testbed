@@ -127,7 +127,31 @@ static void testSamplingDelays() {
     assert(edge.begin(60, 250000));
 }
 
+#include "../bench/src/bench.h"
+
+static void testBench() {
+    using namespace bench;
+    bool varied = false;
+    for (unsigned i = 1; i <= 56; ++i) {
+        Order modes = shuffleModes(2026, i);
+        assert(modes == shuffleModes(2026, i));
+        varied |= modes != shuffleModes(2026, 1);
+        unsigned seen = 0;
+        for (Mode mode : modes) seen |= 1u << mode;
+        assert(seen == 15);
+    }
+    assert(varied);
+    Row r{2, 3, Both};
+    assert(!strcmp(meta("fw", 240, "sdk", 2026, -55).value, "BENCH,meta,1,fw,240,sdk,2026,-55"));
+    assert(!strcmp(conn(r, "persistent", 40, 30, 20).value, "BENCH,conn,persistent,2,3,hmac_tls,40,30,20"));
+    assert(!strcmp(msg(r, 5, {180, 15, 25, 35}).value, "BENCH,msg,2,3,hmac_tls,5,180,15,25,35"));
+    assert(!strcmp(phase(r, "paced", {1, 61, 4}).value, "BENCH,phase,2,3,hmac_tls,paced,1,61,4"));
+    assert(!strcmp(fail(r, "power", "loop").value, "BENCH,fail,power,2,3,hmac_tls,loop"));
+    assert(!strcmp(done({220, 20000, 8, 0}).value, "BENCH,done,220,20000,8,0"));
+}
+
 int main() {
+    testBench();
     testSamplingDelays();
     testSht31();
     assert(selfTest());
