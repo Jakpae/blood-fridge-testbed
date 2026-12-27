@@ -258,7 +258,9 @@
 | `C-03` | `tls` | 8883 | `persistent` (1,000건 × 5회) | 에뮬레이터 + ESP32(#4) | TLS 레코드 오버헤드, 대칭 암호화 지연·CPU·전력 |
 | `C-04` | `hmac_tls` | 8883 | `persistent` (1,000건 × 5회) | 에뮬레이터 + ESP32(#4) | 전체 보안 적용 시 총 오버헤드 |
 | `C-05` | 4개 모드 전체 | 1883 / 8883 | `reconnect` (50회 재연결/모드) | 에뮬레이터 + ESP32(#4) | 연결 수립 시간(TCP + TLS 핸드셰이크 + CONNACK), 재연결 시 피크 전류·에너지(mJ) |
-| `C-06` | 게이트웨이 탐지 부하 | — | 1대 vs 4대 vs 8대 동시 스트림 | PC + Raspberry Pi(가능 시) | 1분 구간 처리 시간(ms/min), CPU/RAM 점유율 |
+| `C-06` | 게이트웨이 탐지 부하 | — | 1대 vs 4대 vs 8대 동시 스트림 | PC + Raspberry Pi(가능 시) | 1분 구간 처리 시간(ms/min), CPU/RAM 점유율 — **PC 측정 완료([#231](https://github.com/Jakpae/blood-fridge-testbed/issues/231#issuecomment-8127177414), `#190` 엔진), Raspberry Pi는 남음** |
+
+> ESP32 보안 전송 비용 측정 도구는 [`firmware/bench/`](../../firmware/bench/README.md)와 [`network/experiments/README.md`](../../network/experiments/README.md)의 "ESP32 실측 (#230)" 절에 준비되어 있으며 실제 보드 측정은 아직 없다.
 
 ### 5.4 EXP-D: 실물 테스트베드 검증 시나리오 — 1차 논문 범위 밖, 후속 확장 (`D1`)
 
@@ -301,7 +303,7 @@
 | 결측 구간 복원 MAE | *(에피소드/요약)* | `summary.missing_MAE` | `attack=="missing"` 구간 `T_rep` 결측 분 기준 |
 | 조작 시작 추정 오차 | `onset_err_min` | `episodes[].onset_err_min` | 단위: 분 |
 | 원인 센서 판별 | `sensors` | `episodes[].sensors` | `"T"`, `"T+P"`, `"?"` |
-| 신선도 거부 / 지연 저장 | `stale_drops`, `late_ratio` | *(수집기 `verdict` 집계 연계 예정)* | `stale` 및 규약 v1.2([PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨) `late`(`30 s~3600 s` 지연 표본) 포함 |
+| 신선도 거부 / 지연 저장 | `stale_drops`, `late_ratio` | *(없음 — `network/experiments/`가 직접 계산)* | `network/experiments/live_loss.py`·`loss.py`가 `verify()` 판정 `codes`에서 `stale_drops`와 `late_ratio`를 직접 계산(가속 재생 `reports.py`는 `late_ratio=None`, SQLite `verdict` 집계는 `network/metrics.py`). `stale` 및 규약 v1.2([PR #57](https://github.com/Jakpae/blood-fridge-testbed/pull/57) merge됨) `late`(`30 s~3600 s` 지연 표본) 포함 |
 
 ---
 
