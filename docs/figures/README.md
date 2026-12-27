@@ -12,8 +12,20 @@
 
 루트 README 맨 위에 쓴다. 논문용 그림과 따로 만든 SVG이며 아래 생성기로 다시 만들지 않는다.
 
-- 넓은 화면: [system-overview-ko.svg](system-overview-ko.svg) (온도 그래프는 개념 예시)
-- 좁은 화면: [system-overview-mobile-ko.svg](system-overview-mobile-ko.svg)
+- 넓은 화면: [system-overview-en.svg](system-overview-en.svg)
+- 좁은 화면: [system-overview-mobile-en.svg](system-overview-mobile-en.svg)
+
+## README용 공격 예시 그래프
+
+[attack-example-en.png](attack-example-en.png)는 가상 냉장고에 `compoff_replay` 공격을 한 번 넣고(시드 1)
+`detection/`의 탐지 엔진으로 1분씩 처리한 결과다. 실물 측정값이 아니다. 저장소 루트에서 다시 만든다.
+글자는 영어이고 Matplotlib 기본 글꼴을 쓰므로 글꼴을 따로 설치하지 않아도 된다.
+
+```sh
+python -m pip install -r detection/requirements.txt
+python -m detection calibrate --sim 0 --out detection/artifacts/fr01.joblib
+python docs/figures/src/attack-example.py --artifact detection/artifacts/fr01.joblib
+```
 
 ## 편집과 재생성
 

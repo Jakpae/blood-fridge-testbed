@@ -11,11 +11,11 @@
 [빠른 시작](#-빠른-시작) · [실험 결과](docs/results.md) · [진행 현황](docs/progress.md) · [메시지 규약](docs/interfaces.md)
 
 <picture>
-  <source media="(max-width: 600px)" srcset="docs/figures/system-overview-mobile-ko.svg">
-  <img src="docs/figures/system-overview-ko.svg" width="100%" alt="시스템 개요: 환경 노드(비신뢰)와 전력 노드(신뢰 1)의 측정값이 MQTT 브로커를 거쳐 실시간 탐지 엔진, 수집기·저장소, 대시보드·알림으로 간다">
+  <source media="(max-width: 600px)" srcset="docs/figures/system-overview-mobile-en.svg">
+  <img src="docs/figures/system-overview-en.svg" width="100%" alt="프로젝트 개요: 공격자가 바꿀 수 있는 표시 온도를 전력으로 추정한 온도와 비교해 위변조를 찾는다. 센서 노드의 측정값은 MQTT 브로커를 거쳐 실시간 탐지, 수집기·저장소, 대시보드·알림으로 간다">
 </picture>
 
-<sub>그림 속 온도 비교 그래프는(넓은 화면) 개념을 설명하는 예시이며 실험 결과가 아니다.</sub>
+<sub>지금은 실물 센서 노드 대신 에뮬레이터가 보내는 값으로 검증한다.</sub>
 
 </div>
 
@@ -42,6 +42,14 @@
 ## 📊 핵심 결과
 
 아래 값은 모두 **가상 냉장고 1대**의 시뮬레이션 결과이고, 학습과 평가가 같은 시뮬레이션에서 나왔다.
+
+### 표시 온도는 그대로인데 냉장고는 따뜻해질 때
+
+<img src="docs/figures/attack-example-en.png" width="100%" alt="냉각을 끄고 어제 온도 기록을 틀어 준 공격: 표시 온도는 4도 근처에 머물지만 실제 온도는 4시간 동안 약 13도까지 오른다. 전력으로 추정한 복원 온도는 실제 온도를 따라가고, 공격 2분 뒤 경보가 울린다">
+
+공격자가 냉각을 끄고 어제 온도 기록을 틀어 주면(`compoff_replay`) 표시 온도는 4 °C 근처에 머문다. 하지만 소비 전력이 달라지므로 경보가 울리고, 전력으로 추정한 온도는 실제 온도를 따라간다. 모의실험 한 번의 예이며, 여러 번 시험한 결과는 아래 표에 있다.
+
+### 여러 번 시험한 결과
 
 | 항목 | 결과 | 조건 |
 |---|---|---|

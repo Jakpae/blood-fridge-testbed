@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="t d" font-family="'Pretendard','Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif">
+<title id="t">Blood fridge temperature tampering detection overview</title>
+<desc id="d">Principle: an attacker can change the reported temperature, so the real temperature is estimated from separately measured power and ambient temperature and compared with it. An alarm is raised when the gap adds up. System: signed readings from the sensor nodes go through an MQTT broker to real-time detection, the collector and storage, and the dashboard and alerts. Detection results return to the broker. The system is currently tested with a virtual fridge.</desc>
+<defs><marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#C2570C"/></marker><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D5FA8"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1B7A4B"/></marker><marker id="k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4A6378"/></marker></defs>
+<rect x="1" y="1" width="1198" height="678" rx="20" fill="#F6F9FD" stroke="#DCE7F1" stroke-width="2"/>
+<rect x="30" y="30" width="1140" height="262" rx="16" fill="#FFFFFF" stroke="#DCE7F1" stroke-width="2"/>
+<text x="56" y="68" font-size="22" font-weight="700" fill="#102944" text-anchor="start">Principle: check the temperature against power</text>
+<rect x="56" y="92" width="240" height="78" rx="12" fill="#FFFFFF" stroke="#9DB4C8" stroke-width="2"/><text x="176.0" y="126.95" font-size="20" font-weight="700" fill="#102944" text-anchor="middle">Reported temperature</text><text x="176.0" y="152.0" font-size="15" font-weight="400" fill="#4A6378" text-anchor="middle">From the sensor node</text>
+<rect x="56" y="192" width="240" height="78" rx="12" fill="#FFFFFF" stroke="#9DB4C8" stroke-width="2"/><text x="176.0" y="226.95" font-size="20" font-weight="700" fill="#102944" text-anchor="middle">Power + ambient temp</text><text x="176.0" y="252.0" font-size="15" font-weight="400" fill="#4A6378" text-anchor="middle">Measured on a separate channel</text>
+<rect x="476" y="192" width="240" height="78" rx="12" fill="#FFFFFF" stroke="#9DB4C8" stroke-width="2"/><text x="596.0" y="226.95" font-size="20" font-weight="700" fill="#102944" text-anchor="middle">Temperature estimate</text><text x="596.0" y="252.0" font-size="15" font-weight="400" fill="#4A6378" text-anchor="middle">Power states + thermal model</text>
+<rect x="904" y="92" width="240" height="178" rx="12" fill="#FFFFFF" stroke="#C2570C" stroke-width="2"/><text x="1024.0" y="176.95" font-size="20" font-weight="700" fill="#102944" text-anchor="middle">Compare</text><text x="1024.0" y="202.0" font-size="15" font-weight="400" fill="#4A6378" text-anchor="middle">Alarm when the gap adds up</text>
+<path d="M296 131H902" fill="none" stroke="#C2570C" stroke-width="3" stroke-dasharray="3 7" marker-end="url(#o)"/>
+<text x="599" y="118" font-size="16" font-weight="700" fill="#C2570C" text-anchor="middle">① An attacker can change this</text>
+<path d="M296 231H474" fill="none" stroke="#1D5FA8" stroke-width="3" marker-end="url(#b)"/>
+<path d="M716 231H902" fill="none" stroke="#1D5FA8" stroke-width="3" marker-end="url(#b)"/>
+<text x="809" y="218" font-size="16" font-weight="700" fill="#1D5FA8" text-anchor="middle">② Estimated temp</text>
+<path d="M600 300V352" fill="none" stroke="#4A6378" stroke-width="3" marker-end="url(#k)"/>
+<text x="616" y="332" font-size="16" font-weight="700" fill="#4A6378" text-anchor="start">Built as a real-time system</text>
+<rect x="30" y="360" width="1140" height="290" rx="16" fill="#FFFFFF" stroke="#DCE7F1" stroke-width="2"/>
+<text x="56" y="398" font-size="22" font-weight="700" fill="#102944" text-anchor="start">System: measure, collect, alert</text>
+<text x="1144" y="398" font-size="16" font-weight="700" fill="#C2570C" text-anchor="end">Tested with a virtual fridge for now</text>
+<rect x="56" y="480" width="240" height="78" rx="12" fill="#FFFFFF" stroke="#1B7A4B" stroke-width="2"/><text x="176.0" y="514.95" font-size="20" font-weight="700" fill="#102944" text-anchor="middle">Two sensor nodes</text><text x="176.0" y="540.0" font-size="15" font-weight="400" fill="#4A6378" text-anchor="middle">Temperature · Power (ESP32)</text>
+<rect x="410" y="480" width="240" height="78" rx="12" fill="#FFFFFF" stroke="#1B7A4B" stroke-width="2"/><text x="530.0" y="514.95" font-size="20" font-weight="700" fill="#102944" text-anchor="middle">MQTT broker</text><text x="530.0" y="540.0" font-size="15" font-weight="400" fill="#4A6378" text-anchor="middle">TLS · per-node access control</text>
+<path d="M296 519H408" fill="none" stroke="#1B7A4B" stroke-width="3" marker-end="url(#g)"/>
+<text x="352" y="506" font-size="14" font-weight="700" fill="#1B7A4B" text-anchor="middle">Signed</text>
+<path d="M650 519H784" fill="none" stroke="#1B7A4B" stroke-width="3"/>
+<path d="M784 449V589" fill="none" stroke="#1B7A4B" stroke-width="3"/>
+<rect x="864" y="420" width="280" height="58" rx="12" fill="#FFFFFF" stroke="#1B7A4B" stroke-width="2"/><text x="1004.0" y="445.22" font-size="19" font-weight="700" fill="#102944" text-anchor="middle">Real-time detection</text><text x="1004.0" y="468.6" font-size="14" font-weight="400" fill="#4A6378" text-anchor="middle">Estimates and compares every minute</text>
+<rect x="864" y="490" width="280" height="58" rx="12" fill="#FFFFFF" stroke="#1B7A4B" stroke-width="2"/><text x="1004.0" y="515.22" font-size="19" font-weight="700" fill="#102944" text-anchor="middle">Collector · Storage</text><text x="1004.0" y="538.6" font-size="14" font-weight="400" fill="#4A6378" text-anchor="middle">Verifies, then stores in InfluxDB</text>
+<rect x="864" y="560" width="280" height="58" rx="12" fill="#FFFFFF" stroke="#1B7A4B" stroke-width="2"/><text x="1004.0" y="585.22" font-size="19" font-weight="700" fill="#102944" text-anchor="middle">Dashboard · Alerts</text><text x="1004.0" y="608.6" font-size="14" font-weight="400" fill="#4A6378" text-anchor="middle">Grafana · Telegram · Email</text>
+<path d="M784 449H862" fill="none" stroke="#1B7A4B" stroke-width="3" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M784 519H862" fill="none" stroke="#1B7A4B" stroke-width="3" marker-end="url(#g)"/>
+<path d="M784 589H862" fill="none" stroke="#1B7A4B" stroke-width="3" marker-end="url(#g)"/>
+</svg>
