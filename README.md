@@ -74,7 +74,7 @@ REST API 대신 MQTT 토픽으로 통신한다. 토픽 앞에는 `bft/v1/{site}/
 | `det/est` | 1분마다 내는 실제 온도 추정값과 모듈별 점수 | ✅ |
 | `det/alarm` | 경보 시작·종료 | ✅ |
 
-👉 [메시지 규약 전체 보기 (v1.6)](docs/interfaces.md)
+👉 [메시지 규약 전체 보기 (v1.7)](docs/interfaces.md)
 
 ## ⚙ 기술 스택
 
@@ -111,7 +111,7 @@ REST API 대신 MQTT 토픽으로 통신한다. 토픽 앞에는 `bft/v1/{site}/
 - 게이트웨이 compose의 서비스는 `broker`, `collector`, `influx`, `chrony`다(bucket 초기화용 `buckets` 포함). 탐지 엔진과 대시보드는 따로 실행한다.
 - 측정값(`tele`)과 탐지 결과(`det/est`, `det/alarm`)는 노드별 HMAC-SHA256으로 서명한다. 온라인 상태(`status`, 접속이 끊길 때의 LWT 포함)는 서명하지 않는 참고용이다.
 - 수신 측은 서명, 재전송(`boot`·`seq`), 신선도를 검사한다.
-- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.6)에 있다.
+- 자세한 형식은 [`docs/interfaces.md`](docs/interfaces.md) (v1.7)에 있다.
 
 <details>
 <summary><b>신뢰 경계와 데이터 흐름 (논문용 구성도)</b></summary>
@@ -259,7 +259,7 @@ pio run -d firmware/power-node; pio run -d firmware/env-node   # 펌웨어 빌�
 |---|---|
 | [`docs/results.md`](docs/results.md) | 실험 결과와 알려진 한계 |
 | [`docs/progress.md`](docs/progress.md) | 진행 현황과 사람이 정할 일 |
-| [`docs/interfaces.md`](docs/interfaces.md) | 인터페이스 규약 v1.6: 토픽, 메시지 형식, 단위, 서명·검증 순서, 기본 설정 |
+| [`docs/interfaces.md`](docs/interfaces.md) | 인터페이스 규약 v1.7: 토픽, 메시지 형식, 단위, 서명·검증 순서, 기본 설정 |
 | [`docs/research/literature.md`](docs/research/literature.md) | 선행연구 26편과 2026년 냉장설비 공격 사례(출처 구분) |
 | [`docs/research/threat-model.md`](docs/research/threat-model.md) | 보호 자산, 신뢰 구역, 공격자 계층, 공격 표면과 방어 매핑 |
 | [`docs/research/experiment-design.md`](docs/research/experiment-design.md) | 연구 질문, 실험 조건, 지표, 사람 결정 항목(D1~D8) |

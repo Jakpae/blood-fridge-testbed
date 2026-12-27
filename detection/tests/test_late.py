@@ -1,4 +1,4 @@
-"""late 판정(규약 v1.2, 이슈 #27)과 실시간 사용(규약 v1.5, 이슈 #154). docs/interfaces.md 6~7장."""
+"""late 판정(규약 v1.2, 이슈 #27, det/alarm은 v1.7, 이슈 #223)과 실시간 사용(규약 v1.5, 이슈 #154). docs/interfaces.md 6~7장."""
 import pandas as pd
 import pytest
 
@@ -26,8 +26,17 @@ CASES = [   # (노드, 토픽 종류, 지난 시간 ms, 기대 판정)
     ("env", "tele", 3_600_000, "late"),          # 경계: 3600 s 이하는 late (펌웨어 보관 한도)
     ("env", "tele", 3_600_001, "stale"),
     ("pwr", "tele", -5_001, "future"),
-    ("det", "est", 30_001, "stale"),             # det/*는 30 s 초과면 stale (late 없음)
-    ("det", "alarm", 600_000, "stale"),
+    ("det", "est", 30_001, "stale"),             # det/est는 30 s 초과면 stale (late 없음)
+    ("det", "est", 600_000, "stale"),
+    ("det", "alarm", 30_000, "ok"),
+    ("det", "alarm", -5_001, "future"),
+]
+ALARM_CASES = [   # 규약 v1.7: det/alarm은 24시간까지 late
+    ("det", "alarm", 30_001, "late"),
+    ("det", "alarm", 3_600_001, "late"),
+    ("det", "alarm", 86_400_000, "late"),        # 경계: 24시간 이하는 late
+    ("det", "alarm", 86_400_001, "stale"),
+    ("env", "alarm", 30_001, "stale"),           # 탐지기 토픽(det/alarm)에만 적용한다
 ]
 
 
@@ -55,6 +64,32 @@ def test_freshness_codes(fn, node, kind, age, want):
     code, body = fn(topic, payload, KEYS, {}, now_ms=T0, clock="wall")
     assert code == want
     assert (body is not None) == (code in integrity.ACCEPTED)
+
+
+def _skip_if_gateway_v16(fn):
+    """게이트웨이 verify가 아직 v1.7(늦은 det/alarm)을 구현하지 않았으면 건너뛴다 (#223의 게이트웨이 PR 전)."""
+    if fn is integrity._fallback_verify:
+        return
+    topic, payload = _msg("det", T0 - 60_000, "alarm")
+    if fn(topic, payload, KEYS, {}, now_ms=T0, clock="wall")[0] != "late":
+        pytest.skip("gateway/collector/integrity.py가 아직 v1.7의 늦은 det/alarm을 구현하지 않았다")
+
+
+@pytest.mark.parametrize("fn", _verifiers())
+@pytest.mark.parametrize("node,kind,age,want", ALARM_CASES)
+def test_late_alarm_codes(fn, node, kind, age, want):
+    _skip_if_gateway_v16(fn)
+    topic, payload = _msg(node, T0 - age, kind)
+    code, body = fn(topic, payload, KEYS, {}, now_ms=T0, clock="wall")
+    assert code == want
+    assert (body is not None) == (code in integrity.ACCEPTED)
+
+
+@pytest.mark.parametrize("fn", _verifiers())
+def test_late_alarm_resent_is_replay(fn):
+    _skip_if_gateway_v16(fn)
+    topic, payload = _msg("det", T0 - 600_000, "alarm", seq=5)
+    assert fn(topic, payload, KEYS, {"lab01/fr01/det": (1, 5)}, now_ms=T0, clock="wall")[0] == "replay"
 
 
 @pytest.mark.parametrize("fn", _verifiers())

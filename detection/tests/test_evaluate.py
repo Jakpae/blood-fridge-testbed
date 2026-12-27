@@ -411,6 +411,21 @@ def test_detection_is_not_lost_with_an_earlier_start():
     assert r["episodes"][0]["delay_min"] == 0 and r["summary"]["false_alarms"] == 0
 
 
+def test_alarm_kept_while_estimates_are_missing():
+    """수집기가 끊긴 동안의 경보만 late로 남고 est가 없어도 제 분의 탐지로 센다 (규약 v1.7, #223)."""
+    minutes = range(400)
+    gt = pd.DataFrame({"ts": [m * 60_000 for m in minutes], "T_true": 4.0,
+                       "attack": ["offset" if 240 <= m < 300 else None for m in minutes]})
+    est = pd.DataFrame({"bin_ts": gt.ts, "T_rep": 2.5, "T_est": 4.0, "alarm": [245 <= m < 300 for m in minutes]})
+    est = est[(est.bin_ts < 235 * 60_000) | (est.bin_ts >= 260 * 60_000)]        # 235~259분에 끊김
+    al = pd.DataFrame({"ts": [246 * 60_000 + 2_000], "event": "start", "module": "thermal", "onset_ts": 0, "sensors": "T"})
+    r = evaluate(gt, est, al)
+    ep = r["episodes"][0]
+    assert ep["delay_min"] == 5 and ep["alert_delay_min"] == pytest.approx(6 + 2 / 60, abs=1e-3)   # 260분으로 밀리지 않는다
+    assert r["summary"]["false_alarms"] == 0
+    assert not evaluate(gt, est, al.iloc[:0])["episodes"][0]["detected"]          # v1.7 전에는 미탐이 됐다
+
+
 def test_influx_keeps_waited_alarm_at_range_edges():
     """조회 범위 끝 분의 늦은 경보는 남기고, 시작 직전 분의 늦은 경보는 뺀다 (#170)."""
     m = 60_000
